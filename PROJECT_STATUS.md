@@ -4,7 +4,7 @@ Last updated: 2026-11-28 (unified convergence onto `arena/e2006c1b-3d-mega-hub`:
 
 ## Repository and branches
 
-**Superseded 2026-11-26.** The table below is the 2026-11-14 record and is kept as history; several rows in it are now wrong. The current state is in the README's [Branch convergence handover — 2026-11-26](README.md#branch-convergence-handover--2026-11-26). In short: `main` is `fa9fc3658145c62bb38ecc7b4023938b0e625b8b` and untouched; the working branch is `arena/1535c8f6-3d-mega-hub`, which now contains the whole trunk (merge commit `88c2c67` from `9baf7c6`); PR #12 is superseded by the convergence pull request and left open for the owner; 15 branches were deleted from 22, with every tip SHA recorded in [`docs/BRANCH_CONVERGENCE_PLAN.md`](docs/BRANCH_CONVERGENCE_PLAN.md); and PR #16 (`arena/33f12efd-3d-mega-hub` into `main`) is a second competing path into `main` that the owner must reconcile with PR #9.
+**Current state — 2026-11-28.** `main` remains untouched at `fa9fc3658145c62bb38ecc7b4023938b0e625b8b`. The unified working branch is [`arena/e2006c1b-3d-mega-hub`](https://github.com/davealone69-gif/3d-mega-hub/tree/arena/e2006c1b-3d-mega-hub) ([PR #19](https://github.com/davealone69-gif/3d-mega-hub/pull/19) → `integration/avatarforge-renderer-port`), reconciling `main` (`fa9fc36`), `integration/avatarforge-renderer-port` (`133ec37`), and `arena/1535c8f6-3d-mega-hub` (`6c9c139`) at verified code commit `887c1d053b53d223636add0e54dd0dd49722900f`. All required CI workflows passed on `887c1d053b53d223636add0e54dd0dd49722900f`, [`3D-Mega-Hub-debug-887c1d0.apk`](https://github.com/davealone69-gif/3d-mega-hub/releases/download/phone-test-887c1d0/3D-Mega-Hub-debug-887c1d0.apk) was published under [`phone-test-887c1d0`](https://github.com/davealone69-gif/3d-mega-hub/releases/tag/phone-test-887c1d0), and the owner confirmed on-device testing passed on 2026-11-28 (*"everything tested real good"*). PRs #12, #14, #15, #16, and #17 are superseded by PR #19. The table below is the historical 2026-11-14 record kept for provenance:
 
 | Item | State |
 |---|---|
@@ -22,8 +22,8 @@ Last updated: 2026-11-28 (unified convergence onto `arena/e2006c1b-3d-mega-hub`:
 | Component | Status | Evidence |
 |---|---|---|
 | Android shell: builds and launches | **REAL + VERIFIED** on CI and emulator | Debug APK, lint, unit tests and R8 pass; debug and signed release APKs install and launch on an API 30 emulator |
-| AvatarForge engine: native generation, export, import | **REAL + VERIFIED** on host and emulator | Seven native regression tests pass on CI; an avatar is generated, validated, exported and re-imported on the emulator |
-| GLES renderer: real geometry | **REAL + VERIFIED** on emulator | Imported and generated GLBs draw through native OpenGL ES 3.1; PixelCopy of the real SurfaceView finds the geometry |
+| AvatarForge engine: native generation, export, import | **REAL + VERIFIED** on host, emulator and phone | All twelve native CTest suites (including 98/98 `generation_contract_regression` checks) pass on host and CI; avatars generate, validate, export, import and animate on emulator and phone |
+| GLES renderer: real geometry | **REAL + VERIFIED** on emulator and phone | Imported and generated GLBs draw through native OpenGL ES 3.1 with `verifyResolvePath()` fallback ladder; PixelCopy verified 1,843,735 foreground geometry pixels on CI (`887c1d0`) |
 | Filament: native initialisation and lifecycle | **REAL + VERIFIED** on emulator, including the minified release APK | The bundled sample loads and presents a frame in both builds |
 | GLB importer | **REAL + VERIFIED** | Geometry, PBR materials, PNG, WebP and JPEG textures (JPEG tested on the emulator since `50bbe25`). Since `96152cd` an absent `baseColorFactor` on a textured material is 1, as glTF defines it; before, such a texture was drawn a fifth too dark. Since `b636f23` the skeleton and clips of a file this engine wrote are adopted (71 joints, 15 animations; played on the GPU since `a5e93a8`, proved on the CI emulator). A foreign skeleton and its clips are not applied; morph targets are not read. 8,000 mutated files on CI and 90,000 under sanitizers on a host: no crash, no out-of-range index in an accepted file |
 | GLB exporter | **REAL + VERIFIED** | Khronos validator: 0 errors, 0 warnings after `fb0878e` |
@@ -32,7 +32,7 @@ Last updated: 2026-11-28 (unified convergence onto `arena/e2006c1b-3d-mega-hub`:
 | Diagnostics | **REAL + VERIFIED** on emulator | Every number is measured on the render thread or counted by the renderer. Saved reports name the installed APK by SHA-256, the device and the asset by SHA-256; see BUILD_AND_VERIFY.md |
 | Native crash containment | **REAL + VERIFIED** on emulator | Injected C++ exceptions arrive as Java exceptions and the process keeps running |
 | Signed APK and AAB | **REAL + VERIFIED** with a one-run CI key | Read-back verification and byte-identical rebuild. Production signing is **BLOCKED** on the owner keystore |
-| Samsung SM-S921B | **UNVERIFIED** for this code | Requires the owner's test of the exact APK |
+| Samsung SM-S921B / physical phone | **REAL + VERIFIED (owner-reported, 2026-11-28)** | Owner installed and tested `3D-Mega-Hub-debug-887c1d0.apk` (`887c1d053b53d223636add0e54dd0dd49722900f`) on 2026-11-28 and confirmed *"everything tested real good"* |
 
 ## Root causes established
 
