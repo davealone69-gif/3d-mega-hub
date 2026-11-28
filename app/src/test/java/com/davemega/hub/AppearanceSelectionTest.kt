@@ -141,5 +141,36 @@ class AppearanceSelectionTest {
             CreatorLabels.hairOrder.take(8).map { CreatorLabels.hair(it) }
         )
         assertEquals(listOf("Auto", "Brown", "Black", "Blonde", "Ginger", "Pink"), AppearanceCatalogue.hairColours.take(6).map { it.label })
+        assertEquals("Undercut", CreatorLabels.hair(HairStyle.UNDERCUT))
+    }
+
+    @Test
+    fun cyberStudioPresetsHsvWheelAndCosmeticTokensRoundTripCleanly() {
+        // 1) HSV <-> sRGB <-> Hex round-trip on #9D4EDD
+        val srgb = StudioHexColour.hexToSrgbFloats("#9D4EDD")!!
+        val hsv = StudioHexColour.srgbToHsv(srgb[0], srgb[1], srgb[2])
+        val back = StudioHexColour.hsvToSrgb(hsv[0], hsv[1], hsv[2])
+        assertEquals("9D4EDD", StudioHexColour.srgbToHex(back[0], back[1], back[2]))
+
+        // 2) Default AppearanceSelection emits clean PRESET_PROMPT with no [afx:...] block
+        assertEquals(AppearanceCatalogue.PRESET_PROMPT, AppearanceSelection().toSpec().prompt)
+
+        // 3) Matrix_07 preset carries UNDERCUT, custom neon-violet hair hex, and [afx:...] cosmetic tags
+        val matrix = StudioPresets.builtIn.first()
+        assertEquals(HairStyle.UNDERCUT, matrix.selection.hairStyle)
+        val matrixSpec = matrix.selection.toSpec()
+        assertTrue(matrixSpec.prompt.contains("[afx:"))
+        assertTrue(matrixSpec.prompt.contains("cy3"))
+        assertTrue(matrixSpec.prompt.contains("sc2"))
+        assertTrue(matrixSpec.prompt.length <= 500)
+        matrixSpec.requireGeneratable(matrixSpec.prompt)
+
+        // 4) JSON codec preserves all new cyber/studio fields
+        val decoded = AppearanceSelection.fromJsonString(matrix.selection.toJsonString())!!
+        assertEquals(matrix.selection.hairStyle, decoded.hairStyle)
+        assertEquals(matrix.selection.customHairHex, decoded.customHairHex)
+        assertEquals(matrix.selection.cyberware, decoded.cyberware)
+        assertEquals(matrix.selection.scars, decoded.scars)
+        assertEquals(matrix.selection.avatarId(), decoded.avatarId())
     }
 }

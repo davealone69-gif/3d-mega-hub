@@ -785,6 +785,34 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeOrbitCamera(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativePanCamera(
+    JNIEnv*, jobject, jlong handle, jfloat deltaRightFrac, jfloat deltaUpFrac) {
+    auto* session = reinterpret_cast<NativeAvatarSession*>(handle);
+    if (!session || !session->renderer) return;
+    if (!std::isfinite(deltaRightFrac) || !std::isfinite(deltaUpFrac)) return;
+    session->cameraGliding = false;
+    const float spanY = std::max(0.10f, session->boundsMax[1] - session->boundsMin[1]);
+    const float spanX = std::max(0.10f, session->boundsMax[0] - session->boundsMin[0]);
+    const float spanZ = std::max(0.10f, session->boundsMax[2] - session->boundsMin[2]);
+    const float scale = std::max(0.08f, session->camera.distance * 0.65f);
+    const float yawRad = session->camera.yawDeg * 0.017453292519943295f;
+    /* Camera looks from (sin(yaw), 0, cos(yaw)) toward target; screen-right is (cos(yaw), 0, -sin(yaw)). */
+    const float rx = std::cos(yawRad);
+    const float rz = -std::sin(yawRad);
+    session->camera.targetX += rx * deltaRightFrac * scale;
+    session->camera.targetZ += rz * deltaRightFrac * scale;
+    session->camera.targetY += deltaUpFrac * scale;
+    const float cx = 0.5f * (session->boundsMin[0] + session->boundsMax[0]);
+    const float cz = 0.5f * (session->boundsMin[2] + session->boundsMax[2]);
+    session->camera.targetX = std::max(cx - spanX * 1.2f, std::min(cx + spanX * 1.2f, session->camera.targetX));
+    session->camera.targetZ = std::max(cz - spanZ * 1.2f, std::min(cz + spanZ * 1.2f, session->camera.targetZ));
+    session->camera.targetY = std::max(session->boundsMin[1] - spanY * 0.15f,
+                                       std::min(session->boundsMax[1] + spanY * 0.15f, session->camera.targetY));
+    session->targetCamera = session->camera;
+    session->renderer->setCamera(session->camera);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeResetCamera(
     JNIEnv*, jobject, jlong handle) {
     auto* session = reinterpret_cast<NativeAvatarSession*>(handle);
@@ -906,6 +934,16 @@ void applyStudioLighting(NativeAvatarSession* session) {
             opt.turbidity = 2.0f;
             opt.environmentIntensity = 0.24f;
             opt.exposure = 0.76f;
+            opt.enableBloom = true;
+            break;
+        }
+        case 6: { // Cyber Neon (sculpted portrait key + vivid specular bloom for dyed hair & cyberware)
+            opt.sunAzimuthDeg = baseAz + 64.0f;
+            opt.sunElevationDeg = 28.0f;
+            opt.sunIntensity = 2.05f;
+            opt.turbidity = 2.1f;
+            opt.environmentIntensity = 0.36f;
+            opt.exposure = 0.84f;
             opt.enableBloom = true;
             break;
         }

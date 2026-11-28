@@ -804,6 +804,40 @@ HairCardReport appendProceduralHairCards(const BodyField& field, float floorShif
             break;
         }
 
+        case 14: { /* UNDERCUT: shaved -X temple fade + dramatic side-swept crown & +X punk locks */
+            /* Layered asymmetric crown & side-swept bang locks sweeping from the left part
+               across the crown and cascading down the +X cheek & jaw (shaved -X side stays flush). */
+            for (int layer = 0; layer < 3; ++layer) {
+                const float elev = (layer == 0) ? 0.38f : ((layer == 1) ? 0.64f : 0.84f);
+                const int count = (layer == 0) ? 10 : ((layer == 1) ? 12 : 10);
+                const float lift = 0.006f + 0.0045f * static_cast<float>(layer);
+                for (int i = 0; i < count; ++i) {
+                    const uint32_t h = static_cast<uint32_t>(layer * 277 + i * 59 + 1409);
+                    const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+                    /* Root span: from crown part (-0.08*pi) around back & across to right front (+0.78*pi). */
+                    const float az = -kPi * 0.08f + u * (kPi * 0.86f) + 0.025f * hashSigned(h);
+                    const Vec3 dir(std::sin(az) * std::cos(elev),
+                                   std::sin(elev),
+                                   std::cos(az) * std::cos(elev));
+                    const float frontRight = smoothstepf(0.35f * kPi, 0.78f * kPi, az);
+                    const float len = headH * lerpf(0.72f, 1.04f, frontRight) * (0.90f + 0.20f * hash01(h + 5));
+                    RibbonParams rp{};
+                    rp.rootWidth = m.head.rx * 0.27f;
+                    rp.midWidth  = m.head.rx * 0.34f;
+                    rp.tipWidth  = m.head.rx * 0.048f;
+                    rp.thickness = 0.0018f;
+                    rp.archHeight = 0.0034f;
+                    rp.variant = (layer == 2 && frontRight > 0.5f) ? 3 : nextVariant();
+                    const float sideSweep = lerpf(0.28f, 0.56f, frontRight);
+                    const float backBias = lerpf(0.34f, -0.12f, frontRight);
+                    buildDrapedCard(field, headCenter, dir, len, lift, backBias, sideSweep,
+                                    0.07f, 1.15f, hash01(h + 11) * kTwoPi,
+                                    9, rp, floorShiftY, mesh, &report);
+                }
+            }
+            break;
+        }
+
         default:
             break;
     }
@@ -815,6 +849,7 @@ HairCardReport appendProceduralHairCards(const BodyField& field, float floorShif
     if (style >= 3 && style != 8) {
         const float browY = field.browRidge_.y;
         for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+            if (style == 14 && sideIdx == 1) continue; /* keep shaved -X temple clean on Undercut */
             const float signX = (sideIdx == 0) ? 1.0f : -1.0f;
             const int perSide = 6;
             for (int i = 0; i < perSide; ++i) {

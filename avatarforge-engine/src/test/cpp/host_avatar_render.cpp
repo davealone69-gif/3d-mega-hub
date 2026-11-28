@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
     std::string blend;   /* "jawOpen=1,mouthSmileLeft=0.6": ARKit channels, generated avatars only */
     std::string face;    /* the same channels through the face rig, as the renderer applies them */
     std::string motions; /* a rigged GLB whose animations are retargeted onto the avatar */
-    std::string anim, overlay, fade;   /* animations by name or index, through af_engine_evaluate_layers */
+    std::string anim, overlay, fade, genPrompt;   /* animations by name or index, through af_engine_evaluate_layers */
     float animTime = 0.0f, overlayTime = 0.0f, overlayWeight = 1.0f, fadeTime = 0.0f, fadeWeight = 0.5f;
     int overlayMask = AF_MASK_UPPER_BODY;
     int genSex = AF_SEX_FEMALE, genBuild = AF_BUILD_ATHLETIC, genHair = AF_HAIR_MEDIUM, genOutfit = AF_OUTFIT_TSHIRT, genFootwear = AF_FOOTWEAR_NONE;
@@ -242,6 +242,7 @@ int main(int argc, char** argv) {
         else if (a == "--hairtone") { const std::string v = next(); std::sscanf(v.c_str(), "%f,%f,%f", &genHairTone[0], &genHairTone[1], &genHairTone[2]); }
         else if (a == "--eyetone") { const std::string v = next(); std::sscanf(v.c_str(), "%f,%f,%f", &genEyeTone[0], &genEyeTone[1], &genEyeTone[2]); }
         else if (a == "--clothtone") { const std::string v = next(); std::sscanf(v.c_str(), "%f,%f,%f", &genClothTone[0], &genClothTone[1], &genClothTone[2]); }
+        else if (a == "--prompt") genPrompt = next();
         else if (a == "--tile") {
             Tile t; const std::string s = next();
             std::sscanf(s.c_str(), "%f,%f,%f,%f,%f", &t.yaw, &t.cy, &t.extent, &t.cx, &t.cz);
@@ -268,6 +269,7 @@ int main(int argc, char** argv) {
         if (genAge > 0.0f) spec.age_years = genAge;
         for (int c = 0; c < 8; ++c) spec.face[c] = genFace[c];
         for (int c = 0; c < 3; ++c) { spec.hair_tone[c] = genHairTone[c]; spec.eye_tone[c] = genEyeTone[c]; spec.cloth_tone[c] = genClothTone[c]; }
+        if (!genPrompt.empty()) std::snprintf(spec.prompt, sizeof(spec.prompt), "%s", genPrompt.c_str());
     }
     af_engine* e = nullptr;
     if (af_engine_create(&spec, nullptr, &e) != AF_OK || !e) { std::fprintf(stderr, "engine create failed\n"); return 1; }

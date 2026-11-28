@@ -78,46 +78,44 @@ val CreatorBackdrop: Brush = Brush.linearGradient(
  * layout is the same; the header has the switch between this and the light look.
  */
 val CreatorColoursDark = darkColorScheme(
-    primary = Color(0xFFE5263F),
+    primary = Color(0xFF9D4EDD),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF5A0F1B),
-    onPrimaryContainer = Color(0xFFFFDADD),
-    secondary = Color(0xFFFF6A3D),
-    onSecondary = Color.White,
-    background = Color(0xFF0D0D0F),
-    onBackground = Color(0xFFF4F4F6),
-    surface = Color(0xFF17171B),
-    onSurface = Color(0xFFF4F4F6),
-    surfaceVariant = Color(0xFF26262C),
-    onSurfaceVariant = Color(0xFFB9B9C4),
-    outline = Color(0xFF3C3C46),
+    primaryContainer = Color(0xFF2D164D),
+    onPrimaryContainer = Color(0xFFF3E8FF),
+    secondary = Color(0xFFC084FC),
+    onSecondary = Color(0xFF120B1F),
+    background = Color(0xFF07060D),
+    onBackground = Color(0xFFF5F3FF),
+    surface = Color(0xFF100E1B),
+    onSurface = Color(0xFFF5F3FF),
+    surfaceVariant = Color(0xFF181528),
+    onSurfaceVariant = Color(0xFFA098BC),
+    outline = Color(0xFF2A2444),
     error = Color(0xFFFF8A80)
 )
 
-/** The backdrop of the dark look: black, with a little of the accent at the top. */
+/** The backdrop of the dark look: deep obsidian space with subtle top violet nebula glow. */
 val CreatorBackdropDark: Brush = Brush.verticalGradient(
-    listOf(Color(0xFF1C0C10), Color(0xFF0D0D0F), Color(0xFF0D0D0F))
+    listOf(Color(0xFF140D26), Color(0xFF090711), Color(0xFF06050B))
 )
 
 /** The colour of the stage the renderer draws on, so the frame round the viewport matches it. */
-val CreatorStage = Color(0xFF1C2230)
+val CreatorStage = Color(0xFF090812)
 
 /**
- * The sections of the creator, in the order the rail lists them. Each one is a set of controls
- * that exists in the engine today. Look, Body and Hair carry the choices of the owner's picture
- * reference (ethnicity; body type, breast size, butt size; hair colour and style); Face has the
- * face proportions and the eye colour. The first guide also shows Accessories and Background;
- * the engine has no options for those yet, so they are not listed rather than shown empty.
+ * Studio categories matching the AVATAR DESIGN icon rail.
  */
 enum class CreatorCategory(val label: String, val glyph: String) {
-    LOOK("Look", "\uD83C\uDF0D"),
-    BODY("Body", "\uD83D\uDCAA"),
+    APPEARANCE("Appearance", "\u2726"),
+    BODY("Body", "\uD83E\uDDCD"),
+    CLOTHING("Clothing", "\uD83D\uDC55"),
     HAIR("Hair", "\u2702\uFE0F"),
     FACE("Face", "\uD83D\uDE42"),
-    SKIN("Skin", "\uD83D\uDCA7"),
-    OUTFIT("Outfit", "\uD83D\uDC55"),
-    SHOES("Shoes", "\uD83D\uDC5F"),
-    MOTION("Motion", "\u25B6\uFE0F")
+    EYES("Eyes", "\uD83D\uDC41"),
+    ACCESSORIES("Shoes & Gear", "\uD83E\uDD7E"),
+    AUGMENTS("Augments", "\u26A1"),
+    TATTOOS("Tattoos", "\u2736"),
+    MOTION("Animations", "\u25B6\uFE0F")
 }
 
 /**
@@ -142,6 +140,7 @@ object PresetThumbnails {
         HairStyle.BANGS -> R.drawable.preset_hair_bangs
         HairStyle.CURLY -> R.drawable.preset_hair_curly
         HairStyle.BOX_BRAIDS -> R.drawable.preset_hair_box_braids
+        HairStyle.UNDERCUT -> R.drawable.preset_hair_undercut
     }
 
     @DrawableRes
@@ -224,13 +223,15 @@ object CreatorLabels {
         HairStyle.BANGS -> "Bangs"
         HairStyle.CURLY -> "Curly"
         HairStyle.BOX_BRAIDS -> "Braids"
+        HairStyle.UNDERCUT -> "Undercut"
     }
 
     /** The styles in the order the creator lists them: the eight of the owner's reference first. */
     val hairOrder: List<HairStyle> = listOf(
         HairStyle.LONG, HairStyle.BANGS, HairStyle.BOX_BRAIDS, HairStyle.CURLY,
         HairStyle.BUN, HairStyle.PONYTAIL, HairStyle.BOB, HairStyle.NONE,
-        HairStyle.MEDIUM, HairStyle.SHORT, HairStyle.BUZZ, HairStyle.BRAIDS, HairStyle.AFRO, HairStyle.MOHAWK
+        HairStyle.UNDERCUT, HairStyle.MEDIUM, HairStyle.SHORT, HairStyle.BUZZ,
+        HairStyle.BRAIDS, HairStyle.AFRO, HairStyle.MOHAWK
     )
 
     fun face(param: FaceParam): String = when (param) {

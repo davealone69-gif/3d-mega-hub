@@ -5,6 +5,7 @@
 #include "af_threads.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace af {
 
@@ -177,6 +178,85 @@ struct SurfaceOut {
 
 /* ------------------------------------------------------------------ per-region materials ---- */
 
+/** Optional studio cosmetic & cybernetic overlays encoded in `[afx:...]` inside `spec.prompt`.
+    All fields default to 0 so un-tagged specs produce bit-identical textures. */
+struct CosmeticFx {
+    int cyber = 0;       /* 0..8 subdermal chrome seam grooves + neon temple circuit nodes */
+    int scars = 0;       /* 0..6 pale dermal brow/cheek/chin/nose scar lines               */
+    int makeup = 0;      /* 0..6 smoky liner, metallic accent eyeshadow & lip stain        */
+    int facePaint = 0;   /* 0..6 cyber/tactical cheek & nose-bridge warpaint stripes       */
+    int tattoo = 0;      /* 0..6 neck/collarbone/arm geometric dark cyber-ink patterns     */
+    int pierce = 0;      /* 0..4 metallic ear helix/lobe cuffs & brow/nostril studs        */
+    int skinDetail = 0;  /* 0=default, 1=freckles, 2=dewy glass, 3=synth porcelain         */
+    int facialHair = 0;  /* 0=none, 1=light stubble, 2=heavy stubble, 3=goatee, 4=beard    */
+    int brows = 0;       /* 0=natural, 1=sharp, 2=cyber slit, 3=bold                       */
+    Vec3 accent{0.34f, 0.08f, 0.78f}; /* linear-sRGB neon accent (#9D4EDD default)         */
+
+    bool anyActive() const {
+        return (cyber | scars | makeup | facePaint | tattoo | pierce | skinDetail | facialHair | brows) != 0;
+    }
+};
+
+inline int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return 0;
+}
+
+inline CosmeticFx parseCosmeticFx(const char* prompt) {
+    CosmeticFx fx{};
+    if (!prompt) return fx;
+    const char* tag = std::strstr(prompt, "[afx:");
+    if (!tag) return fx;
+    const char* p = tag + 5;
+    while (*p && *p != ']') {
+        if (*p == ':' || *p == ' ') { ++p; continue; }
+        if (p[0] && p[1]) {
+            const char k0 = p[0], k1 = p[1];
+            p += 2;
+            if (k0 == 'a' && k1 == 'c') {
+                if (std::strlen(p) >= 6) {
+                    const int r8 = (hexNibble(p[0]) << 4) | hexNibble(p[1]);
+                    const int g8 = (hexNibble(p[2]) << 4) | hexNibble(p[3]);
+                    const int b8 = (hexNibble(p[4]) << 4) | hexNibble(p[5]);
+                    auto srgbToLin = [](int v) {
+                        return std::pow(clampf(static_cast<float>(v) / 255.0f, 0.0f, 1.0f), 2.2f);
+                    };
+                    fx.accent = Vec3(srgbToLin(r8), srgbToLin(g8), srgbToLin(b8));
+                    p += 6;
+                }
+                continue;
+            }
+            int val = 0;
+            while (*p >= '0' && *p <= '9') {
+                val = val * 10 + (*p - '0');
+                ++p;
+            }
+            if      (k0 == 'c' && k1 == 'y') fx.cyber = mini(8, val);
+            else if (k0 == 's' && k1 == 'c') fx.scars = mini(6, val);
+            else if (k0 == 'm' && k1 == 'k') fx.makeup = mini(6, val);
+            else if (k0 == 'f' && k1 == 'p') fx.facePaint = mini(6, val);
+            else if (k0 == 't' && k1 == 't') fx.tattoo = mini(6, val);
+            else if (k0 == 'p' && k1 == 'r') fx.pierce = mini(4, val);
+            else if (k0 == 's' && k1 == 'd') fx.skinDetail = mini(3, val);
+            else if (k0 == 'f' && k1 == 'h') fx.facialHair = mini(4, val);
+            else if (k0 == 'b' && k1 == 'w') fx.brows = mini(3, val);
+        } else {
+            break;
+        }
+    }
+    return fx;
+}
+
+/** Distance from 3D point `p` to finite segment `a..b`. */
+inline float segDist3(const Vec3& p, const Vec3& a, const Vec3& b) {
+    const Vec3 ab = b - a;
+    const float den = ab.lengthSq();
+    const float t = den < 1e-10f ? 0.0f : clampf((p - a).dot(ab) / den, 0.0f, 1.0f);
+    return (p - (a + ab * t)).length();
+}
+
 struct MaterialContext {
     const BodyMetrics* m = nullptr;
     const af_spec* spec = nullptr;
@@ -194,6 +274,7 @@ struct MaterialContext {
     const BodyField* field = nullptr;   /* the dressed field: parts of garments (may be null) */
     int outfit = 0;
     int footwear = 0;             /* BodyField::footwearKind()                               */
+    CosmeticFx fx{};
 };
 
 void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out) {
@@ -406,6 +487,198 @@ void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
         const float hu = h(p + s.tangent * eps);
         const float hv = h(p + s.bitangent * eps);
         out->reliefGradient = Vec3((hu - h0) / eps, (hv - h0) / eps, 0.0f);
+
+        /* ---- Optional Studio Cosmetics, Scars, Makeup, Cyberware, Tattoos & Piercings ---- */
+        if (ctx.fx.anyActive()) {
+            const CosmeticFx& fx = ctx.fx;
+            /* 1) Skin Details: 1=Freckles boost, 2=Dewy glass sheen, 3=Synth porcelain */
+            if (fx.skinDetail == 1) {
+                const float fField = fbm(n, p * 105.0f + Vec3(5.3f, 2.1f, 8.9f), 2);
+                const float fSpots = saturate((fField - 0.56f) * 6.5f) * faceSunMask;
+                out->albedo = out->albedo.lerp(out->albedo * Vec3(0.56f, 0.39f, 0.31f), fSpots * 0.72f);
+            } else if (fx.skinDetail == 2) {
+                out->roughness = clampf(out->roughness * 0.76f, 0.16f, 0.62f);
+            } else if (fx.skinDetail == 3) {
+                out->albedo = out->albedo.lerp(Vec3(0.76f, 0.75f, 0.80f), 0.16f);
+                out->roughness = clampf(out->roughness * 0.84f, 0.20f, 0.50f);
+            }
+
+            /* 2) Makeup: smoky eyeliner, metallic accent eyeshadow & sculpted cheek highlight */
+            if (fx.makeup > 0) {
+                const float mkInt = clampf(static_cast<float>(fx.makeup) / 4.0f, 0.35f, 1.0f);
+                for (int side = 0; side < 2; ++side) {
+                    const float sx = (side == 0) ? 1.0f : -1.0f;
+                    const Vec3 ec = ctx.eyeCentre[side];
+                    const float er = maxf(ctx.eyeRadius, 0.009f);
+                    /* Smoky winged liner hugging palpebral rim & outer corner */
+                    const float liner = mask3(p, ec + Vec3(sx * er * 0.32f, er * 0.18f, -er * 0.78f),
+                                              Vec3(er * 1.48f, er * 0.56f, er * 0.85f));
+                    out->albedo = out->albedo.lerp(Vec3(0.018f, 0.014f, 0.024f), saturate(liner * 0.88f * mkInt));
+                    if (fx.makeup >= 2) {
+                        /* Metallic neon-violet / accent upper eyelid shadow */
+                        const float lid = mask3(p, ec + Vec3(sx * er * 0.18f, er * 0.68f, -er * 0.72f),
+                                                Vec3(er * 1.55f, er * 0.72f, er * 0.90f));
+                        out->albedo = out->albedo.lerp(fx.accent * 0.85f, saturate(lid * 0.68f * mkInt));
+                        out->roughness = lerpf(out->roughness, 0.22f, saturate(lid * 0.60f * mkInt));
+                        out->metallic = maxf(out->metallic, saturate(lid * 0.32f * mkInt));
+                    }
+                }
+            }
+
+            /* 3) Scars: surface-projected diagonal brow / cheek / chin / nose dermal scar lines */
+            if (fx.scars > 0 && p.z < m.head.centreZ - m.head.rz * 0.18f) {
+                float scarMask = 0.0f;
+                auto seg2 = [](float px, float py, float ax, float ay, float bx, float by) {
+                    const float dx = bx - ax, dy = by - ay;
+                    const float den = dx * dx + dy * dy;
+                    const float t = den < 1e-10f ? 0.0f : clampf(((px - ax) * dx + (py - ay) * dy) / den, 0.0f, 1.0f);
+                    const float rx = px - (ax + dx * t), ry = py - (ay + dy * t);
+                    return std::sqrt(rx * rx + ry * ry);
+                };
+                /* Left eyebrow slash */
+                const Vec3 le = ctx.eyeCentre[1];
+                scarMask = maxf(scarMask, 1.0f - smoothstepf(0.0010f, 0.0024f,
+                    seg2(p.x, p.y, le.x - 0.011f, le.y + 0.025f, le.x - 0.005f, le.y - 0.010f)));
+                if (fx.scars >= 2) {
+                    /* Cheekbone diagonal dueling scar */
+                    const Vec3 re = ctx.eyeCentre[0];
+                    scarMask = maxf(scarMask, 1.0f - smoothstepf(0.0010f, 0.0025f,
+                        seg2(p.x, p.y, re.x + 0.008f, re.y - 0.016f, re.x + 0.030f, re.y - 0.044f)));
+                }
+                if (fx.scars >= 3) {
+                    scarMask = maxf(scarMask, 1.0f - smoothstepf(0.0009f, 0.0022f,
+                        seg2(p.x, p.y, -0.010f, m.mouthY - 0.009f, -0.017f, m.y.chinY + 0.012f)));
+                }
+                if (fx.scars >= 4) {
+                    scarMask = maxf(scarMask, 1.0f - smoothstepf(0.0010f, 0.0024f,
+                        seg2(p.x, p.y, -0.016f, noseY + headH * 0.034f, 0.016f, noseY + headH * 0.024f)));
+                }
+                if (scarMask > 0.01f) {
+                    const Vec3 scarCol = out->albedo.lerp(Vec3(0.86f, 0.64f, 0.62f), 0.45f);
+                    out->albedo = out->albedo.lerp(scarCol, scarMask * 0.85f);
+                    out->roughness = lerpf(out->roughness, 0.30f, scarMask * 0.80f);
+                    out->reliefGradient += Vec3(scarMask * 0.35f, -scarMask * 0.25f, 0.0f);
+                }
+            }
+
+            /* 4) Face Paint: sharp tactical / cyber stripes across cheeks & nose bridge */
+            if (fx.facePaint > 0 && face) {
+                const float stripeY = m.y.eyeY - headH * 0.115f;
+                const float band1 = 1.0f - smoothstepf(0.0035f, 0.0065f, std::fabs(p.y - stripeY - std::fabs(p.x) * 0.18f));
+                const float band2 = (fx.facePaint >= 2)
+                    ? (1.0f - smoothstepf(0.0022f, 0.0045f, std::fabs(p.y - (stripeY - 0.011f) - std::fabs(p.x) * 0.18f)))
+                    : 0.0f;
+                const float cheekZone = smoothstepf(0.008f, 0.022f, std::fabs(p.x)) * (1.0f - smoothstepf(m.faceWidth * 0.42f, m.faceWidth * 0.52f, std::fabs(p.x)));
+                const float paintMask = saturate((band1 + band2) * cheekZone);
+                const Vec3 paintCol = (fx.facePaint >= 3) ? fx.accent : Vec3(0.025f, 0.022f, 0.032f);
+                out->albedo = out->albedo.lerp(paintCol, paintMask * 0.88f);
+                out->roughness = lerpf(out->roughness, 0.42f, paintMask * 0.70f);
+            }
+
+            /* 5) Cyberware (MATRIX_07): surface-projected subdermal titanium seams + neon temple circuits */
+            if (fx.cyber > 0 && distToHead < headH * 1.05f && p.z < m.head.centreZ + m.head.rz * 0.12f) {
+                auto seg2 = [](float px, float py, float ax, float ay, float bx, float by) {
+                    const float dx = bx - ax, dy = by - ay;
+                    const float den = dx * dx + dy * dy;
+                    const float t = den < 1e-10f ? 0.0f : clampf(((px - ax) * dx + (py - ay) * dy) / den, 0.0f, 1.0f);
+                    const float rx = px - (ax + dx * t), ry = py - (ay + dy * t);
+                    return std::sqrt(rx * rx + ry * ry);
+                };
+                float seam = 0.0f;
+                float glow = 0.0f;
+                const float ax = std::fabs(p.x);
+                const bool allowedSide = (fx.cyber >= 2) || (p.x < -0.005f); /* level 1 = shaved -X side */
+                if (allowedSide && ax > m.faceWidth * 0.24f) {
+                    /* Angular subdermal cybernetic cheek/temple/jaw panel lines in lateral (z, y) & (x, y) */
+                    const float yEye = m.y.eyeY;
+                    const float zFront = m.head.centreZ - m.head.rz * 0.76f;
+                    const float zMid   = m.head.centreZ - m.head.rz * 0.34f;
+                    const float zTemple = m.head.centreZ - m.head.rz * 0.10f;
+                    /* Temple-to-cheekbone angular trace */
+                    seam = maxf(seam, 1.0f - smoothstepf(0.0009f, 0.0020f,
+                        seg2(p.z, p.y, zTemple, yEye + headH * 0.17f, zMid, yEye + headH * 0.03f)));
+                    seam = maxf(seam, 1.0f - smoothstepf(0.0009f, 0.0020f,
+                        seg2(p.z, p.y, zMid, yEye + headH * 0.03f, zFront, yEye - headH * 0.10f)));
+                    if (fx.cyber >= 2) {
+                        seam = maxf(seam, 1.0f - smoothstepf(0.0009f, 0.0020f,
+                            seg2(p.z, p.y, zFront, yEye - headH * 0.10f, zMid, m.y.chinY + headH * 0.06f)));
+                    }
+                    /* Glowing neon temple circuit ring & trace */
+                    const float ringR = std::sqrt(std::pow(p.z - (zTemple - 0.012f), 2.0f) +
+                                                  std::pow(p.y - (yEye + headH * 0.13f), 2.0f));
+                    glow = maxf(glow, 1.0f - smoothstepf(0.0010f, 0.0024f, std::fabs(ringR - 0.009f)));
+                    glow = maxf(glow, 1.0f - smoothstepf(0.0012f, 0.0028f, ringR));
+                    glow = maxf(glow, 1.0f - smoothstepf(0.0009f, 0.0022f,
+                        seg2(p.z, p.y, zTemple - 0.012f, yEye + headH * 0.13f, zMid, yEye + headH * 0.06f)));
+                }
+                if (seam > 0.01f) {
+                    out->albedo = out->albedo.lerp(Vec3(0.05f, 0.06f, 0.09f), seam * 0.92f);
+                    out->metallic = maxf(out->metallic, seam * 0.85f);
+                    out->roughness = lerpf(out->roughness, 0.16f, seam * 0.85f);
+                    out->occlusion *= 1.0f - 0.38f * seam;
+                    out->reliefGradient += Vec3(-seam * 0.45f, seam * 0.30f, 0.0f);
+                }
+                if (glow > 0.01f) {
+                    const Vec3 neonCore = (fx.accent * 2.4f + Vec3(0.22f, 0.18f, 0.32f)).minv(Vec3(1.0f, 1.0f, 1.0f));
+                    out->albedo = out->albedo.lerp(neonCore, saturate(glow));
+                    out->roughness = lerpf(out->roughness, 0.08f, saturate(glow));
+                    out->occlusion = lerpf(out->occlusion, 1.0f, saturate(glow));
+                }
+            }
+
+            /* 6) Tattoos: dark geometric cyber-tribal ink on neck, clavicles & arms */
+            if (fx.tattoo > 0 && p.y < m.y.chinY + 0.008f && p.y > m.y.waistY - 0.05f) {
+                const float geoA = std::sin(p.y * 155.0f + std::fabs(p.x) * 120.0f);
+                const float geoB = std::cos(p.z * 140.0f - p.y * 95.0f);
+                const float inkPattern = saturate((geoA * geoB - 0.28f) * 6.0f);
+                float bodyZone = mask3(p, Vec3(-m.neck.rx * 0.85f, m.y.neckBaseY + 0.035f, m.neck.centreZ),
+                                       Vec3(0.055f, 0.055f, 0.055f));
+                if (fx.tattoo >= 2) {
+                    for (int s2 = 0; s2 < 2; ++s2) {
+                        const Chain& c = ctx.chains[s2];
+                        bodyZone = maxf(bodyZone, 1.0f - smoothstepf(0.045f, 0.075f, segDist3(p, c.shoulder, c.wrist)));
+                    }
+                }
+                const float ink = saturate(inkPattern * bodyZone);
+                out->albedo = out->albedo.lerp(Vec3(0.025f, 0.032f, 0.042f), ink * 0.78f);
+            }
+
+            /* 7) Piercings: 3D-shaded metallic silver ear lobe/helix studs & nostril stud */
+            if (fx.pierce > 0) {
+                float stud = 0.0f;
+                for (int side = 0; side < 2; ++side) {
+                    const float sx = (side == 0) ? 1.0f : -1.0f;
+                    const Vec3 lobe(sx * m.head.rx * 1.03f, m.y.eyeY - headH * 0.145f, -m.head.rz * 0.08f);
+                    const Vec3 helix(sx * m.head.rx * 1.05f, m.y.eyeY + headH * 0.015f, -m.head.rz * 0.04f);
+                    stud = maxf(stud, 1.0f - smoothstepf(0.0024f, 0.0042f, (p - lobe).length()));
+                    if (fx.pierce >= 2) {
+                        stud = maxf(stud, 1.0f - smoothstepf(0.0022f, 0.0038f, (p - helix).length()));
+                    }
+                }
+                if (fx.pierce >= 3) {
+                    const Vec3 nostril(-m.head.rx * 0.115f, noseY - headH * 0.005f, faceFrontZ * 1.08f);
+                    stud = maxf(stud, 1.0f - smoothstepf(0.0016f, 0.0028f, (p - nostril).length()));
+                }
+                if (stud > 0.01f) {
+                    out->albedo = out->albedo.lerp(Vec3(0.78f, 0.80f, 0.84f), stud);
+                    out->metallic = maxf(out->metallic, stud * 0.92f);
+                    out->roughness = lerpf(out->roughness, 0.14f, stud);
+                }
+            }
+
+            /* 8) Facial Hair: follicle stipple & beard shadow across jaw, chin & philtrum */
+            if (fx.facialHair > 0 && face) {
+                const float beardZone = mask3(p, Vec3(0.0f, m.y.chinY + headH * 0.08f, faceFrontZ * 0.72f),
+                                              Vec3(m.jaw.rx * (fx.facialHair == 3 ? 0.52f : 1.08f), headH * 0.16f, m.head.rz * 0.72f));
+                const float lipClear = 1.0f - mask3(p, Vec3(0.0f, m.mouthY, faceFrontZ * 1.02f),
+                                                    Vec3(m.mouthWidth * 0.56f, m.lipWidth * 0.48f, 0.03f));
+                const float follicles = saturate((fbm(n, p * 460.0f, 2) - 0.38f) * 3.8f);
+                const float density = clampf(static_cast<float>(fx.facialHair) * 0.26f, 0.22f, 0.88f);
+                const float bMask = saturate(beardZone * lipClear * (0.45f + 0.55f * follicles) * density);
+                out->albedo = out->albedo.lerp(ctx.tone[REGION_HAIR] * 0.65f, bMask);
+                out->roughness = lerpf(out->roughness, 0.68f, bMask);
+            }
+        }
     }
 }
 
@@ -561,6 +834,11 @@ void evaluateLips(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
     albedo = albedo * (1.0f - 0.22f * saturate(std::fabs(t) / halfH - 0.58f));
     const float partingLine = std::exp(-std::pow(t / maxf(halfH * 0.12f, 1e-4f), 2.0f));
     albedo = albedo * (1.0f - 0.28f * partingLine * cornerFade);
+    if (ctx.fx.makeup >= 2) {
+        const float lipTintAmt = clampf(static_cast<float>(ctx.fx.makeup - 1) * 0.22f, 0.20f, 0.78f);
+        const Vec3 cyberLip = ctx.fx.accent * 0.75f + Vec3(0.18f, 0.03f, 0.12f);
+        albedo = albedo.lerp(cyberLip, lipTintAmt * (0.55f + 0.45f * lipT));
+    }
     out->albedo = albedo;
     /* Moist glossy inner lip (0.20) transitioning to satin outer vermilion (0.34). */
     out->roughness = clampf(0.34f - 0.14f * lipT * cornerFade + 0.04f * lines, 0.18f, 0.42f);
@@ -953,11 +1231,12 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
             const float t = saturate(0.35f + spec.skin_melanin * 1.2f);
             ctx.tone[REGION_HAIR] = Vec3(0.42f, 0.30f, 0.16f).lerp(Vec3(0.022f, 0.016f, 0.012f), t);
         }
-        /* Brows and lashes follow the hair, a little darker; procedural hair cards match hair tone. */
-        ctx.tone[REGION_LASH] = ctx.tone[REGION_HAIR] * 0.55f;
+        /* Keep brows & lashes naturally dark charcoal-espresso even when hair is brightly dyed. */
+        ctx.tone[REGION_LASH] = Vec3(0.024f, 0.018f, 0.016f).lerp(ctx.tone[REGION_HAIR] * 0.38f, 0.25f);
         ctx.tone[REGION_HAIR_CARD] = ctx.tone[REGION_HAIR];
     }
     ctx.ageFactor = saturate((spec.age_years - 18.0f) / 60.0f);
+    ctx.fx = parseCosmeticFx(spec.prompt);
     ctx.eyeRadius = metrics.eyeRadius;
     /* Chains and true eye centres from the same BodyField that constructed the geometry,
        refined to the exact post-dropToFloor vertex bounds of each analytic eyeball shell. */

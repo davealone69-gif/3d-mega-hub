@@ -48,7 +48,10 @@ enum class HairStyle(val value: Int) {
     CURLY(12),
 
     /** Many long braids from the scalp. */
-    BOX_BRAIDS(13);
+    BOX_BRAIDS(13),
+
+    /** Shaved undercut side fade with swept asymmetric crown locks. */
+    UNDERCUT(14);
 
     companion object {
         fun of(value: Int) = entries.firstOrNull { it.value == value } ?: MEDIUM

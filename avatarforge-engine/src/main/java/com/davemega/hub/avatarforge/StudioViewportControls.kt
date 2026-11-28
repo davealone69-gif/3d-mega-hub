@@ -25,6 +25,17 @@ enum class LightingPreset(val nativeId: Int, val label: String) {
     DRAMATIC_RIM(2, "Dramatic Rim"),
     NOIR_RIM(5, "Noir Rim"),
     OVERCAST(3, "Overcast"),
+    CYBER_NEON(6, "Cyber Neon"),
+}
+
+/**
+ * Single-finger viewport drag interaction mode in the Studio HUD.
+ * Two-finger pinch-to-zoom remains active in every mode.
+ */
+enum class ViewportDragMode(val label: String) {
+    ROTATE("Rotate"),
+    ZOOM("Zoom"),
+    PAN("Pan"),
 }
 
 /**
@@ -135,6 +146,7 @@ data class AvatarCustomizationState(
             HairStyle.BANGS -> "long hair with bangs"
             HairStyle.CURLY -> "curly hair"
             HairStyle.BOX_BRAIDS -> "box braids hair"
+            HairStyle.UNDERCUT -> "undercut hair"
         }
         val outfitWord = when (outfit) {
             Outfit.NONE -> "base anatomy"
@@ -212,6 +224,7 @@ data class AvatarCustomizationState(
             HairStyle.BANGS -> "Bangs"
             HairStyle.CURLY -> "Curly"
             HairStyle.BOX_BRAIDS -> "Box Braids"
+            HairStyle.UNDERCUT -> "Undercut"
         }
 
         fun displayName(outfit: Outfit): String = when (outfit) {

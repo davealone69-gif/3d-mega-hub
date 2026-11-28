@@ -293,6 +293,8 @@ class AvatarForgeSurfaceView(
     private var pendingYawDeg = 0f
     private var pendingPitchDeg = 0f
     private var pendingZoomScale = 1f
+    private var pendingPanRightFrac = 0f
+    private var pendingPanUpFrac = 0f
     private var pendingCameraReset = false
     private var pendingCameraFocus: Int? = null
     private var pendingCameraPresetId: Int? = null
@@ -311,6 +313,7 @@ class AvatarForgeSurfaceView(
     private var pendingClearHighlight = false
     @Volatile private var autoTurntable = false
     @Volatile private var userInteracting = false
+    @Volatile var viewportDragMode: ViewportDragMode = ViewportDragMode.ROTATE
     private var lastTouchX = 0f
     private var lastTouchY = 0f
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -463,6 +466,15 @@ class AvatarForgeSurfaceView(
         synchronized(cameraLock) { pendingYawDeg += degrees }
     }
 
+    /** Pans the camera target in screen space ([rightFrac], [upFrac]). */
+    fun panBy(rightFrac: Float, upFrac: Float) {
+        if (!rightFrac.isFinite() || !upFrac.isFinite()) return
+        synchronized(cameraLock) {
+            pendingPanRightFrac += rightFrac
+            pendingPanUpFrac += upFrac
+        }
+    }
+
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -543,8 +555,20 @@ class AvatarForgeSurfaceView(
                         lastTouchY = y
                         val viewSpan = max(1, minOf(width, height)).toFloat()
                         synchronized(cameraLock) {
-                            pendingYawDeg -= (dx / viewSpan) * 180.0f
-                            pendingPitchDeg += (dy / viewSpan) * 120.0f
+                            when (viewportDragMode) {
+                                ViewportDragMode.ROTATE -> {
+                                    pendingYawDeg -= (dx / viewSpan) * 180.0f
+                                    pendingPitchDeg += (dy / viewSpan) * 120.0f
+                                }
+                                ViewportDragMode.ZOOM -> {
+                                    val zoomDelta = (1.0f + (dy / viewSpan) * 1.4f).coerceIn(0.6f, 1.6f)
+                                    pendingZoomScale = (pendingZoomScale * zoomDelta).coerceIn(0.25f, 4.0f)
+                                }
+                                ViewportDragMode.PAN -> {
+                                    pendingPanRightFrac -= (dx / viewSpan) * 0.9f
+                                    pendingPanUpFrac += (dy / viewSpan) * 0.9f
+                                }
+                            }
                         }
                     }
                 }
@@ -713,6 +737,8 @@ class AvatarForgeSurfaceView(
                     var deltaYaw = 0f
                     var deltaPitch = 0f
                     var zoomScale = 1f
+                    var panRightNow = 0f
+                    var panUpNow = 0f
                     var resetCam = false
                     var cameraFocusNow: Int? = null
                     var cameraPresetId: Int? = null
@@ -733,6 +759,8 @@ class AvatarForgeSurfaceView(
                         deltaYaw = pendingYawDeg
                         deltaPitch = pendingPitchDeg
                         zoomScale = pendingZoomScale
+                        panRightNow = pendingPanRightFrac
+                        panUpNow = pendingPanUpFrac
                         resetCam = pendingCameraReset
                         cameraFocusNow = pendingCameraFocus
                         cameraPresetId = pendingCameraPresetId
@@ -752,6 +780,8 @@ class AvatarForgeSurfaceView(
                         pendingYawDeg = 0f
                         pendingPitchDeg = 0f
                         pendingZoomScale = 1f
+                        pendingPanRightFrac = 0f
+                        pendingPanUpFrac = 0f
                         pendingCameraReset = false
                         pendingCameraFocus = null
                         pendingCameraPresetId = null
@@ -886,6 +916,9 @@ class AvatarForgeSurfaceView(
                         }
                         if (deltaYaw != 0f || deltaPitch != 0f || zoomScale != 1f) {
                             nativeOrbitCamera(nativeHandle, deltaYaw, deltaPitch, zoomScale)
+                        }
+                        if (panRightNow != 0f || panUpNow != 0f) {
+                            nativePanCamera(nativeHandle, panRightNow, panUpNow)
                         }
                     }
                     if (clearHighlightNow) {
@@ -1522,6 +1555,7 @@ class AvatarForgeSurfaceView(
     ): Long
     private external fun nativeResize(handle: Long, width: Int, height: Int)
     private external fun nativeOrbitCamera(handle: Long, deltaYawDeg: Float, deltaPitchDeg: Float, zoomScale: Float)
+    private external fun nativePanCamera(handle: Long, deltaRightFrac: Float, deltaUpFrac: Float)
     private external fun nativeResetCamera(handle: Long)
     private external fun nativeSetCameraPreset(handle: Long, presetId: Int)
     private external fun nativeSetLightingPreset(handle: Long, presetId: Int)

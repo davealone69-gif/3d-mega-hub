@@ -135,7 +135,8 @@ bool isGarmentWord(const std::string& w) {
 
 bool isHairWord(const std::string& w) {
     static const char* const k[] = {"hair", "braid", "braids", "ponytail", "bun", "afro", "mohawk",
-                                    "locks", "dreadlocks", "bald", "buzz", "bob", "bangs", "fringe", "curls"};
+                                    "locks", "dreadlocks", "bald", "buzz", "bob", "bangs", "fringe",
+                                    "curls", "undercut", "sidecut"};
     return anyOf(w, k, static_cast<int>(sizeof(k) / sizeof(k[0])));
 }
 
@@ -411,6 +412,7 @@ int parsePrompt(const char* prompt, af_spec* spec, PromptParse* out) {
             else if (w == "bob") spec->hair_style = AF_HAIR_BOB;
             else if (w == "bangs" || w == "fringe") spec->hair_style = AF_HAIR_BANGS;
             else if (w == "curls") spec->hair_style = AF_HAIR_CURLY;
+            else if (w == "undercut" || w == "sidecut") spec->hair_style = AF_HAIR_UNDERCUT;
             else if (anyOf(w, kBraids, 4)) spec->hair_style = AF_HAIR_BRAIDS;
             else if (pendingStyle >= 0) {
                 spec->hair_style = pendingStyle;

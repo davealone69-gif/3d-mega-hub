@@ -96,7 +96,8 @@ typedef enum af_hair_style {
     AF_HAIR_BOB = 10,          /* cut level at the jaw, blunt ends                          */
     AF_HAIR_BANGS = 11,        /* shoulder length with a fringe across the forehead         */
     AF_HAIR_CURLY = 12,        /* a full mass of curls to the shoulders                     */
-    AF_HAIR_BOX_BRAIDS = 13    /* many long braids from the scalp                           */
+    AF_HAIR_BOX_BRAIDS = 13,   /* many long braids from the scalp                           */
+    AF_HAIR_UNDERCUT = 14      /* shaved undercut side with swept asymmetric crown locks    */
 } af_hair_style;
 
 /* Indices into af_spec.face. Each value is an offset from the engine's default face, -1..+1,

@@ -2156,6 +2156,15 @@ float BodyField::hairShape(const Vec3& p) const {
         case 13: thickness = 0.012f; puff = 0.015f; ropes = true;                 /* box braids */
                  hang = m_.y.neckBaseY + 0.006f * m_.height;
                  backFall = crown - headH * 2.20f; break;
+        case 14: { /* undercut: shaved -X temple buzz cap + swept +X side/crown volume */
+            const float sweepBlend = smoothstepf(-m_.head.rx * 0.28f, m_.head.rx * 0.35f, p.x);
+            thickness = lerpf(0.0042f, 0.0125f, sweepBlend);
+            puff = lerpf(0.0f, 0.016f, sweepBlend);
+            if (p.x > -m_.head.rx * 0.12f) {
+                hang = m_.y.chinY + headH * 0.04f;
+            }
+            break;
+        }
         default: return 1e9f;
     }
     thickness = maxf(thickness, minLayer() * 0.75f);   /* hair may be a little thinner than cloth */
