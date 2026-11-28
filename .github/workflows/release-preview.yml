@@ -1,0 +1,220 @@
+name: Release preview and Android emulator smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["work/engine-integration-candidate", "integration/avatarforge-renderer-port"]
+  pull_request:
+    branches: [main, "integration/**"]
+    paths:
+      - "app/**"
+      - "avatarforge-engine/**"
+      - "gradle/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/release-preview.yml"
+      - ".github/scripts/**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  signed-preview:
+    name: Signed release preview (ephemeral CI key)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;26.1.10909125 cmake;3.22.1"
+          accept-android-sdk-licenses: true
+      - name: Create one-run preview signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          STORE="$RUNNER_TEMP/3d-mega-hub-preview.jks"
+          STORE_PASS="$(openssl rand -hex 24)"
+          # Values written to GITHUB_ENV are printed with every later step unless they are masked.
+          # The key is discarded with the runner, but a signing password must never appear in a log.
+          echo "::add-mask::$STORE_PASS"
+          echo "ANDROID_RELEASE_STORE_FILE=$STORE" >> "$GITHUB_ENV"
+          echo "ANDROID_RELEASE_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "ANDROID_RELEASE_KEY_ALIAS=preview" >> "$GITHUB_ENV"
+          echo "ANDROID_RELEASE_KEY_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          keytool -genkeypair -noprompt -keystore "$STORE" -storetype JKS \
+            -storepass "$STORE_PASS" -keypass "$STORE_PASS" -alias preview \
+            -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=3D Mega Hub CI Preview,O=Ephemeral Build,C=AU"
+      - name: Test and build signed release APK and AAB
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace clean testDebugUnitTest lintDebug assembleRelease bundleRelease
+      - name: Verify the signed APK and AAB by reading them back
+        shell: bash
+        env:
+          SIGNING_IDENTITY_LABEL: "ephemeral one-run CI preview key (NOT the production identity)"
+        run: |
+          set -euo pipefail
+          mkdir -p release-preview
+          APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          AAB="$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)"
+          test -n "$APK" && test -s "$APK"
+          test -n "$AAB" && test -s "$AAB"
+          cp "$APK" release-preview/3D-Mega-Hub-preview-release.apk
+          cp "$AAB" release-preview/3D-Mega-Hub-preview-release.aab
+          bash .github/scripts/verify-release.sh verify \
+            release-preview/3D-Mega-Hub-preview-release.apk \
+            release-preview/3D-Mega-Hub-preview-release.aab \
+            release-preview
+          keytool -list -v -keystore "$ANDROID_RELEASE_STORE_FILE" \
+            -storepass "$ANDROID_RELEASE_STORE_PASSWORD" -alias "$ANDROID_RELEASE_KEY_ALIAS" \
+            > release-preview/ephemeral-certificate.txt
+          cat > release-preview/IMPORTANT.txt <<'EOF'
+          PREVIEW SIGNING ONLY
+          This APK and AAB are signed with a randomly generated, one-run CI key.
+          The private key is intentionally not retained. These artifacts are suitable
+          for installation/testing, but cannot receive future in-place updates signed
+          with this identity and are NOT the production release signing identity.
+          Configure a user-owned release keystore in protected CI secrets for production.
+          Samsung SM-S921B runtime is not proven by this workflow.
+          EOF
+      - name: Rebuild from clean and compare bytes (reproducibility)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A second build that reuses cached task outputs would compare the cache with itself.
+          ./gradlew --no-daemon --stacktrace --no-build-cache clean assembleRelease bundleRelease
+          APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          AAB="$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)"
+          status=0
+          bash .github/scripts/verify-release.sh compare "$APK" "$AAB" release-preview || status=$?
+          { echo '```'; cat release-preview/REPRODUCIBILITY.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: 3D-Mega-Hub-signed-preview
+          path: release-preview/*
+          if-no-files-found: ignore
+          retention-days: 14
+
+  emulator-launch:
+    name: Android emulator install and launch smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # checks: write is used by one step only, to attach a screenshot copy to the commit.
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "emulator platform-tools platforms;android-30 platforms;android-34 platforms;android-35 build-tools;35.0.0 ndk;26.1.10909125 cmake;3.22.1"
+          accept-android-sdk-licenses: true
+      - name: Build debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Prepare emulator diagnostics
+        if: always()
+        run: mkdir -p emulator-diagnostics
+      - name: Enable KVM hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -memory 4096 -cores 2 -no-window -no-audio -no-boot-anim -gpu swangle -no-snapshot -wipe-data
+          emulator-boot-timeout: 900
+          script: bash .github/scripts/emulator-smoke.sh
+      - name: Store small screenshot copies as check runs (evidence only, readable through the API)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # Evidence only: nothing here may fail the job.
+          python3 -m venv "$RUNNER_TEMP/screenshot-venv" || true
+          "$RUNNER_TEMP/screenshot-venv/bin/pip" install --quiet pillow || true
+          "$RUNNER_TEMP/screenshot-venv/bin/python" .github/scripts/publish_screenshot_check.py \
+            "Avatar Studio with the bundled model (glTF viewer)" \
+            emulator-diagnostics/avatar-studio-screen.png || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: 3D-Mega-Hub-emulator-smoke-diagnostics
+          path: emulator-diagnostics/*
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release-apk-launch:
+    name: Signed release APK install and launch on emulator
+    runs-on: ubuntu-latest
+    needs: signed-preview
+    # Run whenever the signed APK was uploaded, including when only the reproducibility comparison
+    # failed. With no artifact the download step fails and so does this job.
+    if: ${{ !cancelled() }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "emulator platform-tools platforms;android-30 build-tools;35.0.0"
+          accept-android-sdk-licenses: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: 3D-Mega-Hub-signed-preview
+          path: release-preview
+      - name: Confirm the downloaded APK is the verified artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-preview
+          cat VERIFICATION-SUMMARY.txt
+          grep ' 3D-Mega-Hub-preview-release.apk$' SHA256SUMS | sha256sum --check
+          mkdir -p ../emulator-diagnostics
+      - name: Enable KVM hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -memory 4096 -cores 2 -no-window -no-audio -no-boot-anim -gpu swangle -no-snapshot -wipe-data
+          emulator-boot-timeout: 900
+          script: SMOKE_APK=release-preview/3D-Mega-Hub-preview-release.apk bash .github/scripts/emulator-smoke.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: 3D-Mega-Hub-release-apk-emulator-diagnostics
+          path: emulator-diagnostics/*
+          if-no-files-found: ignore
+          retention-days: 14
