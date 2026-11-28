@@ -20,8 +20,8 @@ class StudioViewportControlsTest {
         assertEquals(4, LightingPreset.REMBRANDT.nativeId)
         assertEquals(5, LightingPreset.NOIR_RIM.nativeId)
         assertEquals(6, LightingPreset.CYBER_NEON.nativeId)
-        assertEquals(14, HairStyle.UNDERCUT.code)
-        assertEquals(listOf(ViewportDragMode.ROTATE, ViewportDragMode.ZOOM, ViewportDragMode.PAN), ViewportDragMode.entries)
+        assertEquals(14, HairStyle.UNDERCUT.value)
+        assertEquals(listOf(ViewportDragMode.ROTATE, ViewportDragMode.ZOOM, ViewportDragMode.PAN), ViewportDragMode.entries.toList())
     }
 
     @Test
