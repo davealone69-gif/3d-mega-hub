@@ -216,44 +216,42 @@ BodyField::BodyField(const BodyMetrics& metrics) : m_(metrics), noise_(metrics.s
            images of each other. With it, both thumbs point forward (-Z). */
         const Vec3 across = (palmNormal.cross(dirDown) * -sx).normalizedOr({0, 0, -1});
 
-        const float spacing = m_.palmWidth * 0.245f;
-        const Vec3 knuckleLineCentre = c.palmCentre + dirDown * (m_.handLength * 0.20f);
+        const float spacing = m_.palmWidth * 0.262f;
+        const Vec3 knuckleLineCentre = c.palmCentre + dirDown * (m_.handLength * 0.21f);
         for (int i = 0; i < 5; ++i) {
             if (i == 0) {
-                /* Thumb. Its base (the carpometacarpal joint) is at the thumb-side edge of the
-                   palm near the wrist. In the relaxed hand the thumb points down and forward,
-                   about 40 degrees off the fingers, and turns a little towards the palm. */
-                const Vec3 base = c.palmCentre + across * (m_.palmWidth * 0.40f) +
-                                  palmNormal * (m_.palmThickness * 0.20f) -
-                                  dirDown * (m_.handLength * 0.15f);
-                const Vec3 dirMeta = (dirDown * 0.74f + across * 0.64f + palmNormal * 0.20f).normalizedOr(dirDown);
-                const Vec3 dirTip = (dirDown * 0.86f + across * 0.46f + palmNormal * 0.22f).normalizedOr(dirDown);
+                /* Thumb. Its base (the carpometacarpal joint) sits on the radial-palmar border
+                   near the wrist; in a relaxed hand the thumb angles ~36 deg forward of the palm. */
+                const Vec3 base = c.palmCentre + across * (m_.palmWidth * 0.36f) +
+                                  palmNormal * (m_.palmThickness * 0.16f) -
+                                  dirDown * (m_.handLength * 0.16f);
+                const Vec3 dirMeta = (dirDown * 0.76f + across * 0.61f + palmNormal * 0.20f).normalizedOr(dirDown);
+                const Vec3 dirTip = (dirDown * 0.88f + across * 0.42f + palmNormal * 0.20f).normalizedOr(dirDown);
                 const float L = m_.fingerLength[0];
                 c.fingerKnuckle[0] = base;
-                c.fingerJoints[0][0] = base + dirMeta * (L * 0.46f);
-                c.fingerJoints[0][1] = c.fingerJoints[0][0] + dirTip * (L * 0.30f);
+                c.fingerJoints[0][0] = base + dirMeta * (L * 0.45f);
+                c.fingerJoints[0][1] = c.fingerJoints[0][0] + dirTip * (L * 0.31f);
                 c.fingerJoints[0][2] = c.fingerJoints[0][1] + dirTip * (L * 0.24f);
                 c.fingerTip[0] = c.fingerJoints[0][2];
                 continue;
             }
-            /* Index..little, centred on the palm: +1.5, +0.5, -0.5, -1.5 spacings. The row used
-               to be centred on the middle finger, which hung the little finger off the palm. */
+            /* Index..little, centred on the metacarpal head arch (+1.5, +0.5, -0.5, -1.5 spacings). */
             const float acrossOffset = (2.5f - static_cast<float>(i)) * spacing;
-            /* The knuckles lie on an arc, not a line: the index and little finger start higher. */
-            const float arc = (i == 2 || i == 3) ? 0.0f : (i == 1 ? 0.035f : 0.075f);
+            /* Anatomical metacarpal cascade: middle & ring project furthest, pinky & index higher. */
+            const float arc = (i == 2) ? 0.0f : (i == 3 ? 0.015f : (i == 1 ? 0.032f : 0.072f));
             const Vec3 knuckle = knuckleLineCentre + across * acrossOffset -
                                  dirDown * (m_.handLength * arc) +
-                                 palmNormal * (m_.palmThickness * 0.05f);
+                                 palmNormal * (m_.palmThickness * 0.03f);
             const float L = m_.fingerLength[i];
-            /* Relaxed hand: each joint a little more flexed than the last, curling towards the
-               palm, and the outer fingers fanning slightly away from the middle one. */
-            const Vec3 fan = across * ((2.5f - static_cast<float>(i)) * 0.045f);
-            const Vec3 d1 = (rotateToward(dirDown, palmNormal, radians(10.0f)) + fan).normalizedOr(dirDown);
-            const Vec3 d2 = rotateToward(d1, palmNormal, radians(14.0f));
-            const Vec3 d3 = rotateToward(d2, palmNormal, radians(12.0f));
+            /* Natural relaxed hand splay (~5 deg per interdigital cleft) keeps every finger
+               cleanly separated at 4 mm extraction resolution while preserving gentle palmar curl. */
+            const Vec3 fan = across * ((2.5f - static_cast<float>(i)) * 0.088f);
+            const Vec3 d1 = (rotateToward(dirDown, palmNormal, radians(8.5f)) + fan).normalizedOr(dirDown);
+            const Vec3 d2 = rotateToward(d1, palmNormal, radians(11.0f));
+            const Vec3 d3 = rotateToward(d2, palmNormal, radians(9.5f));
             c.fingerKnuckle[i] = knuckle;
-            c.fingerJoints[i][0] = knuckle + d1 * (L * 0.44f);
-            c.fingerJoints[i][1] = c.fingerJoints[i][0] + d2 * (L * 0.32f);
+            c.fingerJoints[i][0] = knuckle + d1 * (L * 0.45f);
+            c.fingerJoints[i][1] = c.fingerJoints[i][0] + d2 * (L * 0.31f);
             c.fingerJoints[i][2] = c.fingerJoints[i][1] + d3 * (L * 0.24f);
             c.fingerTip[i] = c.fingerJoints[i][2];
             c.middleTip = c.fingerTip[2];
@@ -315,19 +313,20 @@ BodyField::BodyField(const BodyMetrics& metrics) : m_(metrics), noise_(metrics.s
      */
     const float bridgeF = m_.face[AF_FACE_NOSE_BRIDGE];
     noseBridge_ = {0.0f, m_.y.eyeY + headH * 0.012f, zFront * 0.945f - headH * 0.022f * bridgeF};
-    noseTip_ = {0.0f, m_.y.eyeY - headH * 0.185f, zFront * 1.225f - headH * 0.012f * bridgeF};
-    chin_ = {0.0f, m_.y.chinY + headH * 0.062f, zFront * 0.75f};
+    noseTip_ = {0.0f, m_.y.eyeY - headH * 0.185f, zFront * 1.210f - headH * 0.012f * bridgeF};
+    chin_ = {0.0f, m_.y.chinY + headH * 0.064f, zFront * 0.77f};
     browRidge_ = {0.0f, m_.y.eyeY + headH * 0.062f, zFront * 0.95f};
     mouthCentre_ = {0.0f, m_.mouthY, zFront * 0.925f};
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
-        /* Angle of the jaw: below the ear lobe, at the back of the face. */
-        jawCorner_[s] = {sx * m_.jaw.rx * (female ? 0.66f : 0.80f) * (1.0f + 0.10f * m_.face[AF_FACE_JAW_WIDTH]),
-                         m_.y.chinY + headH * 0.20f, -m_.head.rz * 0.04f};
-        cheek_[s] = {sx * m_.head.rx * 0.56f, m_.y.chinY + headH * 0.30f, zFront * 0.70f};
+        /* Angle of the jaw (gonion): tucked higher and narrower on feminine faces so the lower
+           face tapers into an oval/heart contour rather than a square rectangular brick. */
+        jawCorner_[s] = {sx * m_.jaw.rx * (female ? 0.58f : 0.74f) * (1.0f + 0.10f * m_.face[AF_FACE_JAW_WIDTH]),
+                         m_.y.chinY + headH * (female ? 0.24f : 0.20f), -m_.head.rz * 0.06f};
+        cheek_[s] = {sx * m_.head.rx * 0.56f, m_.y.chinY + headH * 0.31f, zFront * 0.71f};
         /* One eye centre for everything: the field, the rig and the texture bake all read m_.eyeZ. */
         eyeCentre_[s] = {sx * m_.eyeSeparation * 0.5f, m_.y.eyeY, m_.eyeZ};
-        earCentre_[s] = {sx * m_.head.rx * 1.05f, m_.y.eyeY - headH * 0.055f, zFront * 0.10f};
+        earCentre_[s] = {sx * m_.head.rx * 1.03f, m_.y.eyeY - headH * 0.055f, zFront * 0.08f};
     }
     (void)headC; (void)neckBase; (void)neckTop;
 }
@@ -582,10 +581,34 @@ float BodyField::torso(const Vec3& p) const {
  * ======================================================================================= */
 float BodyField::armChain(const Vec3& p, const Chain& c) const {
     const float sx = static_cast<float>(c.side);
-    /* Upper arm and forearm as tapered capsules; the elbow keeps a slightly larger radius
-       so the joint does not pinch when the arm bends during animation. */
+    /* Upper arm as a tapered capsule; distal forearm flattens smoothly from a round elbow into
+       an anatomical elliptical wrist (~52 x 35 mm female, ~59 x 40 mm male) without a swollen
+       carpal bulge. */
     float d = sdTaperedCapsule(p, c.shoulder, c.elbow, m_.upperArmR * 1.02f, m_.elbowR);
-    d = smin(d, sdTaperedCapsule(p, c.elbow, c.wrist, m_.elbowR * 0.98f, m_.wristR), 0.016f);
+    {
+        const Vec3 foreAxis = c.wrist - c.elbow;
+        const float foreL = maxf(foreAxis.length(), 1e-4f);
+        const Vec3 uDown = foreAxis / foreL;
+        /* Gram-Schmidt orthonormal basis perpendicular to the true forearm axis so splay never
+           shears the distal forearm away from c.wrist. */
+        const Vec3 uNorm = (Vec3(-sx, 0.0f, 0.0f) - uDown * (-sx * uDown.x)).normalizedOr(Vec3(-sx, 0.0f, 0.0f));
+        const Vec3 uAcross = (uNorm.cross(uDown) * -sx).normalizedOr({0, 0, -1});
+        const Vec3 rq = p - c.elbow;
+        const float yL = rq.dot(uDown);
+        const float reachL = foreL + 0.012f;
+        const float t = clampf(yL / foreL, 0.0f, 1.0f);
+        const float flatT = smoothstepf(0.28f, 1.0f, t);
+        const float rN = lerpf(m_.elbowR * 0.96f, m_.wristR * 0.74f, flatT);
+        const float rA = lerpf(m_.elbowR * 0.98f, m_.wristR * 1.08f, flatT);
+        const float xN = rq.dot(uNorm) / maxf(rN, 1e-4f);
+        const float zA = rq.dot(uAcross) / maxf(rA, 1e-4f);
+        const float rad = (std::sqrt(xN * xN + zA * zA) - 1.0f) * minf(rN, rA);
+        const float axial = (yL < 0.0f) ? -yL : ((yL > reachL) ? (yL - reachL) : 0.0f);
+        const float foreD = (axial > 0.0f)
+            ? (std::sqrt(maxf(rad, 0.0f) * maxf(rad, 0.0f) + axial * axial) + minf(maxf(rad, axial), 0.0f))
+            : rad;
+        d = smin(d, foreD, 0.014f);
+    }
 
     /* Deltoid - wraps the glenohumeral joint and hangs BELOW the acromion so its top sits
        flush with the natural shoulder line rather than rising above the collarbone like a pad. */
@@ -609,11 +632,6 @@ float BodyField::armChain(const Vec3& p, const Chain& c) const {
         d = smin(d, blob(p, c.elbow + foreDir * (m_.forearmLen * 0.26f) + Vec3(0, 0, -m_.forearmR * 0.55f),
                          Vec3(m_.forearmR * 0.62f, m_.forearmLen * 0.22f, m_.forearmR * 0.52f + m_.brachioradialisBulge)), 0.018f);
     }
-    /* Elliptical carpal wrist bridge so the round distal forearm flattens smoothly into the palm
-       without a dorsal/palmar step above the wrist. */
-    const Vec3 wristBridge = c.wrist + (c.palmCentre - c.wrist) * 0.28f;
-    d = smin(d, sdEllipsoid(p - wristBridge,
-                            Vec3(m_.palmThickness * 0.54f, m_.handLength * 0.16f, m_.wristR * 1.08f)), 0.014f);
     return d;
 }
 
@@ -686,16 +704,23 @@ float BodyField::legChain(const Vec3& p, const Chain& c) const {
  */
 void BodyField::toeSegment(const Chain& c, int i, float ground, float ballZ, Vec3* from, Vec3* to) const {
     const float sx = static_cast<float>(c.side);
-    static const float kAcross[5] = {-0.335f, -0.120f, 0.055f, 0.210f, 0.350f};   /* medial .. lateral */
+    /* Clinical metatarsal-to-toe splay so all 5 toes maintain open interdigital clefts at 4 mm
+       extraction resolution rather than fusing into round balloon lobes. */
+    static const float kAcross[5] = {-0.350f, -0.115f, 0.060f, 0.220f, 0.370f};   /* medial .. lateral */
     const float r = m_.toeRadius[i];
     const float x = sx * m_.footWidth * kAcross[i];
+    const float splay = sx * m_.footWidth * ((i == 0) ? -0.018f : 0.016f * static_cast<float>(i - 1));
     /* The toe line slants back from the second toe to the little toe. */
-    const float zStart = ballZ - m_.footLength * 0.040f + m_.footLength * 0.018f * static_cast<float>(i > 1 ? i - 1 : 0);
-    *from = Vec3(x, ground + r * 0.98f, zStart + r * 0.4f);
-    *to = Vec3(x * 1.03f, ground + r * 0.90f, zStart - m_.toeLength[i] + r);
+    const float zStart = ballZ - m_.footLength * 0.036f + m_.footLength * 0.019f * static_cast<float>(i > 1 ? i - 1 : 0);
+    *from = Vec3(x, ground + r * 0.86f, zStart + r * 0.35f);
+    *to = Vec3(x + splay, ground + r * 0.78f, zStart - m_.toeLength[i] + r * 0.85f);
 }
 
 float BodyField::footShape(const Vec3& p, const Chain& c) const {
+    {
+        const float highest = c.ankle.y + 0.045f;
+        if (p.y > highest + 0.04f) return p.y - highest;
+    }
     const float sx = static_cast<float>(c.side);
     /*
      * The foot is built in a frame anchored at the ANKLE, with toe-out expressed as a yaw about
@@ -713,29 +738,22 @@ float BodyField::footShape(const Vec3& p, const Chain& c) const {
     const float ground = footGround(c) + soleGap;
     const float ballZ = ballL.z;
 
-    /*
-     * Heel, instep, forefoot and the outer border, joined with wide blends so the foot is one
-     * form. The earlier version stacked four ellipsoids with 10 mm blends between a "heel" and a
-     * ball that were 54 mm apart (the heel offset had the wrong sign), which is the ringed lump
-     * in front of the ankle; and it had no heel behind the ankle at all.
-     */
     float d = sdEllipsoid(q - Vec3(0.0f, ground + Hf * 0.42f, heelL.z),
-                          Vec3(W * 0.33f, Hf * 0.46f, L * 0.105f));
+                          Vec3(W * 0.32f, Hf * 0.45f, L * 0.102f));
     {
-        /* Instep: a low, wide ridge from the front of the ankle to the ball. The capsule is
-           evaluated in a frame squashed in X, which gives it an elliptical section. */
-        const float wide = 1.45f;
+        /* Instep: a low, wide ridge from the front of the ankle to the ball. */
+        const float wide = 1.42f;
         const Vec3 qs(q.x / wide, q.y, q.z);
-        const Vec3 a(0.0f, ground + Hf * 0.60f, -L * 0.03f);
-        const Vec3 b(sx * 0.004f / wide, ground + Hf * 0.30f, ballZ + L * 0.02f);
-        d = smin(d, sdTaperedCapsule(qs, a, b, Hf * 0.36f, Hf * 0.27f), 0.022f);
+        const Vec3 a(0.0f, ground + Hf * 0.58f, -L * 0.03f);
+        const Vec3 b(sx * 0.004f / wide, ground + Hf * 0.28f, ballZ + L * 0.025f);
+        d = smin(d, sdTaperedCapsule(qs, a, b, Hf * 0.35f, Hf * 0.25f), 0.020f);
     }
-    /* Forefoot: the ball, the widest part of the foot. */
-    d = smin(d, sdEllipsoid(q - Vec3(sx * W * 0.03f, ground + Hf * 0.27f, ballZ + L * 0.035f),
-                            Vec3(W * 0.50f, Hf * 0.30f, L * 0.125f)), 0.020f);
-    /* Outer border: on the ground from the heel to the little toe. */
-    d = smin(d, sdCapsule(q, Vec3(sx * W * 0.20f, ground + Hf * 0.17f, heelL.z * 0.5f),
-                          Vec3(sx * W * 0.30f, ground + Hf * 0.16f, ballZ + L * 0.03f), Hf * 0.17f), 0.020f);
+    /* Forefoot: the metatarsal ball, stopping slightly behind the interdigital toe web line. */
+    d = smin(d, sdEllipsoid(q - Vec3(sx * W * 0.025f, ground + Hf * 0.25f, ballZ + L * 0.042f),
+                            Vec3(W * 0.47f, Hf * 0.27f, L * 0.112f)), 0.018f);
+    /* Outer border: on the ground from the heel to the fifth metatarsal. */
+    d = smin(d, sdCapsule(q, Vec3(sx * W * 0.20f, ground + Hf * 0.16f, heelL.z * 0.5f),
+                          Vec3(sx * W * 0.30f, ground + Hf * 0.15f, ballZ + L * 0.035f), Hf * 0.16f), 0.018f);
     /* Longitudinal arch: carved on the inner side only, between heel and ball. */
     {
         const float arch = sdEllipsoid(q - Vec3(-sx * W * 0.36f, ground - Hf * 0.02f,
@@ -744,25 +762,28 @@ float BodyField::footShape(const Vec3& p, const Chain& c) const {
         d = smax(d, -arch, 0.014f);
     }
 
-    /* Toes: side by side, each its own chain, joined to one another with a hard minimum (they
-       touch; a smooth union would web them) and then blended into the forefoot. */
+    /* Toes: oval-flattened cross-sections (wider than tall) joined by hard minimum so adjacent
+       toes stay distinct rather than swelling into spherical bubbles. */
     float toes = 1e9f;
     for (int i = 0; i < 5; ++i) {
         Vec3 from, to;
         toeSegment(c, i, ground, ballZ, &from, &to);
         const float tr = m_.toeRadius[i];
-        float t = sdTaperedCapsule(q, from, to, tr * 1.06f, tr * 0.96f);
-        /* Nail plate on top of the last phalanx. */
-        t = smin(t, blob(q, to + Vec3(0.0f, tr * 0.62f, tr * 0.10f), Vec3(tr * 0.66f, tr * 0.30f, tr * 0.62f)), 0.002f);
+        const Vec3 qFlat(q.x, ground + (q.y - ground) / 0.84f, q.z);
+        const Vec3 fromF(from.x, ground + (from.y - ground) / 0.84f, from.z);
+        const Vec3 toF(to.x, ground + (to.y - ground) / 0.84f, to.z);
+        float t = sdTaperedCapsule(qFlat, fromF, toF, tr * 1.02f, tr * 0.90f) * 0.84f;
+        /* Subtle flat nail plate on top of the distal toe phalanx. */
+        t = smin(t, blob(q, to + Vec3(0.0f, tr * 0.60f, tr * 0.08f),
+                         Vec3(tr * 0.52f, tr * 0.18f, tr * 0.48f)), 0.0012f);
         toes = minf(toes, t);
     }
-    d = smin(d, toes, 0.008f);
+    d = smin(d, toes, 0.005f);
 
-    /* Ankle stump, at the local origin, so the foot and shin fields overlap across the joint. */
-    d = smin(d, sdCapsule(q, Vec3(0, -0.025f, 0.0f), Vec3(0, 0.025f, 0.002f), m_.ankleRx * 1.02f), 0.016f);
+    /* Ankle stump, plus subtle medial & lateral malleoli landmarks. */
+    d = smin(d, sdCapsule(q, Vec3(0, -0.025f, 0.0f), Vec3(0, 0.025f, 0.002f), m_.ankleRx * 1.00f), 0.015f);
 
-    /* Flatten the sole onto the contact plane: smooth unions push the surface outward, and the
-       sole has to be a plane to stand on. */
+    /* Flatten the sole onto the contact plane. */
     d = smax(d, ground - q.y, 0.004f);
     return d;
 }
@@ -771,65 +792,84 @@ float BodyField::footShape(const Vec3& p, const Chain& c) const {
  * Hands
  * ======================================================================================= */
 float BodyField::handShape(const Vec3& p, const Chain& c) const {
+    const Vec3 q = p - c.palmCentre;
+    {
+        const float maxHandR = m_.handLength * 0.78f + m_.palmWidth * 0.65f;
+        const float cutR = maxHandR + 0.04f;
+        const float r2 = q.lengthSq();
+        if (r2 > cutR * cutR) return std::sqrt(r2) - maxHandR;
+    }
     const float sx = static_cast<float>(c.side);
     const Vec3 dirDown = (c.wrist - c.elbow).normalizedOr({0, -1, 0});
-    const Vec3 palmNormal(-sx, 0.0f, 0.0f);
+    const Vec3 palmNormal = (Vec3(-sx, 0.0f, 0.0f) - dirDown * (-sx * dirDown.x)).normalizedOr(Vec3(-sx, 0.0f, 0.0f));
     /* Same frame as the chain: `across` points from the little finger to the thumb (forward). */
     const Vec3 across = (palmNormal.cross(dirDown) * -sx).normalizedOr({0, 0, -1});
 
     /*
-     * Palm: a flat slab with fully rounded edges, in the hand's own frame, a little narrower at
-     * the wrist than at the knuckles. An ellipsoid (the previous shape) comes to a point at both
-     * ends, so at the knuckle line it was a third of the width of the finger row and the fingers
-     * hung off a ball; a box with a large corner radius (the shape before that) was 52 mm thick.
+     * Metacarpal palm slab: outer breadth matches m_.palmWidth (~75 mm female, ~87 mm male) at
+     * the MCP heads and tapers cleanly to the elliptical wrist (~51.5 mm female) at the heel,
+     * with outer dorsopalmar thickness matching m_.palmThickness (~23 mm female).
      */
-    const Vec3 q = p - c.palmCentre;
     const float alongDown = q.dot(dirDown);
     const float alongAcross = q.dot(across);
     const float alongNormal = q.dot(palmNormal);
-    const float halfLen = m_.handLength * 0.26f;
-    const float edge = m_.palmThickness * 0.44f;
-    const float widen = lerpf(0.84f, 1.0f, saturate((alongDown + halfLen) / maxf(2.0f * halfLen, 1e-4f)));
-    float d = sdRoundBox(Vec3(alongAcross / widen, alongDown, alongNormal),
-                         Vec3(maxf(m_.palmWidth * 0.5f - edge, 1e-4f), maxf(halfLen - edge * 0.5f, 1e-4f),
-                              maxf(m_.palmThickness * 0.5f - edge, 1e-4f)),
+    const float halfLen = m_.handLength * 0.235f;
+    const float edge = m_.palmThickness * 0.40f;
+    const float palmT = saturate((alongDown + halfLen) / maxf(2.0f * halfLen, 1e-4f));
+    const float halfBreadth = lerpf(m_.wristR * 1.10f, m_.palmWidth * 0.50f, palmT);
+    float d = sdRoundBox(Vec3(alongAcross, alongDown, alongNormal),
+                         Vec3(maxf(halfBreadth - edge, 1e-4f), maxf(halfLen - edge * 0.45f, 1e-4f),
+                              maxf(m_.palmThickness * 0.50f - edge, 1e-4f)),
                          edge);
-    /* Thenar pad (base of the thumb) and hypothenar pad (little-finger side), on the palm side. */
+    /* Embedded thenar (radial-palmar) & hypothenar (ulnar-palmar) muscle pads tucked strictly
+       inside the metacarpal silhouette so they add organic palmar contour without bloating palm width. */
     d = smin(d, blob(Vec3(alongAcross, alongDown, alongNormal),
-                     Vec3(m_.palmWidth * 0.30f, -m_.handLength * 0.07f, m_.palmThickness * 0.22f),
-                     Vec3(m_.palmWidth * 0.26f, m_.handLength * 0.15f, m_.palmThickness * 0.40f)), 0.012f);
+                     Vec3(m_.palmWidth * 0.22f, -m_.handLength * 0.05f, m_.palmThickness * 0.18f),
+                     Vec3(m_.palmWidth * 0.22f, m_.handLength * 0.13f, m_.palmThickness * 0.34f)), 0.007f);
     d = smin(d, blob(Vec3(alongAcross, alongDown, alongNormal),
-                     Vec3(-m_.palmWidth * 0.30f, -m_.handLength * 0.05f, m_.palmThickness * 0.16f),
-                     Vec3(m_.palmWidth * 0.18f, m_.handLength * 0.14f, m_.palmThickness * 0.34f)), 0.012f);
+                     Vec3(-m_.palmWidth * 0.25f, -m_.handLength * 0.04f, m_.palmThickness * 0.14f),
+                     Vec3(m_.palmWidth * 0.16f, m_.handLength * 0.12f, m_.palmThickness * 0.28f)), 0.006f);
 
-    /* Carpal bridge: elliptical transition from distal forearm into the heel of the palm so
-       there is no dorsal bulb or step at the wrist. */
+    /* Tight carpal heel flush with the elliptical forearm wrist (zero step or dorsal lump). */
     {
-        const Vec3 carpalC = (c.wrist + c.palmCentre) * 0.5f - dirDown * (halfLen * 0.20f);
+        const Vec3 carpalC = c.wrist + dirDown * (m_.handLength * 0.05f);
         const Vec3 cq = p - carpalC;
         const Vec3 carpalLocal(cq.dot(across), cq.dot(dirDown), cq.dot(palmNormal));
         d = smin(d, sdEllipsoid(carpalLocal,
-                                Vec3(m_.wristR * 1.12f, m_.handLength * 0.22f, m_.palmThickness * 0.52f)), 0.014f);
+                                Vec3(m_.wristR * 1.08f, m_.handLength * 0.12f, m_.wristR * 0.76f)), 0.006f);
     }
 
-    /* Subtle palmar hollow & dorsal extensor tendon definition for realistic close-up hands. */
+    /* Subtle central palmar hollow. */
     {
-        const float palmarCup = sdEllipsoid(Vec3(alongAcross, alongDown - halfLen * 0.12f, alongNormal - m_.palmThickness * 0.52f),
-                                            Vec3(m_.palmWidth * 0.24f, halfLen * 0.55f, m_.palmThickness * 0.20f));
-        d = smax(d, -palmarCup, 0.008f);
+        const float palmarCup = sdEllipsoid(Vec3(alongAcross, alongDown - halfLen * 0.10f, alongNormal - m_.palmThickness * 0.52f),
+                                            Vec3(m_.palmWidth * 0.22f, halfLen * 0.50f, m_.palmThickness * 0.18f));
+        d = smax(d, -palmarCup, 0.006f);
     }
 
-    /* Knuckle ridge: the heads of the metacarpals, which is what the fingers actually grow from. */
-    d = smin(d, sdTaperedCapsule(p, c.fingerKnuckle[1], c.fingerKnuckle[4],
-                                 m_.fingerRadius[1] * 1.12f, m_.fingerRadius[4] * 1.12f), 0.008f);
-    d = smin(d, sdTaperedCapsule(p, c.fingerKnuckle[2], c.fingerKnuckle[3],
-                                 m_.fingerRadius[2] * 1.14f, m_.fingerRadius[3] * 1.14f), 0.008f);
+    /* Oval-sectioned phalanx helper: real human digits are wider radioulnarly than dorsopalmarly
+       (~1.15:1 at proximal shaft, flattening to ~1.25:1 at the distal nailbed/pulp). */
+    auto sdOvalPhalanx = [&](const Vec3& a, const Vec3& b, float rW0, float rW1, float dRatio0, float dRatio1) -> float {
+        const Vec3 ab = b - a;
+        const float segL = maxf(ab.length(), 1e-5f);
+        const Vec3 uAxis = ab / segL;
+        const Vec3 uDors = (-palmNormal - uAxis * (-palmNormal).dot(uAxis)).normalizedOr(-palmNormal);
+        const Vec3 uLat = uAxis.cross(uDors).normalizedOr(across);
+        const Vec3 pa = p - a;
+        const float yS = clampf(pa.dot(uAxis) / segL, 0.0f, 1.0f);
+        const float rW = lerpf(rW0, rW1, yS);
+        const float rD = rW * lerpf(dRatio0, dRatio1, yS);
+        const Vec3 closest = a + ab * yS;
+        const Vec3 diff = p - closest;
+        const float lx = diff.dot(uLat) / maxf(rW, 1e-4f);
+        const float lz = diff.dot(uDors) / maxf(rD, 1e-4f);
+        const float la = diff.dot(uAxis) / maxf(rW * 0.92f, 1e-4f);
+        return (std::sqrt(lx * lx + lz * lz + la * la) - 1.0f) * minf(rW, rD);
+    };
 
     /*
-     * Fingers. Each finger is one smooth chain of three phalanges; DIFFERENT fingers are joined
-     * with a hard minimum, because neighbouring fingers touch at the base and any smooth union
-     * between them webs them into a mitten. Floor radii slightly so petite female fingers never
-     * fall below the extraction cell resolution.
+     * Five sleek, oval-sectioned digits joined across fingers with a hard minimum (`minf`) so
+     * neighbouring digits never web together, without spherical joint beads that previously turned
+     * fingers into 25 mm strings of peanuts.
      */
     float fingers = 1e9f;
     for (int i = 0; i < 5; ++i) {
@@ -838,25 +878,47 @@ float BodyField::handShape(const Vec3& p, const Chain& c) const {
         const Vec3 j2 = c.fingerJoints[i][1];
         const Vec3 j3 = c.fingerJoints[i][2];
         const bool thumb = (i == 0);
-        const float baseR = maxf(m_.fingerRadius[i], 0.0066f);
-        const float r0 = baseR * (thumb ? 1.16f : 1.06f);
-        const float r1 = baseR * (thumb ? 1.00f : 0.96f);
-        const float r2 = baseR * (thumb ? 0.94f : 0.88f);
-        const float r3 = maxf(baseR * (thumb ? 0.86f : 0.78f), 0.0054f);
-        float f = sdTaperedCapsule(p, j0, j1, r0, r1);
-        f = smin(f, sdTaperedCapsule(p, j1, j2, r1, r2), 0.003f);
-        f = smin(f, sdTaperedCapsule(p, j2, j3, r2, r3), 0.003f);
-        /* Joint bulges, slight: enough to read as knuckles, not as beads. */
-        f = smin(f, blob(p, j1, Vec3(r1 * 1.06f, r1 * 1.06f, r1 * 1.06f)), 0.003f);
-        f = smin(f, blob(p, j2, Vec3(r2 * 1.05f, r2 * 1.05f, r2 * 1.05f)), 0.003f);
-        /* Nail plate: a thin raised plate on the DORSAL side (away from the palm) of the tip. */
-        const Vec3 along = (j3 - j2).normalizedOr(dirDown);
-        f = smin(f, blob(p, j3 - palmNormal * (r3 * 0.62f) - along * (r3 * 0.25f),
-                         Vec3(r3 * 0.62f, r3 * 0.62f, r3 * 0.62f) * 0.9f +
-                         along.abs() * (r3 * 0.30f)), 0.002f);
+        const float baseR = maxf(m_.fingerRadius[i], 0.0046f);
+        const float r0 = baseR * (thumb ? 1.08f : 1.00f);
+        const float r1 = baseR * (thumb ? 0.96f : 0.91f);
+        const float r2 = baseR * (thumb ? 0.90f : 0.83f);
+        const float r3 = maxf(baseR * (thumb ? 0.84f : 0.75f), 0.0038f);
+        const Vec3 tipAxis = (j3 - j2).normalizedOr(dirDown);
+        /* Extend distal pad slightly past the bone endpoint so c.fingerTip[i] sits well inside. */
+        const Vec3 padEnd = j3 + tipAxis * (r3 * 0.26f);
+
+        float f = sdOvalPhalanx(j0, j1, r0, r1, thumb ? 0.90f : 0.88f, 0.85f);
+        f = smin(f, sdOvalPhalanx(j1, j2, r1, r2, 0.85f, 0.82f), 0.0014f);
+        f = smin(f, sdOvalPhalanx(j2, padEnd, r2, r3, 0.82f, 0.77f), 0.0012f);
+
+        /* Subtle dorsal knuckle eminence at MCP & PIP only on the back of the hand (never lateral!). */
+        if (!thumb) {
+            f = smin(f, blob(p, j0 - palmNormal * (r0 * 0.25f), Vec3(r0 * 0.78f, r0 * 0.78f, r0 * 0.78f)), 0.0020f);
+        }
+        /* Flat keratin nail plate nestled onto the dorsal distal phalanx. */
+        f = smin(f, blob(p, j3 - palmNormal * (r3 * 0.56f) - tipAxis * (r3 * 0.12f),
+                         Vec3(r3 * 0.48f, r3 * 0.48f, r3 * 0.48f) * 0.80f +
+                         tipAxis.abs() * (r3 * 0.26f)), 0.0010f);
         fingers = minf(fingers, f);
     }
-    d = smin(d, fingers, 0.006f);
+    d = smin(d, fingers, 0.0038f);
+
+    /* Scallop the three interdigital web spaces (Index-Middle, Middle-Ring, Ring-Little) cleanly
+       distal to the palmar digital crease (~24% of proximal phalanx) so the palm slab never creeps
+       between proximal phalanges as webbing. */
+    for (int i = 1; i < 4; ++i) {
+        const Vec3 wA = c.fingerKnuckle[i].lerp(c.fingerJoints[i][0], 0.34f);
+        const Vec3 wB = c.fingerKnuckle[i + 1].lerp(c.fingerJoints[i + 1][0], 0.34f);
+        const Vec3 webMid = (wA + wB) * 0.5f;
+        const Vec3 webEnd = webMid + dirDown * (m_.handLength * 0.22f);
+        const float cleftHalf = maxf((wA - wB).length() * 0.5f - (m_.fingerRadius[i] + m_.fingerRadius[i + 1]) * 0.49f, 0.0024f);
+        const float cleft = sdCapsule(p, webMid, webEnd, cleftHalf);
+        /* Protect individual finger shafts while carving any residual palmar bridge in the cleft. */
+        const float keepDigits = fingers;
+        if (keepDigits > 0.0004f) {
+            d = smax(d, -cleft, 0.0018f);
+        }
+    }
     return d;
 }
 
@@ -1139,41 +1201,45 @@ float BodyField::skull(const Vec3& p) const {
     d = smin(d, blob(p, {0.0f, headC - headH * 0.04f, m_.head.rz * 0.80f},
                      Vec3(m_.head.rx * 0.80f, headH * 0.20f, m_.head.rz * 0.34f)), 0.030f);
 
-    /* Face mass: brow to chin, widest at the cheekbones, narrowing downwards. */
-    const Vec3 faceC(0.0f, m_.y.chinY + headH * 0.43f, -m_.head.rz * 0.20f);
+    /* Face mass: brow to chin, widest at the cheekbones, tapering smoothly into a V/oval lower
+       face on feminine builds (0.75) and a firmer jaw on masculine builds (0.86). */
+    const Vec3 faceC(0.0f, m_.y.chinY + headH * 0.44f, -m_.head.rz * 0.20f);
     {
         Vec3 q = p - faceC;
         const float ry = headH * 0.44f;
         const float jawF = m_.face[AF_FACE_JAW_WIDTH];
         const float cheekF = m_.face[AF_FACE_CHEEKBONES];
-        const float narrowing = lerpf(1.0f, (female ? 0.84f : 0.90f) + 0.075f * jawF, smoothstepf(0.0f, 1.0f, -q.y / ry));
+        const float narrowing = lerpf(1.0f, (female ? 0.75f : 0.86f) + 0.075f * jawF, smoothstepf(0.0f, 1.0f, -q.y / ry));
         q.x /= narrowing;
-        d = smin(d, sdEllipsoid(q, Vec3(m_.head.rx * ((female ? 0.89f : 0.94f) + 0.030f * cheekF), ry, m_.head.rz * 0.80f)), 0.036f);
+        d = smin(d, sdEllipsoid(q, Vec3(m_.head.rx * ((female ? 0.88f : 0.93f) + 0.030f * cheekF), ry, m_.head.rz * 0.80f)), 0.034f);
     }
-    /* Chin, and the lower border of the mandible running back to the angle of the jaw. */
-    d = smin(d, blob(p, chin_, Vec3(m_.head.rx * (female ? 0.27f : 0.34f) * (1.0f + 0.22f * m_.face[AF_FACE_JAW_WIDTH]),
-                                    headH * 0.056f, m_.head.rz * 0.24f)), 0.026f);
+    /* Tapered mental protuberance (chin) and sleek mandibular border back to the gonial angle:
+       replaces the wide flat-bottomed rectangular chin block with a natural anatomical jawline. */
+    d = smin(d, blob(p, chin_, Vec3(m_.head.rx * (female ? 0.19f : 0.27f) * (1.0f + 0.22f * m_.face[AF_FACE_JAW_WIDTH]),
+                                    headH * 0.060f, m_.head.rz * 0.22f)), 0.024f);
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
-        const Vec3 chinSide(sx * m_.head.rx * (female ? 0.22f : 0.26f), m_.y.chinY + headH * 0.048f, zFront * 0.78f);
-        d = smin(d, sdTaperedCapsule(p, chinSide, jawCorner_[s], headH * (female ? 0.035f : 0.044f),
-                                     headH * (female ? 0.036f : 0.050f)), 0.028f);
+        const Vec3 chinSide(sx * m_.head.rx * (female ? 0.15f : 0.21f), m_.y.chinY + headH * 0.056f, zFront * 0.78f);
+        d = smin(d, sdTaperedCapsule(p, chinSide, jawCorner_[s], headH * (female ? 0.030f : 0.040f),
+                                     headH * (female ? 0.032f : 0.046f)), 0.026f);
         {
             const float cheekF = m_.face[AF_FACE_CHEEKBONES];
-            const float grow = 1.0f + 0.30f * cheekF;
-            d = smin(d, blob(p, {sx * m_.head.rx * (0.70f + 0.035f * cheekF), m_.y.eyeY - headH * 0.095f,
-                                 zFront * (0.56f + 0.035f * cheekF)},
-                             Vec3(m_.head.rx * 0.20f * grow, headH * 0.055f * grow, m_.head.rz * 0.20f * grow)), 0.020f);
+            const float grow = 1.0f + 0.28f * cheekF;
+            /* Zygomatic arch highlight + smooth malar-to-buccal soft-tissue pad so cheeks transition
+               organically into the muzzle/jaw without gaunt sunken hollows. */
+            d = smin(d, blob(p, {sx * m_.head.rx * (0.66f + 0.032f * cheekF), m_.y.eyeY - headH * 0.092f,
+                                 zFront * (0.58f + 0.032f * cheekF)},
+                             Vec3(m_.head.rx * 0.19f * grow, headH * 0.058f * grow, m_.head.rz * 0.20f * grow)), 0.022f);
         }
-        d = smin(d, blob(p, Vec3(cheek_[s].x, cheek_[s].y, zFront * 0.58f),
-                         Vec3(m_.head.rx * 0.24f, headH * 0.090f, m_.head.rz * 0.20f)), 0.020f);
+        d = smin(d, blob(p, Vec3(cheek_[s].x * 0.94f, cheek_[s].y, zFront * 0.64f),
+                         Vec3(m_.head.rx * 0.23f, headH * 0.105f, m_.head.rz * 0.22f)), 0.024f);
     }
     /* Brow ridge: slight, and slighter still on female faces. */
     {
-        const float amp = female ? 0.55f : 1.0f;
-        d = smin(d, sdCapsule(p, {-m_.head.rx * 0.58f, browRidge_.y, browRidge_.z + m_.head.rz * 0.11f},
-                              {m_.head.rx * 0.58f, browRidge_.y, browRidge_.z + m_.head.rz * 0.11f},
-                              m_.head.rz * 0.10f * (0.75f + 0.25f * amp)), 0.024f);
+        const float amp = female ? 0.50f : 1.0f;
+        d = smin(d, sdCapsule(p, {-m_.head.rx * 0.56f, browRidge_.y, browRidge_.z + m_.head.rz * 0.11f},
+                              {m_.head.rx * 0.56f, browRidge_.y, browRidge_.z + m_.head.rz * 0.11f},
+                              m_.head.rz * 0.095f * (0.75f + 0.25f * amp)), 0.024f);
     }
     /* Ears: flattened, slightly rotated discs with a concha cavity. */
     for (int s = 0; s < 2; ++s) {
@@ -1184,13 +1250,13 @@ float BodyField::skull(const Vec3& p) const {
         const float rx = rq.x * std::cos(tilt) - rq.y * std::sin(tilt);
         const float ry = rq.x * std::sin(tilt) + rq.y * std::cos(tilt);
         const Vec3 er(rx, ry, rq.z);
-        float ear = sdEllipsoid(er, Vec3(m_.head.rx * 0.075f, m_.earLength * 0.52f, m_.head.rz * 0.30f));
-        ear = smax(ear, -sdEllipsoid(er - Vec3(sx * m_.head.rx * 0.03f, 0, -m_.head.rz * 0.03f),
-                                     Vec3(m_.head.rx * 0.055f, m_.earLength * 0.34f, m_.head.rz * 0.20f)) - 0.004f, 0.010f);
+        float ear = sdEllipsoid(er, Vec3(m_.head.rx * 0.072f, m_.earLength * 0.52f, m_.head.rz * 0.28f));
+        ear = smax(ear, -sdEllipsoid(er - Vec3(sx * m_.head.rx * 0.028f, 0, -m_.head.rz * 0.03f),
+                                     Vec3(m_.head.rx * 0.052f, m_.earLength * 0.34f, m_.head.rz * 0.19f)) - 0.004f, 0.010f);
         /* Sculpted tragus & antihelix ridge so side/3-4 profiles show real auricular structure. */
-        ear = smin(ear, blob(er, Vec3(sx * m_.head.rx * 0.024f, -m_.earLength * 0.06f, -m_.head.rz * 0.14f),
-                             Vec3(m_.head.rx * 0.028f, m_.earLength * 0.11f, m_.head.rz * 0.065f)), 0.005f);
-        d = smin(d, ear, 0.016f);
+        ear = smin(ear, blob(er, Vec3(sx * m_.head.rx * 0.024f, -m_.earLength * 0.06f, -m_.head.rz * 0.13f),
+                             Vec3(m_.head.rx * 0.026f, m_.earLength * 0.11f, m_.head.rz * 0.062f)), 0.005f);
+        d = smin(d, ear, 0.014f);
     }
     return d;
 }
@@ -1200,66 +1266,58 @@ float BodyField::faceFeatures(const Vec3& p) const {
     const bool female = (m_.sex == AF_SEX_FEMALE);
     float d = skull(p);
 
-    /* Nose: dorsum from the nasion to the tip, the tip itself, the two alae, and the nostrils. */
+    /* Nose: dorsum from the nasion to the tip, refined alae & nostrils scaled to full adult cranium. */
     {
         const Vec3 bridge = noseBridge_;
         const Vec3 tip = noseTip_;
-        const float w = m_.head.rx * (female ? 0.115f : 0.135f);
-        /* af_spec.face: the width across the wings (the wings move out and grow, the tip
-           broadens with them, the nostrils follow), and the bridge (a high bridge is also a
-           narrower ridge; a low one is broad and soft). */
+        const float w = m_.head.rx * (female ? 0.100f : 0.118f);
         const float wideF = m_.face[AF_FACE_NOSE_WIDTH];
         const float ridge = 1.0f - 0.14f * m_.face[AF_FACE_NOSE_BRIDGE];
-        float nose = sdTaperedCapsule(p, bridge, tip + Vec3(0, headH * 0.012f, w * 0.55f), w * 0.72f * ridge, w * 0.92f);
-        nose = smin(nose, blob(p, tip + Vec3(0, 0, w * 0.30f), Vec3(w * (1.05f + 0.20f * wideF), w * 0.95f, w * 1.05f)), 0.006f);
+        float nose = sdTaperedCapsule(p, bridge, tip + Vec3(0, headH * 0.012f, w * 0.55f), w * 0.68f * ridge, w * 0.88f);
+        nose = smin(nose, blob(p, tip + Vec3(0, 0, w * 0.28f), Vec3(w * (0.98f + 0.20f * wideF), w * 0.90f, w * 1.00f)), 0.0055f);
         for (int s = 0; s < 2; ++s) {
             const float sx = (s == 0) ? 1.0f : -1.0f;
-            nose = smin(nose, blob(p, tip + Vec3(sx * w * (1.30f + 0.48f * wideF), -headH * 0.012f, w * 1.45f),
-                                   Vec3(w * (0.85f + 0.16f * wideF), w * 0.72f, w * 1.00f)), 0.006f);
-            const float nostril = sdEllipsoid(p - (tip + Vec3(sx * w * (0.80f + 0.34f * wideF), -headH * 0.034f, w * 1.20f)),
-                                              Vec3(w * (0.42f + 0.07f * wideF), w * 0.36f, w * 0.62f));
-            nose = smax(nose, -nostril, 0.003f);
+            nose = smin(nose, blob(p, tip + Vec3(sx * w * (1.28f + 0.48f * wideF), -headH * 0.012f, w * 1.40f),
+                                   Vec3(w * (0.82f + 0.18f * wideF), w * 0.68f, w * 0.96f)), 0.0055f);
+            const float nostril = sdEllipsoid(p - (tip + Vec3(sx * w * (0.78f + 0.34f * wideF), -headH * 0.033f, w * 1.15f)),
+                                              Vec3(w * (0.40f + 0.07f * wideF), w * 0.34f, w * 0.60f));
+            nose = smax(nose, -nostril, 0.0028f);
         }
-        /* Columella down to the upper lip + subtle philtrum dimple. */
-        nose = smin(nose, sdCapsule(p, tip + Vec3(0, -headH * 0.020f, w * 0.75f),
-                                    tip + Vec3(0, -headH * 0.045f, w * 1.90f), w * 0.36f), 0.004f);
+        /* Columella tucked cleanly between the nostrils + subtle philtrum dimple. */
+        nose = smin(nose, sdCapsule(p, tip + Vec3(0, -headH * 0.013f, w * 0.62f),
+                                    tip + Vec3(0, -headH * 0.029f, w * 1.52f), w * 0.25f), 0.005f);
         const float philtrum = sdCapsule(p, tip + Vec3(0, -headH * 0.022f, -w * 0.20f),
                                          mouthCentre_ + Vec3(0, headH * 0.020f, -headH * 0.005f), w * 0.14f);
-        nose = smax(nose, -philtrum - 0.002f, 0.008f);
-        d = smin(d, nose, 0.014f);
+        nose = smax(nose, -philtrum - 0.002f, 0.007f);
+        d = smin(d, nose, 0.013f);
     }
 
-    /* The muzzle: the gentle forward swell of the upper jaw and teeth that the lips lie on. Without
-       it the mouth sits in a flat or hollow band between the nose and the chin. */
-    d = smin(d, blob(p, mouthCentre_ + Vec3(0.0f, headH * 0.018f, m_.head.rz * 0.20f),
-                     Vec3(m_.head.rx * 0.42f, headH * 0.100f, m_.head.rz * 0.205f)), 0.016f);
+    /* Upper maxillo-dental support behind the vermilion. */
+    d = smin(d, blob(p, mouthCentre_ + Vec3(0.0f, headH * 0.018f, m_.head.rz * 0.19f),
+                     Vec3(m_.head.rx * 0.38f, headH * 0.095f, m_.head.rz * 0.195f)), 0.016f);
     /* Lips: the shared vermilion envelope (see lipsShape) blended into the face. */
-    d = smin(d, lipsShape(p), 0.008f);
+    d = smin(d, lipsShape(p), 0.007f);
 
     /*
-     * Eyes: closed-canthus eyelid shell around a carved orbital socket so the analytic dual-mesh
-     * eyeball + wet cornea (appended in af_body.cpp) sits cleanly inside pointed-corner lids
-     * driven by AF_FACE_EYE_TILT and AF_FACE_EYE_OPENNESS, while keeping every skin vertex
-     * strictly outside the FaceRig globe ellipsoid (1.035*r, 1.035*r, 1.195*r).
+     * Eyes: closed-canthus eyelid shell around a carved orbital socket with reinforced infraorbital
+     * rim thickness (>5.5 mm) so lower lids stay completely smooth with zero lattice pinpricks.
      */
     const float r = m_.eyeRadius;
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
         const Vec3 e = eyeCentre_[s];
-        const float dish = sdEllipsoid(p - (e + Vec3(sx * r * 0.08f, r * 0.24f, -r * 0.68f)),
-                                       Vec3(r * 1.54f, r * 0.86f, r * 0.68f));
+        const float dish = sdEllipsoid(p - (e + Vec3(sx * r * 0.08f, r * 0.28f, -r * 0.66f)),
+                                       Vec3(r * 1.50f, r * 0.80f, r * 0.64f));
         d = smax(d, -dish, 0.012f);
-        d = smin(d, sdEllipsoid(p - e, Vec3(r * 1.40f, r * 1.40f, r * 1.40f)), 0.012f);
+        d = smin(d, sdEllipsoid(p - (e + Vec3(0.0f, -r * 0.04f, 0.0f)),
+                                Vec3(r * 1.46f, r * 1.48f, r * 1.44f)), 0.012f);
     }
     for (int side : {-1, 1}) {
         const int idx = (side > 0) ? 0 : 1;
         const Vec3 e = eyeCentre_[static_cast<size_t>(idx)];
         d = smax(d, -eyeOpening(p, side), 0.0010f);
-        /* Full orbital socket clearance shifted slightly posterior (+0.04*r Z) inside the
-           1.40*r eyelid mound: clears all 8 mm base-grid nodes behind the cornea while
-           maintaining a >4.5 mm solid infraorbital wall with zero lower-lid pinholes. */
-        const float globeClear = sdEllipsoid(p - (e + Vec3(0.0f, 0.0f, r * 0.04f)),
-                                             Vec3(r * 1.055f, r * 1.055f, r * 1.175f));
+        const float globeClear = sdEllipsoid(p - (e + Vec3(0.0f, 0.0f, r * 0.06f)),
+                                             Vec3(r * 1.055f, r * 1.055f, r * 1.150f));
         d = smax(d, -globeClear, 0.0012f);
     }
     (void)female;
@@ -1282,8 +1340,12 @@ float BodyField::body(const Vec3& p) const {
      * Same-side limb-to-torso blends keep a smooth union, where a real fillet is wanted and the
      * parts genuinely overlap.
      */
-    const float dLeft = smin(smin(d, armChain(p, left_), armFillet(p, left_)), legChain(p, left_), 0.030f);
-    const float dRight = smin(smin(d, armChain(p, right_), armFillet(p, right_)), legChain(p, right_), 0.030f);
+    /* Smooth outer hip-to-thigh trochanteric transition on feminine pelvises while keeping a
+       crisp 30 mm fillet near the midline crotch so inner thighs never bridge. */
+    const float latHip = smoothstepf(m_.legSeparation * 0.45f, m_.hip.rx * 0.85f, std::fabs(p.x));
+    const float legFillet = lerpf(0.030f, (m_.sex == AF_SEX_FEMALE) ? 0.048f : 0.034f, latHip);
+    const float dLeft = smin(smin(d, armChain(p, left_), armFillet(p, left_)), legChain(p, left_), legFillet);
+    const float dRight = smin(smin(d, armChain(p, right_), armFillet(p, right_)), legChain(p, right_), legFillet);
     return minf(dLeft, dRight);
 }
 
@@ -1305,7 +1367,9 @@ float BodyField::armFillet(const Vec3& p, const Chain& c) const {
 float BodyField::trunkAndLegs(const Vec3& p) const {
     /* The body without its arms: what a garment's trunk and trouser legs are an offset of. */
     const float t = torso(p);
-    return minf(smin(t, legChain(p, left_), 0.030f), smin(t, legChain(p, right_), 0.030f));
+    const float latHip = smoothstepf(m_.legSeparation * 0.45f, m_.hip.rx * 0.85f, std::fabs(p.x));
+    const float legFillet = lerpf(0.030f, (m_.sex == AF_SEX_FEMALE) ? 0.048f : 0.034f, latHip);
+    return minf(smin(t, legChain(p, left_), legFillet), smin(t, legChain(p, right_), legFillet));
 }
 
 float BodyField::skinUnion(const Vec3& p) const {
@@ -2113,15 +2177,15 @@ float BodyField::hairShape(const Vec3& p) const {
      */
     const float zc = m_.head.centreZ;
     const float phi = degrees(std::atan2(std::fabs(p.x), -(p.z - zc)));
-    const float foreheadY = browRidge_.y + headH * 0.235f;
-    const float templeY = browRidge_.y + headH * 0.125f;
-    const float sideburnY = earCentre_[0].y - m_.earLength * 0.05f;
+    const float foreheadY = browRidge_.y + headH * 0.236f;
+    const float templeY = browRidge_.y + headH * 0.130f;
+    const float sideburnY = earCentre_[0].y - m_.earLength * 0.03f;
     const float overEarY = earCentre_[0].y + m_.earLength * 0.52f;
     const float behindEarY = earCentre_[0].y - m_.earLength * 0.40f;
     const float napeY = m_.y.chinY + headH * 0.10f;
-    const float widowPeak = headH * 0.014f;
-    const float templeRecession = headH * 0.024f;
-    const float fringeY = browRidge_.y + headH * 0.030f;
+    const float widowPeak = headH * 0.012f;
+    const float templeRecession = headH * 0.020f;
+    const float fringeY = browRidge_.y + headH * 0.032f;
     const auto hairlineAt = [&](float a) {
         if (fringe && a < 44.0f) return lerpf(fringeY, templeY, smoothstepf(31.0f, 44.0f, a));
         if (a < 40.0f) {
@@ -2193,27 +2257,23 @@ float BodyField::hairShape(const Vec3& p) const {
         return std::sqrt(nearest * nearest + h * h) - r;
     };
 
-    /* The layer on the scalp: the skull inflated by the hair's depth, kept above the hairline. */
+    /* The layer on the scalp: the skull inflated by the hair's depth, kept above the hairline
+       with a gentle 42 mm ramp so the front hairline sits flush against forehead skin. */
     const float skinD = head(p);
-    const float lineRamp = fringe ? lerpf(0.015f, 0.030f, smoothstepf(31.0f, 44.0f, phi)) : 0.030f;
+    const float lineRamp = fringe ? lerpf(0.018f, 0.036f, smoothstepf(31.0f, 44.0f, phi)) : 0.042f;
     float d = skinD - layerOffset(lineCut, thickness, lineRamp);
 
     /*
      * Volume. The outer silhouette is a dome over the cranium that continues downwards as an
      * elliptical tube, and the mass is the WALL of that bell: a solid bell would fill the space
-     * between the neck and the hair and read as a hood. The wall is open towards the face - the
-     * same hairline bounds it there - and, for styles that hang, it falls behind the temples to
-     * `hang`, so the hair frames the face instead of crossing it.
-     *
-     * This replaces a rounded box placed behind the skull, which was wider than the head and
-     * appeared as two slabs beside it.
+     * between the neck and the hair and read as a hood.
      */
     if (puff > 0.0f) {
         const float headC = (crown + m_.y.chinY) * 0.5f;
-        const float ra = m_.head.rx * 1.03f + thickness + puff;
-        const float rb = m_.head.rz * 1.10f + thickness + puff * 0.9f;
-        const float ry = headH * 0.50f + thickness + puff * 0.55f;
-        const Vec3 c(0.0f, headC, zc + m_.head.rz * 0.04f);
+        const float ra = m_.head.rx * 1.02f + thickness + puff * 0.90f;
+        const float rb = m_.head.rz * 1.04f + thickness + puff * 0.82f;
+        const float ry = headH * 0.50f + thickness + puff * 0.52f;
+        const Vec3 c(0.0f, headC, zc + m_.head.rz * 0.08f);
         const Vec3 q = p - c;
         float outer;
         if (q.y >= 0.0f) {
@@ -2473,33 +2533,33 @@ int BodyField::classifyRegion(const Vec3& p) const {
        laterally and distally so nail region never bleeds onto the lateral sides or finger pads). */
     for (int side = -1; side <= 1; side += 2) {
         const Chain& c = chain(side);
-        const float sx = static_cast<float>(side);
-        const Vec3 dirDown = (c.wrist - c.elbow).normalizedOr({0, -1, 0});
-        const Vec3 palmNormal(-sx, 0.0f, 0.0f);
-        for (int i = 0; i < 5; ++i) {
-            const bool thumb = (i == 0);
-            const float baseR = maxf(m_.fingerRadius[i], 0.0066f);
-            const float r3 = maxf(baseR * (thumb ? 0.86f : 0.78f), 0.0054f);
-            const Vec3 j2 = c.fingerJoints[i][1];
-            const Vec3 j3 = c.fingerJoints[i][2];
-            const Vec3 alongAxis = (j3 - j2).normalizedOr(dirDown);
-            /* Dorsal direction: away from palm; thumb rotates slightly toward anterior (-Z). */
-            Vec3 dorsalDir = (-palmNormal - alongAxis * palmNormal.dot(alongAxis)).normalizedOr(-palmNormal);
-            const Vec3 latAxis = alongAxis.cross(dorsalDir).normalizedOr({0, 0, -1});
-            const Vec3 rel = p - (j3 - alongAxis * (r3 * 0.22f));
-            const float a = rel.dot(alongAxis);
-            const float l = rel.dot(latAxis);
-            const float d = rel.dot(dorsalDir);
-            if (d > r3 * 0.44f && std::fabs(l) < r3 * 0.66f && a > -r3 * 0.88f && a < r3 * 0.58f) {
-                /* Rounded nail-plate outline in (lateral, along) coordinates. */
-                const float nx = l / (r3 * 0.66f);
-                const float ny = (a + r3 * 0.15f) / (r3 * 0.73f);
-                if (nx * nx + ny * ny < 1.0f) return REGION_NAIL;
+        if ((p - c.palmCentre).lengthSq() < 0.060f) {
+            const float sx = static_cast<float>(side);
+            const Vec3 dirDown = (c.wrist - c.elbow).normalizedOr({0, -1, 0});
+            const Vec3 palmNormal(-sx, 0.0f, 0.0f);
+            for (int i = 0; i < 5; ++i) {
+                const bool thumb = (i == 0);
+                const float baseR = maxf(m_.fingerRadius[i], 0.0046f);
+                const float r3 = maxf(baseR * (thumb ? 0.84f : 0.75f), 0.0038f);
+                const Vec3 j2 = c.fingerJoints[i][1];
+                const Vec3 j3 = c.fingerJoints[i][2];
+                const Vec3 alongAxis = (j3 - j2).normalizedOr(dirDown);
+                Vec3 dorsalDir = (-palmNormal - alongAxis * palmNormal.dot(alongAxis)).normalizedOr(-palmNormal);
+                const Vec3 latAxis = alongAxis.cross(dorsalDir).normalizedOr({0, 0, -1});
+                const Vec3 rel = p - (j3 - alongAxis * (r3 * 0.14f));
+                const float a = rel.dot(alongAxis);
+                const float l = rel.dot(latAxis);
+                const float d = rel.dot(dorsalDir);
+                if (d > r3 * 0.40f && std::fabs(l) < r3 * 0.62f && a > -r3 * 0.85f && a < r3 * 0.52f) {
+                    const float nx = l / (r3 * 0.62f);
+                    const float ny = (a + r3 * 0.16f) / (r3 * 0.68f);
+                    if (nx * nx + ny * ny < 1.0f) return REGION_NAIL;
+                }
             }
         }
-        {
-            /* Toenails: the top of the last phalanx of each toe, found with the same toe
-               placement the foot field uses. */
+        if (p.y < c.ankle.y + 0.035f) {
+            /* Toenails: strictly dorsal nail plate on each distal toe phalanx (never bleeding
+               down the lateral toe walls or into inter-toe crevices). */
             const Vec3 q = footLocal(p, c);
             const float ground = footGround(c) + 0.002f;
             const float ballZ = c.ballL.z;
@@ -2507,8 +2567,12 @@ int BodyField::classifyRegion(const Vec3& p) const {
                 Vec3 from, to;
                 toeSegment(c, i, ground, ballZ, &from, &to);
                 const float r = m_.toeRadius[i];
-                const Vec3 rel = q - (to + Vec3(0.0f, r * 0.62f, r * 0.10f));
-                if (rel.length() < r * 0.95f && rel.y > -r * 0.10f) return REGION_NAIL;
+                const Vec3 rel = q - (to + Vec3(0.0f, r * 0.60f, r * 0.08f));
+                if (rel.y > -r * 0.08f && std::fabs(rel.x) < r * 0.56f && std::fabs(rel.z) < r * 0.54f) {
+                    const float nx = rel.x / (r * 0.56f);
+                    const float nz = rel.z / (r * 0.54f);
+                    if (nx * nx + nz * nz < 1.0f) return REGION_NAIL;
+                }
             }
         }
     }

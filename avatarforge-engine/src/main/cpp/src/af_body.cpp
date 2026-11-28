@@ -71,6 +71,10 @@ DenseGrid makeGrid(const Vec3& loRaw, const Vec3& hiRaw, float cell, float snapY
         if (phase < 0.0f) phase += cell;
         origin.y -= phase;
     }
+    /* Snap X origin to an exact integer multiple of `cell` so X = 0 lies on a symmetry plane of
+       the sample lattice: every +k*cell sample has an exact -k*cell mirror twin, eliminating
+       left/right sub-voxel phase drift on fingernails, toenails, eyelids and nostrils. */
+    origin.x = -std::ceil((-origin.x) / cell) * cell;
     /*
      * Dimensions are derived from the FINAL origin, so that the phase shift can never pull the top
      * of the grid below the model. Shifting the origin is a translation of the whole lattice, and
@@ -1043,6 +1047,78 @@ bool buildBodyMesh(const BodyField& field, const BodyBuildOptions& optionsIn,
                     asked[i] = 1;
                 }
             });
+        }
+
+        /* Remove isolated 1-vertex sawtooth spikes along garment hems, hairlines and nail beds,
+           then relax boundary vertices tangentially along the contour so mesh edges follow curved
+           material borders instead of stair-stepping across the Cartesian lattice. */
+        std::vector<std::vector<uint32_t>> adj(vcount);
+        for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const uint32_t tri[3] = {mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]};
+            for (int e = 0; e < 3; ++e) {
+                const uint32_t u = tri[e], v = tri[(e + 1) % 3];
+                if (std::find(adj[u].begin(), adj[u].end(), v) == adj[u].end()) adj[u].push_back(v);
+                if (std::find(adj[v].begin(), adj[v].end(), u) == adj[v].end()) adj[v].push_back(u);
+            }
+        }
+        for (int cleanPass = 0; cleanPass < 2; ++cleanPass) {
+            std::vector<int> nextRegions = mesh.regions;
+            for (size_t i = 0; i < vcount; ++i) {
+                const int cur = mesh.regions[i];
+                if (cur == REGION_LASH || cur == REGION_TEETH || cur == REGION_TONGUE) continue;
+                const auto& nb = adj[i];
+                if (nb.size() < 4) continue;
+                int same = 0, bestReg = cur, bestCnt = 0;
+                int counts[16] = {0};
+                for (uint32_t j : nb) {
+                    const int rj = mesh.regions[j];
+                    if (rj == cur) ++same;
+                    else if (rj >= 0 && rj < 16) {
+                        if (++counts[rj] > bestCnt) { bestCnt = counts[rj]; bestReg = rj; }
+                    }
+                }
+                if (same <= 1 && bestCnt >= static_cast<int>(nb.size()) - 1) {
+                    nextRegions[i] = bestReg;
+                }
+            }
+            mesh.regions.swap(nextRegions);
+        }
+
+        std::vector<uint8_t> isBnd(vcount, 0);
+        for (size_t i = 0; i < vcount; ++i) {
+            for (uint32_t j : adj[i]) {
+                if (mesh.regions[j] != mesh.regions[i]) { isBnd[i] = 1; break; }
+            }
+        }
+        for (int relax = 0; relax < 2; ++relax) {
+            std::vector<Vec3> nextPos = mesh.positions;
+            parallelFor(static_cast<int>(vcount), maxi(1, threads), [&](int v0, int v1) {
+                for (int vi = v0; vi < v1; ++vi) {
+                    const size_t i = static_cast<size_t>(vi);
+                    if (!isBnd[i]) continue;
+                    Vec3 avg(0.0f);
+                    int bndNb = 0;
+                    for (uint32_t j : adj[i]) {
+                        if (isBnd[j]) { avg += mesh.positions[j]; ++bndNb; }
+                    }
+                    if (bndNb < 2) continue;
+                    avg = avg / static_cast<float>(bndNb);
+                    const float h = minf(localScale[i] * 0.35f, 0.0005f);
+                    const Vec3 pCur = mesh.positions[i];
+                    const Vec3 n = Vec3(
+                        unionField(Vec3(pCur.x + h, pCur.y, pCur.z)) - unionField(Vec3(pCur.x - h, pCur.y, pCur.z)),
+                        unionField(Vec3(pCur.x, pCur.y + h, pCur.z)) - unionField(Vec3(pCur.x, pCur.y - h, pCur.z)),
+                        unionField(Vec3(pCur.x, pCur.y, pCur.z + h)) - unionField(Vec3(pCur.x, pCur.y, pCur.z - h))
+                    ).normalizedOr(Vec3(0.0f, 1.0f, 0.0f));
+                    Vec3 delta = (avg - mesh.positions[i]) * 0.28f;
+                    delta = delta - n * delta.dot(n);
+                    const float maxStep = localScale[i] * 0.28f;
+                    const float dLen = delta.length();
+                    if (dLen > maxStep && dLen > 1e-7f) delta = delta * (maxStep / dLen);
+                    nextPos[i] = projectToSurface(unionField, mesh.positions[i] + delta, h, localScale[i] * 0.22f, 2);
+                }
+            });
+            mesh.positions.swap(nextPos);
         }
     }
 

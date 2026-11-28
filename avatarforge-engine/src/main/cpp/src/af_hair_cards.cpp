@@ -359,7 +359,7 @@ HairCardReport appendProceduralHairCards(const BodyField& field, float floorShif
 
     auto nextVariant = [&]() -> int {
         cardSeed = cardSeed * 1664525u + 1013904223u;
-        return static_cast<int>((cardSeed >> 24) % static_cast<uint32_t>(kHairCardVariants));
+        return static_cast<int>((cardSeed >> 24) % 3u);
     };
 
     switch (style) {
@@ -806,6 +806,69 @@ HairCardReport appendProceduralHairCards(const BodyField& field, float floorShif
 
         default:
             break;
+    }
+
+    /* Temple & lateral-hairline framing locks (variant 3 feathered multi-strand sheet):
+       emerges from inside the lateral hairline (|phi| in [24..58] deg) and drapes naturally down
+       past the temples/cheekbones to frame the face without placing crisscross strips on the
+       center of the forehead. */
+    if (style >= 3 && style != 8) {
+        const float browY = field.browRidge_.y;
+        for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+            const float signX = (sideIdx == 0) ? 1.0f : -1.0f;
+            const int perSide = 6;
+            for (int i = 0; i < perSide; ++i) {
+                const uint32_t h = static_cast<uint32_t>(sideIdx * 191 + i * 97 + style * 313 + 53);
+                const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(perSide);
+                const float absPhi = lerpf(26.0f, 58.0f, u) + 1.5f * hashSigned(h);
+                const float phiDeg = signX * absPhi;
+                const float lineY = browY + headH * lerpf(0.215f, 0.115f, clampf((absPhi - 22.0f) / 36.0f, 0.0f, 1.0f));
+                const float az = kPi - radians(phiDeg);
+                Vec3 rootGuess(std::sin(az) * m.head.rx * 0.98f,
+                               lineY + headH * 0.045f,
+                               m.head.centreZ + std::cos(az) * m.head.rz * 0.98f);
+                for (int it = 0; it < 3; ++it) {
+                    const float d = field.head(rootGuess);
+                    const Vec3 n = collisionNormal(field, rootGuess);
+                    rootGuess += n * (0.0022f - d);
+                }
+
+                const float templeFactor = clampf((absPhi - 24.0f) / 34.0f, 0.0f, 1.0f);
+                const float wispLen = headH * lerpf(0.24f, 0.44f, templeFactor) * (0.90f + 0.18f * hash01(h + 5));
+                const int segs = 6;
+                std::vector<Vec3> spine;
+                std::vector<Vec3> outs;
+                spine.reserve(static_cast<size_t>(segs + 1));
+                outs.reserve(static_cast<size_t>(segs + 1));
+
+                Vec3 cur = rootGuess;
+                Vec3 sweepDir(signX * lerpf(0.34f, 0.16f, templeFactor),
+                              -1.0f,
+                              lerpf(0.08f, 0.24f, templeFactor));
+                sweepDir = sweepDir.normalizedOr(Vec3(0.0f, -1.0f, 0.0f));
+                for (int s = 0; s <= segs; ++s) {
+                    if (s > 0) {
+                        const float frac = static_cast<float>(s) / static_cast<float>(segs);
+                        Vec3 n = collisionNormal(field, cur);
+                        Vec3 tang = (sweepDir - n * sweepDir.dot(n) * 0.85f).normalizedOr(sweepDir);
+                        cur = cur + tang * (wispLen / static_cast<float>(segs));
+                        const float clear = 0.0020f + 0.0018f * frac;
+                        cur = pushClearOfBody(field, cur, clear);
+                    }
+                    spine.push_back(cur);
+                    outs.push_back(collisionNormal(field, cur));
+                }
+
+                RibbonParams rp{};
+                rp.rootWidth = m.head.rx * 0.11f;
+                rp.midWidth  = m.head.rx * 0.12f;
+                rp.tipWidth  = m.head.rx * 0.024f;
+                rp.thickness = 0.0011f;
+                rp.archHeight = 0.0016f;
+                rp.variant = 3;
+                appendWatertightRibbon(mesh, spine, outs, rp, floorShiftY, &report);
+            }
+        }
     }
 
     return report;

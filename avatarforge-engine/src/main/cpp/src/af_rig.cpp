@@ -631,8 +631,8 @@ void Rig::buildBlendshapes(const BodyField& field, const Mesh& mesh) {
     const Vec3 lidLowerR = eyeTrueR + Vec3(0.0f, -rEye * 0.66f, -rEye * 1.12f);
     /* The lips protrude: stamp on the vermilion, not on the mouth's nominal plane. */
     const float mouthSkinZ = surfaceAnchor(field, 0.0f, m.mouthY).z;
-    const Vec3 cheekSkinL = surfaceAnchor(field, m.faceWidth * 0.40f, m.mouthY + headH * 0.02f);
-    const Vec3 cheekSkinR = surfaceAnchor(field, -m.faceWidth * 0.40f, m.mouthY + headH * 0.02f);
+    const Vec3 cheekSkinL = surfaceAnchor(field, m.faceWidth * 0.33f, m.mouthY + headH * 0.02f);
+    const Vec3 cheekSkinR = surfaceAnchor(field, -m.faceWidth * 0.33f, m.mouthY + headH * 0.02f);
     const Vec3 noseSkinL = surfaceAnchor(field, m.head.rx * 0.28f, m.mouthY + headH * 0.05f);
     const Vec3 noseSkinR = surfaceAnchor(field, -m.head.rx * 0.28f, m.mouthY + headH * 0.05f);
 

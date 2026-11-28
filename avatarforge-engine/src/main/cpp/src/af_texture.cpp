@@ -355,6 +355,15 @@ void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
     out->occlusion *= 1.0f - 0.18f * saturate(mask3(p, Vec3(0, m.y.waistY - 0.10f, 0), Vec3(0.22f, 0.06f, 0.16f)));
     out->occlusion *= 1.0f - 0.20f * saturate(mask3(p, Vec3(m.bustSep * 0.5f, m.y.bustY - 0.02f, -m.chest.rz * 0.8f),
                                                     Vec3(0.10f, 0.09f, 0.10f)));
+    /* Soft scalp-root transition shadow along the upper forehead/temples when hair is present,
+       preventing an abrupt high-contrast paste line at the hairline. */
+    if (ctx.spec->hair_style > 0) {
+        const float hairlineY = m.y.eyeY + headH * 0.305f;
+        const float hairShadow = mask3(p, Vec3(0.0f, hairlineY, -m.head.rz * 0.72f),
+                                       Vec3(m.head.rx * 0.96f, headH * 0.065f, m.head.rz * 0.52f));
+        out->albedo = out->albedo.lerp(out->albedo * 0.76f + ctx.tone[REGION_HAIR] * 0.14f, hairShadow * 0.42f);
+        out->occlusion *= 1.0f - 0.16f * hairShadow;
+    }
     out->occlusion = clampf(out->occlusion, 0.24f, 1.0f);
 
     /* Micro-relief gradient: pores + fine creases. 0.4 mm pores on the face, coarser elsewhere. */
@@ -1045,14 +1054,22 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
                                                 hairTint.y * strandValue * (0.985f + 0.02f * strandTintVar),
                                                 hairTint.z * strandValue * (0.955f - 0.02f * strandTintVar));
 
-                        /* Feathered multi-strand alpha mask: solid root anchor, soft lateral edges,
-                           and staggered wispy strand lengths tapering cleanly to zero at tips. */
+                        /* Feathered multi-strand alpha mask: variants 0..2 are lush layered clump
+                           locks; variant 3 is a separated wispy baby-hair/flyaway strand sheet for
+                           soft anterior hairlines and temple framing. */
+                        const bool wispy = (variant == 3);
                         const float edgeDist = minf(stripU, 1.0f - stripU);
-                        const float edgeMask = smoothstepf(0.02f, 0.14f, edgeDist + 0.06f * (fibreHeight - 0.5f));
-                        const float strandTipEnd = lerpf(0.68f, 0.99f, clampf(0.55f * clumpStrand + 0.45f * microStrand, 0.0f, 1.0f));
-                        const float tipMask = 1.0f - smoothstepf(strandTipEnd - 0.14f, strandTipEnd, cardV);
-                        const float rootSolid = 1.0f - smoothstepf(0.04f, 0.16f, cardV);
-                        const float strandDensity = smoothstepf(0.14f, 0.42f, fibreHeight + 0.25f * (1.0f - cardV));
+                        const float edgeMask = smoothstepf(wispy ? 0.05f : 0.02f, wispy ? 0.22f : 0.14f,
+                                                           edgeDist + 0.06f * (fibreHeight - 0.5f));
+                        const float strandTipEnd = lerpf(wispy ? 0.52f : 0.68f, 0.99f,
+                                                         clampf(0.55f * clumpStrand + 0.45f * microStrand, 0.0f, 1.0f));
+                        const float tipMask = 1.0f - smoothstepf(strandTipEnd - (wispy ? 0.22f : 0.14f), strandTipEnd, cardV);
+                        const float rootSolid = wispy
+                            ? (smoothstepf(0.0f, 0.12f, cardV) * (1.0f - smoothstepf(0.10f, 0.24f, cardV)) * 0.65f)
+                            : (1.0f - smoothstepf(0.04f, 0.16f, cardV));
+                        const float strandDensity = wispy
+                            ? smoothstepf(0.42f, 0.74f, 0.68f * microStrand + 0.32f * clumpStrand)
+                            : smoothstepf(0.14f, 0.42f, fibreHeight + 0.25f * (1.0f - cardV));
                         const float alpha = clampf(maxf(rootSolid * edgeMask, edgeMask * tipMask * strandDensity), 0.0f, 1.0f);
 
                         const float rough = clampf(hmat.roughness + 0.12f * (1.0f - fibreHeight) + 0.08f * cardV, 0.18f, 0.55f);

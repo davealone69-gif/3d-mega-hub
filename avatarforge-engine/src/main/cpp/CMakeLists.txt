@@ -95,6 +95,14 @@ if(BUILD_TESTING AND NOT ANDROID)
     target_link_libraries(af_native_sampling_test PRIVATE afcore Threads::Threads)
     add_test(NAME native_sampling_regression COMMAND af_native_sampling_test)
 
+    add_executable(af_anthropometry_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/anthropometry_audit_test.cpp)
+    target_include_directories(af_anthropometry_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(af_anthropometry_test PRIVATE afcore Threads::Threads)
+    add_test(NAME anthropometry_audit_regression COMMAND af_anthropometry_test)
+
     add_executable(af_glb_extension_test
         ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/glb_extension_test.cpp)
     target_include_directories(af_glb_extension_test PRIVATE

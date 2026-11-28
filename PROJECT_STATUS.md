@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-11-28 (unified convergence onto `arena/e2006c1b-3d-mega-hub`: reconciles `integration/avatarforge-renderer-port` `133ec37` + `arena/1535c8f6-3d-mega-hub` `6c9c139` + `main` `fa9fc36`, enables all 12/12 host CTest suites including 98/98 `generation_contract_regression` checks, adds 47-symbol JNI parity gate `tools/check_jni_kotlin_parity.py`, hardens GLES resolve fallback & foreign skinned GLB node transforms, and refines dual-mesh corneal eyes, upper eyelash palpebral rooting, short-hair crown cards, clavicles, wrists/nails, and axillary suit skinning). The README and active PR description carry exact-head CI and APK records.
+Last updated: 2026-11-28 (unified convergence onto `arena/e2006c1b-3d-mega-hub` + clinical anthropometry & photorealistic skin/digit/groom upgrade: reconciles `integration/avatarforge-renderer-port` `133ec37` + `arena/1535c8f6-3d-mega-hub` `6c9c139` + `main` `fa9fc36`, passes all 13/13 host CTest suites including `anthropometry_audit_regression` and `generation_contract_regression`, upgrades adult cranial/facial/hand/finger/foot proportions with separated oval-tapered digits, coaxial Gram-Schmidt wrist-hand basis, symmetric `X=0` lattice snapping, feathered temple hair wisps, and UV-locked sebaceous micro-pore + Langer-line + Penner curvature SSS GLES shaders, and adds CC0/Apache-2.0 parametric kit compiler `tools/compile_cc0_human_kit.py` + `docs/MOONSHOT_PHOTOREAL_ARCHITECTURE.md`). The README and active PR description carry exact-head CI and APK records.
 
 ## Repository and branches
 

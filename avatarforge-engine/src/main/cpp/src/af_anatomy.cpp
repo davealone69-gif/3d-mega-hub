@@ -119,10 +119,12 @@ BodyMetrics Anatomy::solve(const af_spec& spec) {
     const float H = m.height;
 
     /* Sex-differentiated proportion offsets (female: longer torso, shorter legs, narrower
-       shoulders, wider pelvis - classic sexual dimorphism in stature-normalised ratios). */
+       shoulders, wider pelvis - classic sexual dimorphism in stature-normalised ratios).
+       ANSUR II female acromiale height is ~0.814 H vs male ~0.818 H; the old -0.014 bias dropped
+       female shoulders to 0.796 H (a 131 mm giraffe neck on a 1.70 m woman). */
     const bool female = (m.sex == AF_SEX_FEMALE);
     const float torsoBias = female ? 0.008f : 0.0f;
-    const float shoulderBias = female ? -0.014f : 0.0f;
+    const float shoulderBias = female ? 0.004f : 0.0f;
     const float pelvisBias = female ? 0.010f : 0.0f;
 
     /* ---------- landmark heights (fractions of stature, Drillis & Contini style) -------- */
@@ -136,7 +138,7 @@ BodyMetrics Anatomy::solve(const af_spec& spec) {
     m.y.bustY      = (0.720f - torsoBias) * H;
     m.y.armpitY    = (0.752f - torsoBias) * H;
     m.y.shoulderY  = (0.818f - torsoBias + shoulderBias) * H;
-    m.y.neckBaseY  = (0.855f - torsoBias + shoulderBias * 0.5f) * H;
+    m.y.neckBaseY  = (0.855f - torsoBias + shoulderBias * 0.25f) * H;
     /* +Y is up. The chin is therefore the smaller ordinate, below the jaw corner; spelling this
        out here prevents a visually catastrophic but numerically plausible swap. */
     /* Chin to crown is an eighth of the stature less a little (222 mm at 1.75 m). It was 235 mm,
@@ -148,11 +150,11 @@ BodyMetrics Anatomy::solve(const af_spec& spec) {
     m.y.calfMaxY   = lerpf(m.y.ankleY, m.y.kneeY, 0.34f);
     m.y.midThighY  = lerpf(m.y.crotchY, m.y.kneeY, 0.55f);
 
-    m.upperArmLen = 0.186f * H;
-    m.forearmLen = 0.146f * H;
-    m.handLength = 0.108f * H;
-    m.footLength = 0.152f * H;
-    m.footWidth  = 0.055f * H;
+    m.upperArmLen = (female ? 0.184f : 0.186f) * H;
+    m.forearmLen  = (female ? 0.144f : 0.146f) * H;
+    m.handLength  = (female ? 0.1055f : 0.1080f) * H;
+    m.footLength  = (female ? 0.1450f : 0.1515f) * H;
+    m.footWidth   = (female ? 0.0520f : 0.0550f) * H;
 
     /* Inseam is supplied in centimetres and converted exactly once at this boundary. It changes
        the leg-to-torso proportion without changing total stature. The old path moved crotch and
@@ -292,59 +294,64 @@ BodyMetrics Anatomy::solve(const af_spec& spec) {
     /* ---------- head ---------------------------------------------------------------- */
     const float headCircumferenceM = ((spec.head_circumference_cm > 1.0f)
                                           ? spec.head_circumference_cm
-                                          : ((female ? 55.0f : 57.0f) * std::pow(H / populationHeight, 0.5f))) * 0.01f;
-    /* Head: ellipsoid with the classic 3:4:4 skull ratio (depth : width : height). */
-    const float headRadiusEq = headCircumferenceM / (2.0f * kPi);     /* from the circle approx */
-    m.head.rx = headRadiusEq * 0.78f;
-    m.head.rz = headRadiusEq * 0.97f;
+                                          : ((female ? 54.8f : 57.2f) * std::pow(H / populationHeight, 0.42f))) * 0.01f;
+    /* Exact ellipse inversion for the horizontal cranial circumference (ANSUR II cephalic ratio
+       depth/breadth ≈ 1.25 -> female ~153x191 mm, male ~159x200 mm). Multiplying a circular
+       radius by (0.78, 0.97) previously shrank the skull perimeter by 12% to a 49 cm toddler head. */
+    ellipseFromCircumference(headCircumferenceM, female ? 1.245f : 1.255f, &m.head.rx, &m.head.rz);
     m.faceHeight = (m.y.crownY - m.y.chinY);
     m.head.centreZ = 0.0f;
-    m.jaw.rx = m.head.rx * 0.86f;
-    m.jaw.rz = m.head.rz * 0.90f;
+    m.jaw.rx = m.head.rx * (female ? 0.80f : 0.85f);
+    m.jaw.rz = m.head.rz * 0.89f;
 
-    m.faceWidth   = m.head.rx * 1.42f;
+    /* True clinical bizygomatic breadth (~133 mm female, ~142 mm male; previously multiplied
+       half-width rx by 1.42 = 99 mm). Downstream mouth/eye constants stay proportioned to true
+       cranial dimensions so features remain anatomically scaled. */
+    m.faceWidth   = m.head.rx * (female ? 1.72f : 1.76f);
     m.noseLength  = (m.y.eyeY - m.y.chinY) * 0.42f;
-    m.lipWidth    = m.faceWidth * 0.42f;
-    m.earLength   = (m.y.crownY - m.y.chinY) * 0.24f;
-    /* Pupil-to-pupil distance. 0.72 of the head's half width gave 51 mm on an adult head, which
-       is well below the adult range (about 58 to 66 mm) and made the face read as pinched. */
-    m.eyeSeparation = m.head.rx * 0.88f;
-    m.eyeRadius   = m.head.rx * 0.172f;
-    m.irisRadius  = m.eyeRadius * 0.52f;
+    m.lipWidth    = m.faceWidth * (female ? 0.355f : 0.365f);
+    m.earLength   = (m.y.crownY - m.y.chinY) * (female ? 0.255f : 0.265f);
+    /* Full interpupillary distance (~61.5 mm female, ~64.5 mm male; halved per side in af_field). */
+    m.eyeSeparation = m.head.rx * (female ? 0.795f : 0.805f);
+    m.eyeRadius   = m.head.rx * 0.156f;
+    m.irisRadius  = m.eyeRadius * 0.495f;
     /* The line between the lips lies 0.39 of the way from the chin up to the eyes: about a third
-       of the lower face is above it (nose to mouth) and two thirds below (mouth to chin). It was
-       0.30, which gave a 34 mm upper lip and a 36 mm chin - a muzzle. */
-    m.mouthY      = lerpf(m.y.chinY, m.y.eyeY, 0.39f);
+       of the lower face is above it (nose to mouth) and two thirds below (mouth to chin). */
+    m.mouthY      = lerpf(m.y.chinY, m.y.eyeY, 0.40f);
     m.eyeZ        = -m.head.rz * 0.825f;  /* eyeball centres seated inside the bony orbit beneath the brow */
-    m.mouthWidth  = m.lipWidth * 1.15f;   /* mouth corners extend past lips   */
+    m.mouthWidth  = m.lipWidth * 1.12f;   /* mouth corners extend slightly past vermilion */
     m.bustSep     = m.bustSeg.rx * 0.62f; /* breast centres inside the bust seg*/
 
     /* ---------- limbs --------------------------------------------------------------- */
     const float upperArmR = circ.bicep / (2.0f * kPi) * 0.92f;
     m.upperArmR = upperArmR;
-    m.elbowR    = upperArmR * 0.86f;
-    const float forearmR = circ.forearm / (2.0f * kPi) * 0.95f;
+    m.elbowR    = upperArmR * 0.85f;
+    const float forearmR = circ.forearm / (2.0f * kPi) * 0.94f;
     m.forearmR  = forearmR;
-    m.wristR    = maxf(circ.wrist / (2.0f * kPi) * 1.05f, 0.022f);
-    m.deltoidR  = upperArmR * 1.30f;
-    m.palmWidth = m.handLength * 0.44f;
-    m.palmThickness = m.palmWidth * 0.33f;
+    m.wristR    = maxf(circ.wrist / (2.0f * kPi) * 0.96f, 0.0205f);
+    m.deltoidR  = upperArmR * (female ? 1.24f : 1.30f);
+    /* Sex-differentiated metacarpal hand breadth & thickness (ANSUR II / Greiner 1991:
+       female ~75.5 x 23.5 mm at 1.70 m; male ~87.5 x 28.0 mm at 1.80 m). */
+    m.palmWidth = m.handLength * (female ? 0.418f : 0.445f);
+    m.palmThickness = m.palmWidth * (female ? 0.308f : 0.322f);
 
-    /* Finger model: total hand length split across palm (0.52) and fingers (0.48);
-       middle finger longest, then ring, index, little, thumb (thumb shorter in span but
-       with a different phalangeal distribution and an opposable base rotation). */
-    const float fingerSpan = m.handLength * 0.48f;
-    m.fingerLength[0] = fingerSpan * 0.80f;  /* thumb   */
-    m.fingerLength[1] = fingerSpan * 0.94f;  /* index   */
+    /* Clinical finger bone lengths & proximal semi-widths (Greiner 1991 Hand Anthropometry):
+       - Middle finger longest, ring slightly longer than index, little finger ending near the
+         ring DIP crease (~0.68x middle rather than 0.78x), thumb metacarpal+phalangeal chain 0.78x.
+       - Semi-widths yield proximal breadths ~15.2/15.8/14.7/12.5 mm (female 1.70 m) tapering to
+         ~11.6/12.1/11.2/9.5 mm at the distal nailbed. */
+    const float fingerSpan = m.handLength * 0.455f;
+    m.fingerLength[0] = fingerSpan * 0.78f;  /* thumb   */
+    m.fingerLength[1] = fingerSpan * 0.90f;  /* index   */
     m.fingerLength[2] = fingerSpan * 1.00f;  /* middle  */
-    m.fingerLength[3] = fingerSpan * 0.94f;  /* ring    */
-    m.fingerLength[4] = fingerSpan * 0.78f;  /* little  */
-    const float baseFingerR = m.palmWidth * 0.118f;
-    m.fingerRadius[0] = baseFingerR * 1.18f;
-    m.fingerRadius[1] = baseFingerR * 1.00f;
-    m.fingerRadius[2] = baseFingerR * 1.02f;
-    m.fingerRadius[3] = baseFingerR * 0.95f;
-    m.fingerRadius[4] = baseFingerR * 0.84f;
+    m.fingerLength[3] = fingerSpan * 0.93f;  /* ring    */
+    m.fingerLength[4] = fingerSpan * 0.68f;  /* little  */
+    const float baseFingerR = m.palmWidth * (female ? 0.102f : 0.105f);
+    m.fingerRadius[0] = baseFingerR * 1.08f;
+    m.fingerRadius[1] = baseFingerR * 0.96f;
+    m.fingerRadius[2] = baseFingerR * 1.00f;
+    m.fingerRadius[3] = baseFingerR * 0.93f;
+    m.fingerRadius[4] = baseFingerR * 0.79f;
 
     const float thighR = circ.thigh / (2.0f * kPi);
     m.thighRx = thighR * 1.03f;
@@ -353,23 +360,21 @@ BodyMetrics Anatomy::solve(const af_spec& spec) {
     const float calfR = circ.calf / (2.0f * kPi);
     m.calfRx  = calfR * 1.06f;
     m.calfRz  = calfR * 0.86f;
-    m.ankleRx = m.wristR * 1.20f;
+    m.ankleRx = m.wristR * 1.26f;
     m.ankleRz = m.ankleRx * kDepthAnkle / 1.0f;
-    m.footHeight = 0.040f * H;
+    m.footHeight = (female ? 0.038f : 0.040f) * H;
     /* Offset of the heel's centre from the ankle along Z. Forward is -Z, so the heel, which is
-       BEHIND the ankle, has a positive offset. The value used to be -0.048 H: it put the "heel"
-       84 mm in front of the ankle, left 54 mm between heel and ball for the whole foot, and gave
-       the avatar no heel at all. */
-    m.footHeelZ  = 0.016f * H;
-    /* Length of each toe beyond the ball of the foot, and its radius. The radii were 4 to 6 mm,
-       a third of a real toe's, which drew the toes as spikes. */
-    m.toeLength[0] = m.footLength * 0.185f;
-    m.toeLength[1] = m.footLength * 0.170f;
-    m.toeLength[2] = m.footLength * 0.150f;
-    m.toeLength[3] = m.footLength * 0.128f;
-    m.toeLength[4] = m.footLength * 0.105f;
+       BEHIND the ankle, has a positive offset. */
+    m.footHeelZ  = (female ? 0.0155f : 0.0165f) * H;
+    /* Clinical toe projections & semi-widths (hallux ~19 mm wide, lesser toes ~11-13 mm wide,
+       rather than 22.5 mm balloon toes that fused together). */
+    m.toeLength[0] = m.footLength * 0.175f;
+    m.toeLength[1] = m.footLength * 0.162f;
+    m.toeLength[2] = m.footLength * 0.142f;
+    m.toeLength[3] = m.footLength * 0.120f;
+    m.toeLength[4] = m.footLength * 0.098f;
     {
-        const float toeScale[5] = {0.120f, 0.088f, 0.082f, 0.076f, 0.070f};
+        const float toeScale[5] = {0.098f, 0.070f, 0.066f, 0.062f, 0.058f};
         for (int i = 0; i < 5; ++i) m.toeRadius[i] = m.footWidth * toeScale[i];
     }
 
