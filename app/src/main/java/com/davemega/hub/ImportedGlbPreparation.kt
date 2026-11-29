@@ -25,7 +25,6 @@ internal object ImportedGlbPreparation {
         var working = source
         var showcaseNote: String? = null
         val showcaseOut = File(source.parentFile, source.name + ".single")
-        onProgress("Inspecting GLB scene…")
         val showcaseSummary = GlbShowcaseConverter.convertIfShowcase(source, showcaseOut)
         if (showcaseSummary != null && showcaseOut.isFile) {
             val validShowcase = runCatching {
