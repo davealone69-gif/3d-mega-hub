@@ -85,6 +85,12 @@ struct ApparelOptions {
      * see BodyField::applyOralShapes for why the rest pose is a closed mouth.
      */
     bool openMouth = false;
+    /*
+     * Sculpt explicit unclothed adult anatomical surface landmarks (nipple/areola papilla,
+     * umbilical hollow, mons/groin contour) only when generating an adult AF_OUTFIT_NONE avatar,
+     * keeping clothed garment offset shells smooth and unchanged.
+     */
+    bool adultNudeAnatomy = false;
 };
 
 class BodyField {

@@ -729,6 +729,9 @@ int32_t af_engine_fit_anatomy(af_engine* engine) {
         ap.outfit = engine->spec.outfit;
         ap.footwear = engine->spec.footwear;
         ap.hair = engine->spec.hair_style;
+        ap.adultNudeAnatomy = (engine->spec.outfit == AF_OUTFIT_NONE &&
+                               std::isfinite(engine->spec.age_years) &&
+                               engine->spec.age_years >= 18.0f);
         /* The lattice the caller will extract on; see BodyBuildOptions::bodyCell. */
         BodyBuildOptions opt;
         ap.latticeCell = (engine->quality == AF_QUALITY_DRAFT) ? 0.016f : opt.bodyCell;

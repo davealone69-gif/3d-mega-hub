@@ -966,16 +966,18 @@ fun AvatarStudioScreen(
             CreatorCategory.BODY -> BodyPanel(appearance, controlsEnabled) { updateAppearance(it) }
             CreatorCategory.CLOTHING -> {
                 OutfitPanel(appearance, controlsEnabled) { updateAppearance(it.copy(customClothHex = null)) }
-                Text("CUSTOM OUTFIT TINT", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                StudioHsvColorWheel(
-                    currentHex = appearance.customClothHex ?: "1C1926",
-                    recentHexes = recentHexes,
-                    palette = palette,
-                    enabled = controlsEnabled,
-                    compact = true
-                ) { hex ->
-                    pushRecentHex(hex)
-                    updateAppearance(appearance.copy(customClothHex = hex))
+                if (appearance.outfit != Outfit.NONE) {
+                    Text("CUSTOM OUTFIT TINT", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    StudioHsvColorWheel(
+                        currentHex = appearance.customClothHex ?: "1C1926",
+                        recentHexes = recentHexes,
+                        palette = palette,
+                        enabled = controlsEnabled,
+                        compact = true
+                    ) { hex ->
+                        pushRecentHex(hex)
+                        updateAppearance(appearance.copy(customClothHex = hex))
+                    }
                 }
             }
             CreatorCategory.FACE -> {
@@ -1295,6 +1297,23 @@ fun AvatarStudioScreen(
                 }
             }
             Text("PROMPT-DRIVEN SYNTHESIS", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CreatorChip(
+                    label = if (appearance.adultModeConfirmed) "18+ Adult Prompt Mode: ON" else "18+ Adult Prompt Mode: OFF",
+                    selected = appearance.adultModeConfirmed,
+                    enabled = controlsEnabled
+                ) {
+                    val nextAdult = !appearance.adultModeConfirmed
+                    appearance = appearance.copy(
+                        adultModeConfirmed = nextAdult,
+                        outfit = if (!nextAdult && appearance.outfit == Outfit.NONE) Outfit.TSHIRT else appearance.outfit
+                    )
+                    creatorPrefs.edit().putString("last_studio_appearance", appearance.toJsonString()).apply()
+                }
+            }
             OutlinedTextField(
                 value = generationPrompt,
                 onValueChange = { generationPrompt = it.take(500) },
@@ -1310,7 +1329,10 @@ fun AvatarStudioScreen(
                             pixelDiagnosticPath = null
                             val result = AvatarForgeEngine.generate(
                                 context = context,
-                                spec = AvatarSpec(prompt = generationPrompt.trim()),
+                                spec = AvatarSpec(
+                                    prompt = generationPrompt.trim(),
+                                    adultModeConfirmed = appearance.adultModeConfirmed
+                                ),
                                 prompt = generationPrompt.trim()
                             )
                             onGenerated(Uri.fromFile(result.file), result.file.name)

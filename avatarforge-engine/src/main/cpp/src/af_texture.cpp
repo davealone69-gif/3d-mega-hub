@@ -488,6 +488,104 @@ void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
         const float hv = h(p + s.bitangent * eps);
         out->reliefGradient = Vec3((hu - h0) / eps, (hv - h0) / eps, 0.0f);
 
+        /* ---- Unclothed Adult Anatomical Shading (AF_OUTFIT_NONE, age >= 18) ---- */
+        if (ctx.outfit == AF_OUTFIT_NONE && ctx.spec && ctx.spec->age_years >= 18.0f) {
+            const float H = m.height;
+            const float scale = H / 1.70f;
+            const bool female = (m.sex == AF_SEX_FEMALE);
+            const float mel = saturate(ctx.spec->skin_melanin);
+
+            /* 1) Areola & nipple melanin-calibrated pigmentation, Montgomery micro-relief & inframammary AO. */
+            if (p.z < 0.02f && p.y > m.y.underbustY - 0.08f * H && p.y < m.y.armpitY + 0.02f * H) {
+                float nipX = 0.0f;
+                float nipY = 0.0f;
+                float areolaR = 0.0115f * scale;
+                if (female && m.bust > 0.02f) {
+                    const float b = saturate(m.bust);
+                    const float r = m.chest.rx * (0.36f + 0.20f * b);
+                    const float ry = r * lerpf(0.86f, 1.04f, b);
+                    const float cx = m.chest.rx * (0.43f + 0.09f * b);
+                    const float cy = m.y.bustY + 0.004f * H - 0.026f * H * b * b;
+                    nipX = cx * 1.03f;
+                    nipY = cy - ry * (0.03f + 0.05f * b);
+                    areolaR = (0.0165f + 0.0055f * b) * scale;
+
+                    /* Inframammary fold & medial cleavage contact AO. */
+                    const float imfMask = mask3(
+                        Vec3(std::fabs(p.x), p.y, p.z),
+                        Vec3(cx * 0.96f, cy - ry * 0.88f, -m.underbust.rz * 0.92f),
+                        Vec3(r * 0.85f, 0.020f * scale, 0.055f * scale));
+                    out->occlusion *= 1.0f - (0.14f + 0.22f * b) * imfMask;
+                } else {
+                    nipX = m.chest.rx * 0.50f;
+                    nipY = m.y.bustY - 0.006f * H;
+                    areolaR = 0.0110f * scale;
+                }
+
+                const float dx = std::fabs(p.x) - nipX;
+                const float dy = p.y - nipY;
+                const float radial = std::sqrt(dx * dx + dy * dy);
+                if (radial < areolaR * 1.35f) {
+                    const float areolaMask = 1.0f - smoothstepf(areolaR * 0.68f, areolaR * 1.12f, radial);
+                    const float nipR = (female ? 0.0066f : 0.0056f) * scale;
+                    const float nipMask = 1.0f - smoothstepf(nipR * 0.60f, nipR * 1.15f, radial);
+                    const Vec3 fairRose = out->albedo * Vec3(0.74f, 0.45f, 0.43f) + Vec3(0.048f, 0.010f, 0.012f);
+                    const Vec3 deepUmber = out->albedo * Vec3(0.50f, 0.40f, 0.36f);
+                    const Vec3 areolaCol = fairRose.lerp(deepUmber, smoothstepf(0.12f, 0.78f, mel));
+                    const Vec3 papillaCol = areolaCol * Vec3(0.84f, 0.76f, 0.76f);
+
+                    out->albedo = out->albedo.lerp(areolaCol, areolaMask * 0.86f);
+                    out->albedo = out->albedo.lerp(papillaCol, nipMask * 0.72f);
+                    out->roughness = clampf(lerpf(out->roughness, 0.43f, areolaMask * 0.65f), 0.20f, 0.74f);
+                    /* Subtle crease shadow around the base of the papilla. */
+                    const float ringMask = std::exp(-std::pow((radial - nipR * 1.05f) / maxf(nipR * 0.40f, 1e-4f), 2.0f));
+                    out->occlusion *= 1.0f - 0.22f * ringMask * areolaMask;
+
+                    /* Fine Montgomery-tubercle micro-relief inside the areola. */
+                    auto montH = [&](const Vec3& q) {
+                        return 0.00018f * areolaMask * (1.0f - nipMask * 0.6f) * saturate(fbm(n, q * 340.0f, 2));
+                    };
+                    const float mh0 = montH(p);
+                    const float mhu = montH(p + s.tangent * eps);
+                    const float mhv = montH(p + s.bitangent * eps);
+                    out->reliefGradient = out->reliefGradient + Vec3((mhu - mh0) / eps, (mhv - mh0) / eps, 0.0f);
+                }
+            }
+
+            /* 2) Umbilicus (navel) cavity AO & warm dermal shadow. */
+            const float navelY = lerpf(m.y.hipY, m.y.waistY, 0.62f);
+            if (p.z < 0.0f && std::fabs(p.x) < 0.025f && std::fabs(p.y - navelY) < 0.028f) {
+                const float navMask = mask3(p, Vec3(0.0f, navelY, -m.waist.rz * 0.94f),
+                                            Vec3(0.0095f * scale, 0.0130f * scale, 0.045f * scale));
+                out->occlusion *= 1.0f - 0.42f * navMask;
+                out->albedo = out->albedo.lerp(out->albedo * Vec3(0.68f, 0.56f, 0.54f), navMask * 0.45f);
+            }
+
+            /* 3) Inguinal crease & pelvic anatomical cavity shading. */
+            if (p.y > m.y.crotchY - 0.035f * H && p.y < m.y.hipY + 0.02f * H && std::fabs(p.x) < 0.11f) {
+                if (female && p.z < 0.05f) {
+                    const float cleftMask = mask3(p, Vec3(0.0f, m.y.crotchY - 0.002f * H, -m.hip.rz * 0.62f),
+                                                  Vec3(0.0060f * scale, 0.016f * scale, 0.045f * scale));
+                    out->occlusion *= 1.0f - 0.30f * cleftMask;
+                    out->albedo = out->albedo.lerp(out->albedo * Vec3(0.76f, 0.62f, 0.60f), cleftMask * 0.36f);
+                    /* Subtle diagonal inguinal V-line AO framing the mons triangle. */
+                    const float vY = m.y.crotchY - 0.002f * H + std::fabs(p.x) * 1.15f;
+                    const float ingMask = std::exp(-std::pow((p.y - vY) / maxf(0.012f * scale, 1e-4f), 2.0f)) *
+                                          smoothstepf(0.008f * scale, 0.025f * scale, std::fabs(p.x)) *
+                                          (1.0f - smoothstepf(0.055f * scale, 0.085f * scale, std::fabs(p.x))) *
+                                          (1.0f - smoothstepf(-m.hip.rz * 0.35f, 0.0f, p.z));
+                    out->occlusion *= 1.0f - 0.16f * ingMask;
+                } else if (!female && p.z < 0.05f) {
+                    const float groinCrease = mask3(
+                        Vec3(std::fabs(p.x), p.y, p.z),
+                        Vec3(0.024f * scale, m.y.crotchY + 0.002f * H, -m.hip.rz * 0.70f),
+                        Vec3(0.016f * scale, 0.028f * scale, 0.050f * scale));
+                    out->occlusion *= 1.0f - 0.32f * groinCrease;
+                }
+            }
+            out->occlusion = clampf(out->occlusion, 0.20f, 1.0f);
+        }
+
         /* ---- Optional Studio Cosmetics, Scars, Makeup, Cyberware, Tattoos & Piercings ---- */
         if (ctx.fx.anyActive()) {
             const CosmeticFx& fx = ctx.fx;

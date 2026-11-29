@@ -277,7 +277,9 @@ data class AppearanceSelection(
     val eyebrowStyle: Int = 0,
     /** Studio UI & cyber-emissive accent colour (6-char sRGB hex). */
     val accentHex: String = "9D4EDD",
-    val seed: Int = 1337
+    val seed: Int = 1337,
+    /** Explicit 18+ confirmation required before generating the unclothed base ([Outfit.NONE]). */
+    val adultModeConfirmed: Boolean = false
 ) {
     /** The engine's build for the chosen body type. */
     val build: Build get() = bodyType.build
@@ -328,7 +330,8 @@ data class AppearanceSelection(
             eyeTone = resolvedEye,
             face = FloatArray(FaceParam.COUNT) { index -> face.getOrElse(index) { 0f }.coerceIn(-1f, 1f) },
             prompt = buildEffectivePrompt(),
-            outfitExplicit = true
+            outfitExplicit = true,
+            adultModeConfirmed = adultModeConfirmed
         )
     }
 
@@ -385,6 +388,7 @@ data class AppearanceSelection(
         put("eyebrowStyle", eyebrowStyle)
         put("accentHex", accentHex)
         put("seed", seed)
+        put("adultModeConfirmed", adultModeConfirmed)
         put("face", JSONArray().apply { face.forEach { put(it.toDouble()) } })
     }
 
@@ -407,12 +411,13 @@ data class AppearanceSelection(
             val parsedFace = List(FACE_SLIDERS) { idx ->
                 faceArr?.optDouble(idx, 0.0)?.toFloat()?.coerceIn(-1f, 1f) ?: 0f
             }
+            val adultConfirmed = obj.optBoolean("adultModeConfirmed", false)
             return AppearanceSelection(
                 sex = runCatching { Sex.valueOf(obj.optString("sex", "FEMALE")) }.getOrDefault(Sex.FEMALE),
                 bodyType = runCatching { BodyType.valueOf(obj.optString("bodyType", "AVERAGE")) }.getOrDefault(BodyType.AVERAGE),
                 hairStyle = runCatching { HairStyle.valueOf(obj.optString("hairStyle", "MEDIUM")) }.getOrDefault(HairStyle.MEDIUM),
                 outfit = runCatching { Outfit.valueOf(obj.optString("outfit", "TSHIRT")) }
-                    .getOrDefault(Outfit.TSHIRT).let { if (it == Outfit.NONE) Outfit.TSHIRT else it },
+                    .getOrDefault(Outfit.TSHIRT).let { if (it == Outfit.NONE && !adultConfirmed) Outfit.TSHIRT else it },
                 footwear = runCatching { Footwear.valueOf(obj.optString("footwear", "SNEAKER")) }.getOrDefault(Footwear.SNEAKER),
                 heightM = obj.optDouble("heightM", 1.70).toFloat().coerceIn(AppearanceCatalogue.MIN_HEIGHT_M, AppearanceCatalogue.MAX_HEIGHT_M),
                 skinMelanin = obj.optDouble("skinMelanin", 0.35).toFloat().coerceIn(0f, 1f),
@@ -437,7 +442,8 @@ data class AppearanceSelection(
                 facialHair = obj.optInt("facialHair", 0).coerceIn(0, 4),
                 eyebrowStyle = obj.optInt("eyebrowStyle", 0).coerceIn(0, 3),
                 accentHex = StudioHexColour.cleanHex(obj.optString("accentHex", "9D4EDD")),
-                seed = obj.optInt("seed", 1337).coerceAtLeast(1)
+                seed = obj.optInt("seed", 1337).coerceAtLeast(1),
+                adultModeConfirmed = adultConfirmed
             )
         }
     }
@@ -445,9 +451,10 @@ data class AppearanceSelection(
     /** One line for the status text, so the user can see what was asked for. */
     fun summary(): String {
         val fxBadge = if (hasCosmeticFx()) " + studio details" else ""
+        val outfitLabel = if (outfit == Outfit.NONE) "nude (18+)" else AppearanceCatalogue.label(outfit.name).lowercase()
         return "${AppearanceCatalogue.label(sex.name)}, ${bodyType.label.lowercase()} build, " +
             "${"%.2f".format(heightM)} m, hair ${AppearanceCatalogue.label(hairStyle.name).lowercase()}, " +
-            "${AppearanceCatalogue.label(outfit.name).lowercase()}, footwear ${AppearanceCatalogue.label(footwear.name).lowercase()}$fxBadge"
+            "$outfitLabel, footwear ${AppearanceCatalogue.label(footwear.name).lowercase()}$fxBadge"
     }
 }
 

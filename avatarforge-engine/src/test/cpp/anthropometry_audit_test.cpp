@@ -173,10 +173,51 @@ int main() {
             }
         }
         const double nailAsym = (nailL + nailR > 0)
-            ? std::fabs(static_cast<double>(nailL) - static_cast<double>(nailR)) /
+            ? std::fabs(static_cast<double>(nailL) - nailR) /
               static_cast<double>(std::max(nailL, nailR))
             : 1.0;
         checkRange(nailAsym, 0.0, 0.25, "left/right REGION_NAIL symmetric lattice balance");
+    }
+
+    /* Adult unclothed base anatomy (AF_OUTFIT_NONE, adultNudeAnatomy=true): watertight & symmetric. */
+    for (uint8_t sex : {static_cast<uint8_t>(AF_SEX_FEMALE), static_cast<uint8_t>(AF_SEX_MALE)}) {
+        af_spec spec{};
+        af_spec_init(&spec);
+        spec.sex = sex;
+        spec.age_years = 28.0f;
+        spec.height_m = (sex == AF_SEX_FEMALE) ? 1.70f : 1.80f;
+        spec.build = (sex == AF_SEX_FEMALE) ? AF_BUILD_CURVY : AF_BUILD_ATHLETIC;
+        spec.outfit = AF_OUTFIT_NONE;
+        spec.footwear = AF_FOOTWEAR_NONE;
+        spec.hair_style = AF_HAIR_NONE;
+
+        const af::BodyMetrics m = af::Anatomy::solve(spec);
+        af::BodyField field(m);
+        af::ApparelOptions app{};
+        app.outfit = spec.outfit;
+        app.footwear = spec.footwear;
+        app.hair = spec.hair_style;
+        app.adultNudeAnatomy = true;
+        field.setApparel(app);
+
+        af::BodyBuildOptions opts{};
+        opts.bodyCell = 0.008f;
+        opts.detailRounds = 1;
+        opts.smoothPasses = 1;
+        opts.threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+
+        af::Mesh mesh;
+        af::BodyBuildReport rep{};
+        const bool ok = af::buildBodyMesh(field, opts, &mesh, &rep);
+        check(ok, "buildBodyMesh succeeds on adult AF_OUTFIT_NONE");
+        check(rep.openEdgesAfterRepair == 0, "adult AF_OUTFIT_NONE mesh has 0 open edges",
+              static_cast<double>(rep.openEdgesAfterRepair), 0.0, 0.0);
+        check(rep.nonManifoldEdges == 0, "adult AF_OUTFIT_NONE mesh has 0 non-manifold edges",
+              static_cast<double>(rep.nonManifoldEdges), 0.0, 0.0);
+        af::Vec3 mn, mx;
+        mesh.computeBounds(&mn, &mx);
+        checkRange(std::fabs(mn.x + mx.x) * 1000.0, 0.0, 1.5,
+                   "adult AF_OUTFIT_NONE bilateral X-symmetry error (mm)");
     }
 
     if (gFailures > 0) {

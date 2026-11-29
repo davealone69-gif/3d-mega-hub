@@ -35,6 +35,32 @@ class AppearanceSelectionTest {
     }
 
     @Test
+    fun adultModeConfirmationGatesTheUnclothedBaseSelectionAndJsonPersistence() {
+        val unconfirmed = AppearanceSelection(outfit = Outfit.NONE, footwear = Footwear.NONE, adultModeConfirmed = false)
+        var rejected = false
+        try {
+            unconfirmed.toSpec().requireGeneratable()
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue("Outfit.NONE must be rejected without adultModeConfirmed", rejected)
+
+        val restoredUnconfirmed = AppearanceSelection.fromJsonString(unconfirmed.toJsonString())!!
+        assertEquals(Outfit.TSHIRT, restoredUnconfirmed.outfit)
+        assertFalse(restoredUnconfirmed.adultModeConfirmed)
+
+        val confirmed = AppearanceSelection(outfit = Outfit.NONE, footwear = Footwear.NONE, adultModeConfirmed = true)
+        val spec = confirmed.toSpec().requireGeneratable()
+        assertEquals(Outfit.NONE, spec.outfit)
+        assertTrue(spec.adultModeConfirmed)
+        assertTrue(confirmed.summary().contains("nude (18+)"))
+
+        val restoredConfirmed = AppearanceSelection.fromJsonString(confirmed.toJsonString())!!
+        assertEquals(Outfit.NONE, restoredConfirmed.outfit)
+        assertTrue(restoredConfirmed.adultModeConfirmed)
+    }
+
+    @Test
     fun thePresetPromptNamesNoPreset() {
         // Words the engine's prompt parser maps to a hair style, an outfit, a build or footwear.
         val parserWords = setOf(

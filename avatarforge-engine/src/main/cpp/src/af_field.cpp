@@ -532,6 +532,93 @@ float BodyField::torso(const Vec3& p) const {
                           m_.chest.rz * 0.30f, radii), mergeK);
     }
 
+    /* --- adult unclothed surface landmarks (AF_OUTFIT_NONE, age >= 18) ----------------- */
+    if (apparel_.adultNudeAnatomy && apparel_.outfit == AF_OUTFIT_NONE && m_.age >= 18.0f) {
+        const float scale = H / 1.70f;
+        /* 1. Areolar dome & nipple papilla on the anterior breast / pectoral apex. */
+        if (p.z < 0.04f && p.y > m_.y.underbustY - 0.07f * H && p.y < m_.y.armpitY + 0.02f * H) {
+            if (female && m_.bust > 0.02f) {
+                const float b = saturate(m_.bust);
+                const float r = m_.chest.rx * (0.36f + 0.20f * b);
+                const Vec3 radii(r * 0.92f, r * lerpf(0.86f, 1.04f, b), r * lerpf(0.80f, 1.00f, b));
+                const float cx = m_.chest.rx * (0.43f + 0.09f * b);
+                const float cy = m_.y.bustY + 0.004f * H - 0.026f * H * b * b;
+                const float chestFrontZ = torsoProfileCz(m_.y.bustY) - torsoProfileRz(m_.y.bustY);
+                const float projection = (0.006f + 0.076f * b) * scale;
+                const float cz2 = chestFrontZ + radii.z - projection;
+                const float nipX = cx * 1.03f;
+                const float nipY = cy - radii.y * (0.03f + 0.05f * b);
+                const float qx = (nipX - cx) / maxf(radii.x, 1e-4f);
+                const float qy = (nipY - cy) / maxf(radii.y, 1e-4f);
+                const float nipSurfZ = cz2 - radii.z * std::sqrt(maxf(0.25f, 1.0f - qx * qx - qy * qy));
+                const float areolaMound = blob2(
+                    p, nipX, nipY, nipSurfZ + 0.0085f * scale,
+                    Vec3(0.0150f + 0.0035f * b, 0.0150f + 0.0035f * b, 0.0105f) * scale);
+                d = smin(d, areolaMound, 0.0060f);
+                const float papilla = blob2(
+                    p, nipX, nipY, nipSurfZ + 0.0034f * scale,
+                    Vec3(0.0064f + 0.0008f * b, 0.0064f + 0.0008f * b, 0.0074f + 0.0010f * b) * scale);
+                d = smin(d, papilla, 0.0045f);
+            } else {
+                const float nipX = m_.chest.rx * 0.50f;
+                const float nipY = m_.y.bustY - 0.006f * H;
+                const float pecFrontZ = torsoProfileCz(nipY) - torsoProfileRz(nipY) * 0.94f -
+                                        (0.004f + 0.006f * saturate(m_.muscle)) * scale;
+                const float papilla = blob2(
+                    p, nipX, nipY, pecFrontZ + 0.0042f * scale,
+                    Vec3(0.0058f, 0.0058f, 0.0068f) * scale);
+                d = smin(d, papilla, 0.0040f);
+            }
+        }
+
+        /* 2. Umbilicus (navel) vertical depression on the anterior linea alba. */
+        const float navelY = lerpf(m_.y.hipY, m_.y.waistY, 0.62f);
+        if (std::fabs(p.x) < 0.035f && std::fabs(p.y - navelY) < 0.035f && p.z < 0.0f) {
+            const float zProfile = torsoProfileCz(navelY) - torsoProfileRz(navelY);
+            const float zBelly = (m_.bellyBulge > 1e-4f)
+                ? -(m_.waist.rz * 0.98f + m_.bellyBulge * 0.98f)
+                : 1.0f;
+            const float zAbSurf = minf(zProfile, zBelly);
+            const float navel = sdEllipsoid(
+                p - Vec3(0.0f, navelY, zAbSurf - 0.0055f * scale),
+                Vec3(0.0078f, 0.0108f, 0.0098f) * scale);
+            d = smax(d, -navel, 0.0060f);
+        }
+
+        /* 3. Pelvic mons pubis & groin anatomical contour (bilaterally symmetric & manifold). */
+        if (std::fabs(p.x) < 0.085f && p.y > m_.y.crotchY - 0.035f * H && p.y < m_.y.hipY + 0.02f * H && p.z < 0.07f) {
+            if (female) {
+                const float monsY = m_.y.crotchY + 0.022f * H;
+                const float zMonsSurf = torsoProfileCz(monsY) - torsoProfileRz(monsY);
+                /* Gentle flush mons pubis cushion blending smoothly into the lower pelvis. */
+                const float mons = blob(
+                    p, Vec3(0.0f, monsY, zMonsSurf + 0.022f * scale),
+                    Vec3(0.030f, 0.024f, 0.020f) * scale);
+                d = smin(d, mons, 0.020f);
+                /* Subtle inferior median cleft tucked underneath along the bottom pelvic curve. */
+                const float zCrotch = torsoProfileCz(m_.y.crotchY) - torsoProfileRz(m_.y.crotchY) * 0.55f;
+                const float cleft = sdEllipsoid(
+                    p - Vec3(0.0f, m_.y.crotchY - 0.012f * H, zCrotch),
+                    Vec3(0.0032f, 0.013f, 0.026f) * scale);
+                d = smax(d, -cleft, 0.0040f);
+            } else {
+                const float groinY = m_.y.crotchY + 0.018f * H;
+                const float zGroinSurf = torsoProfileCz(groinY) - torsoProfileRz(groinY);
+                const float pouch = blob2(
+                    p, 0.011f * scale, m_.y.crotchY - 0.002f * H, zGroinSurf + 0.012f * scale,
+                    Vec3(0.016f, 0.022f, 0.020f) * scale);
+                d = smin(d, pouch, 0.012f);
+                const float shaft = sdTaperedCapsule(
+                    p,
+                    Vec3(0.0f, groinY + 0.010f * H, zGroinSurf + 0.006f * scale),
+                    Vec3(0.0f, m_.y.crotchY - 0.014f * H, zGroinSurf - 0.018f * scale),
+                    0.0155f * scale,
+                    0.0145f * scale);
+                d = smin(d, shaft, 0.012f);
+            }
+        }
+    }
+
     /* (Two flattened ellipsoids labelled "iliac crest / hip bones" used to be added here, at the
        front of the pelvis at the level of the hip girth. The iliac crests are ten centimetres
        higher than that; at this level the blobs made a horizontal shelf across the lower belly,

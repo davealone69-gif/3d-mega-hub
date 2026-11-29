@@ -19,12 +19,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -245,7 +252,7 @@ object CreatorLabels {
     }
 
     fun outfit(outfit: Outfit): String = when (outfit) {
-        Outfit.NONE -> "None"
+        Outfit.NONE -> "Nude (18+)"
         Outfit.TSHIRT -> "T-shirt"
         Outfit.DRESS -> "Gown"
         Outfit.SUIT -> "Suit"
@@ -653,9 +660,120 @@ fun HairPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (Appea
     }
 }
 
+/** Explicit 18+ adult confirmation gate & 1-tap Nude / Unclothed base-anatomy selector. */
+@Composable
+fun AdultNudeModeSection(
+    selection: AppearanceSelection,
+    enabled: Boolean,
+    onChange: (AppearanceSelection) -> Unit
+) {
+    var askingAdultGate by remember { mutableStateOf(false) }
+    val isNude = selection.outfit == Outfit.NONE && selection.adultModeConfirmed
+
+    PanelTitle("Base Anatomy / Wardrobe Mode")
+    ScrollRow {
+        CreatorChip(
+            label = if (isNude) "Nude / Unclothed (18+) ✓" else "Nude / Unclothed (18+)",
+            selected = isNude,
+            enabled = enabled
+        ) {
+            if (selection.adultModeConfirmed) {
+                onChange(selection.copy(outfit = Outfit.NONE, footwear = Footwear.NONE))
+            } else {
+                askingAdultGate = true
+            }
+        }
+        CreatorChip(
+            label = "Clothed",
+            selected = selection.outfit != Outfit.NONE,
+            enabled = enabled
+        ) {
+            askingAdultGate = false
+            if (selection.outfit == Outfit.NONE) {
+                onChange(selection.copy(outfit = Outfit.TSHIRT, footwear = Footwear.SNEAKER))
+            }
+        }
+        if (selection.adultModeConfirmed) {
+            CreatorChip(
+                label = "Lock 18+ Gate",
+                selected = false,
+                enabled = enabled
+            ) {
+                askingAdultGate = false
+                val safeOutfit = if (selection.outfit == Outfit.NONE) Outfit.TSHIRT else selection.outfit
+                val safeShoes = if (selection.outfit == Outfit.NONE && selection.footwear == Footwear.NONE) {
+                    Footwear.SNEAKER
+                } else {
+                    selection.footwear
+                }
+                onChange(
+                    selection.copy(
+                        adultModeConfirmed = false,
+                        outfit = safeOutfit,
+                        footwear = safeShoes
+                    )
+                )
+            }
+        }
+    }
+
+    if (askingAdultGate && !selection.adultModeConfirmed) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                "18+ Adult Base Anatomy Confirmation",
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                "Confirm you are 18 or older and generating an adult character (age ≥ 18). Unlocks the unclothed anatomical base surface and adult prompt terms.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        askingAdultGate = false
+                        onChange(
+                            selection.copy(
+                                adultModeConfirmed = true,
+                                outfit = Outfit.NONE,
+                                footwear = Footwear.NONE
+                            )
+                        )
+                    },
+                    enabled = enabled,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Confirm 18+ & Apply Nude", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = { askingAdultGate = false },
+                    enabled = enabled
+                ) {
+                    Text("Cancel", fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
 /** Body: sex, body type, breast size, butt size and height. */
 @Composable
 fun BodyPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (AppearanceSelection) -> Unit) {
+    AdultNudeModeSection(selection, enabled, onChange)
     PanelTitle("Body type")
     ScrollRow {
         Sex.entries.forEach { sex ->
@@ -764,9 +882,10 @@ fun SkinPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (Appea
     )
 }
 
-/** Outfit: the ten outfits as pictures, then the clothing colours. */
+/** Outfit: the ten outfits as pictures, plus 18+ unclothed base mode, then the clothing colours. */
 @Composable
 fun OutfitPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (AppearanceSelection) -> Unit) {
+    AdultNudeModeSection(selection, enabled, onChange)
     PanelTitle("Outfit")
     ScrollRow {
         AppearanceCatalogue.outfits.forEach { outfit ->
@@ -783,8 +902,12 @@ fun OutfitPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (App
             }
         }
     }
-    PanelCaption("Clothing colour. \"Auto\" keeps each outfit's own colours.")
-    SwatchRow(AppearanceCatalogue.clothColours, selection.clothColour, enabled) { onChange(selection.copy(clothColour = it)) }
+    if (selection.outfit != Outfit.NONE) {
+        PanelCaption("Clothing colour. \"Auto\" keeps each outfit's own colours.")
+        SwatchRow(AppearanceCatalogue.clothColours, selection.clothColour, enabled) { onChange(selection.copy(clothColour = it)) }
+    } else {
+        PanelCaption("Unclothed 18+ anatomical base active. Tap any outfit above to dress the avatar.")
+    }
 }
 
 /** Shoes: the five kinds of footwear as pictures. */
