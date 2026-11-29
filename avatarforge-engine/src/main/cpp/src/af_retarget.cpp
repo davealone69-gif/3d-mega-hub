@@ -68,8 +68,12 @@ NameInfo classify(const std::string& name) {
         if (w == "left" || w == "l") { info.side = 1; continue; }
         if (w == "right" || w == "r") { info.side = -1; continue; }
         if (std::isdigit(static_cast<unsigned char>(w[0]))) {
-            /* "Bip01 Spine1": only a number after the role word counts. */
-            if (!key.empty()) info.order = std::atoi(w.c_str());
+            /* "Bip01 Spine1" or "LeftHandThumb1_42": only the first phalanx/spine index (1..5)
+               after the role word counts; trailing node copy numbers (_42, .003) are ignored. */
+            if (!key.empty() && info.order == 0) {
+                const int num = std::atoi(w.c_str());
+                if (num >= 1 && num <= 5) info.order = num;
+            }
             continue;
         }
         /* End markers, helpers and parts this rig has no bone for: not a joint to follow. */
@@ -207,37 +211,105 @@ int depthOf(const GlbAsset& asset, int node) {
     return d;
 }
 
-} // namespace
+/* Strips trailing Blender/Sketchfab duplicate suffixes (.001, _18) so showcase copies can be
+   compared as instances of the same rig without disturbing single-figure bone names. */
+std::string plainJointName(const std::string& raw) {
+    std::string s = raw;
+    if (s.size() >= 4 && s[s.size() - 4] == '.' &&
+        std::isdigit(static_cast<unsigned char>(s[s.size() - 3])) &&
+        std::isdigit(static_cast<unsigned char>(s[s.size() - 2])) &&
+        std::isdigit(static_cast<unsigned char>(s[s.size() - 1]))) {
+        s.resize(s.size() - 4);
+    }
+    size_t pos = s.size();
+    while (pos > 0 && std::isdigit(static_cast<unsigned char>(s[pos - 1]))) --pos;
+    if (pos < s.size() && pos > 1 && s[pos - 1] == '_') {
+        s.resize(pos - 1);
+    }
+    return s;
+}
 
-bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleHz,
-                        std::vector<RetargetedClip>* outClips, RetargetReport* report) {
-    RetargetReport local;
-    RetargetReport& rep = report ? *report : local;
-    rep = RetargetReport{};
-    if (outClips) outClips->clear();
-    rep.animationsInFile = static_cast<int>(source.animations.size());
+/* Detects the first frame (>= 8) from which a showcase motion repeats what it did from frame 0,
+   matching tools/glb_figures/figures_to_clips.py::Clip.find_period(). */
+int findRepeatingPeriod(const std::vector<float>& quats, const std::vector<Vec3>& hipsTravel,
+                        int frames, int J, float hz) {
+    const int total = frames - 1;
+    const int least = std::max(8, static_cast<int>(std::lround(0.5f * hz)));
+    if (total < least + 8 || J <= 0) return 0;
+
+    for (int period = 8; period < total; ++period) {
+        const int overlap = total + 1 - period;
+        if (overlap < least) break;
+        float maxRotDiff = 0.0f;
+        for (int f = 0; f < overlap && maxRotDiff <= 3e-4f; ++f) {
+            const float* qa = &quats[static_cast<size_t>(f) * static_cast<size_t>(J) * 4];
+            const float* qb = &quats[static_cast<size_t>(period + f) * static_cast<size_t>(J) * 4];
+            for (int j = 0; j < J; ++j) {
+                const float dot = std::fabs(qa[j * 4] * qb[j * 4] + qa[j * 4 + 1] * qb[j * 4 + 1] +
+                                            qa[j * 4 + 2] * qb[j * 4 + 2] + qa[j * 4 + 3] * qb[j * 4 + 3]);
+                maxRotDiff = std::max(maxRotDiff, 1.0f - std::min(1.0f, dot));
+            }
+        }
+        if (maxRotDiff > 3e-4f) continue;
+
+        float maxTransDiff = 0.0f;
+        for (int f = 0; f < overlap; ++f) {
+            maxTransDiff = std::max(maxTransDiff, (hipsTravel[static_cast<size_t>(f)] - hipsTravel[static_cast<size_t>(period + f)]).length());
+        }
+        if (maxTransDiff > 3e-3f) continue;
+
+        float moving = 0.0f;
+        const float* q0 = quats.data();
+        for (int f = 1; f < overlap; ++f) {
+            const float* qf = &quats[static_cast<size_t>(f) * static_cast<size_t>(J) * 4];
+            for (int j = 0; j < J; ++j) {
+                const float dot = std::fabs(q0[j * 4] * qf[j * 4] + q0[j * 4 + 1] * qf[j * 4 + 1] +
+                                            q0[j * 4 + 2] * qf[j * 4 + 2] + q0[j * 4 + 3] * qf[j * 4 + 3]);
+                moving = std::max(moving, 1.0f - std::min(1.0f, dot));
+            }
+        }
+        if (moving < 1e-3f) continue;
+        return period;
+    }
+    return 0;
+}
+
+const char* known14ShowcaseClipName(int index) {
+    static const char* const kNames[14] = {
+        "Jumping jacks",
+        "Arms up flex",
+        "Squats arms up",
+        "Sit-ups",
+        "Dance 1",
+        "Standing gesturing",
+        "Walk in place",
+        "Dance 2 arm raised",
+        "Dance 3 wide stance",
+        "Dance 4 spins",
+        "Strut in place",
+        "Idle looking around",
+        "Arms out stepping",
+        "Idle arms crossed",
+    };
+    return (index >= 0 && index < 14) ? kNames[index] : nullptr;
+}
+
+bool retargetOneJointSet(const GlbAsset& source, const std::vector<char>& isJoint, const Rig& target,
+                         const std::vector<int>& order, const std::vector<Vec3>& restT,
+                         const std::vector<Quat>& restR, const std::vector<Vec3>& restS,
+                         float hz, bool showcaseMode, const std::string& showcaseClipName,
+                         std::vector<RetargetedClip>* outClips, RetargetReport* rep,
+                         bool* outFacingFromToes, bool* outNamesAreAnatomical,
+                         int* ioTravelling, int* ioSkippedEmpty, float* outScale) {
     const size_t N = source.nodes.size();
     const int J = target.jointCount();
-    if (N == 0 || J == 0) {
-        rep.message = N == 0 ? "The file has no nodes." : "This model has no skeleton to move.";
-        return false;
-    }
-
-    /* ---- the file's joints: those of its first real skin, or every node when it has none ---- */
-    std::vector<char> isJoint(N, 0);
-    {
-        const ImportedSkin* skin = nullptr;
-        for (const ImportedSkin& s : source.skins) if (s.joints.size() >= 5) { skin = &s; break; }
-        if (skin) {
-            for (int n : skin->joints) if (n >= 0 && static_cast<size_t>(n) < N) isJoint[static_cast<size_t>(n)] = 1;
-        } else {
-            std::fill(isJoint.begin(), isJoint.end(), 1);
-        }
-    }
-    for (char j : isJoint) rep.sourceJoints += j ? 1 : 0;
+    int sourceJoints = 0;
+    for (char j : isJoint) sourceJoints += j ? 1 : 0;
+    rep->sourceJoints = sourceJoints;
 
     /* ---- recognise them by name ---- */
     SourceSkeleton src;
+    int recognisedJoints = 0;
     for (size_t n = 0; n < N; ++n) {
         if (!isJoint[n]) continue;
         const NameInfo info = classify(source.nodes[n].name);
@@ -255,13 +327,13 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
             }
             for (int f = 0; f < 5; ++f) {
                 if (kFingerRole[f] != info.role) continue;
-                /* Thumb1..3 and thumb_01..03 both start at 1; a file that starts at 0 is shifted. */
                 const int k = info.order - 1;
                 if (k >= 0 && k < 3 && src.finger[side][f][k] < 0) { src.finger[side][f][k] = node; used = true; }
             }
         }
-        if (used) ++rep.recognisedJoints;
+        if (used) ++recognisedJoints;
     }
+    rep->recognisedJoints = recognisedJoints;
     auto byDepth = [&](int a, int b) { return depthOf(source, a) < depthOf(source, b); };
     std::stable_sort(src.spine.begin(), src.spine.end(), byDepth);
     std::stable_sort(src.neck.begin(), src.neck.end(), byDepth);
@@ -282,14 +354,14 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
             for (int r : required) need(src.limb[side][r] >= 0, std::string(side == 0 ? "left " : "right ") + kLimbWord[r]);
         }
         if (!missing.empty()) {
-            rep.message = "This file's skeleton cannot drive the avatar. It has " + std::to_string(rep.sourceJoints) +
-                          " joints, " + std::to_string(rep.recognisedJoints) + " recognised by name; missing: " + missing + ".";
+            rep->message = "This file's skeleton cannot drive the avatar. It has " + std::to_string(rep->sourceJoints) +
+                           " joints, " + std::to_string(rep->recognisedJoints) + " recognised by name; missing: " + missing + ".";
             return false;
         }
     }
     if (source.animations.empty()) {
-        rep.compatible = true;
-        rep.message = "The skeleton fits, but the file has no animation.";
+        rep->compatible = true;
+        rep->message = "The skeleton fits, but the file has no animation.";
         return false;
     }
 
@@ -308,15 +380,13 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
         const int foot = src.limb[side][6], toe = src.limb[side][7];
         if (foot >= 0 && toe >= 0) forward += horizontal(restPos[static_cast<size_t>(toe)] - restPos[static_cast<size_t>(foot)]);
     }
-    bool facingFromToes = forward.length() > 1e-4f;
+    const bool facingFromToes = forward.length() > 1e-4f;
     if (!facingFromToes) {
-        /* No toes: trust the names. For a figure whose left is on the left, forward = left x up. */
         const Vec3 across = horizontal(restPos[static_cast<size_t>(src.limb[0][1])] - restPos[static_cast<size_t>(src.limb[1][1])]);
         forward = across.cross(up);
     }
     forward = horizontal(forward).normalizedOr(Vec3(0, 0, 1));
     const Vec3 leftDir = up.cross(forward);
-    /* Do the names "left" and "right" mean the figure's own left and right? */
     int votes = 0;
     for (int r = 0; r < kLimbRoles; ++r) {
         const int a = src.limb[0][r], b = src.limb[1][r];
@@ -324,20 +394,19 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
         votes += (restPos[static_cast<size_t>(a)] - restPos[static_cast<size_t>(b)]).dot(leftDir) > 0.0f ? 1 : -1;
     }
     const bool namesAreAnatomical = votes >= 0;
-    /* sourceSide[0] is the figure's own left, whatever the file calls it. */
     const int sourceSide[2] = {namesAreAnatomical ? 0 : 1, namesAreAnatomical ? 1 : 0};
+    if (outFacingFromToes) *outFacingFromToes = facingFromToes;
+    if (outNamesAreAnatomical) *outNamesAreAnatomical = namesAreAnatomical;
 
-    /* This rig faces -Z, so its own left is -X. Which of its suffixes is on that side? */
     const std::vector<Joint>& tj = target.joints();
     const int probeL = target.jointIndex("upperarm_01_L"), probeR = target.jointIndex("upperarm_01_R");
     if (probeL < 0 || probeR < 0 || target.jointIndex("hips") < 0) {
-        rep.message = "This model's skeleton is not an AvatarForge rig.";
+        rep->message = "This model's skeleton is not an AvatarForge rig.";
         return false;
     }
     const bool lIsLeft = tj[static_cast<size_t>(probeL)].worldPosition.x < tj[static_cast<size_t>(probeR)].worldPosition.x;
     const char* const targetSuffix[2] = {lIsLeft ? "_L" : "_R", lIsLeft ? "_R" : "_L"};
 
-    /* The turn about the vertical that makes the file's figure face the way this rig does. */
     const float yawSource = std::atan2(forward.x, forward.z);
     const float yawTarget = std::atan2(0.0f, -1.0f);
     const Quat turn = Quat::fromAxisAngle(up, yawTarget - yawSource);
@@ -364,7 +433,6 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
     };
 
     addPair(src.hips, "hips");
-    /* Spine: this rig has five joints from the hips to the chest; spread the file's over them. */
     {
         std::vector<int> chain;
         static const char* const kSpineTarget[5] = {"spine_01", "spine_02", "spine_03", "spine_04", "chest"};
@@ -387,17 +455,12 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
             if (src.neck.size() > 1) chain.push_back(addPair(src.neck.back(), "neck_02"));
         }
         chain.push_back(addPair(src.head, "head"));
-        /* No rest-pose alignment along the trunk. Both figures stand upright at rest, and where a
-           rig puts its spine, neck and head joints inside the body is a matter of taste: turning
-           this rig's neck-to-head line onto the file's tipped the head back by tens of degrees.
-           These joints take the file's rotation since rest as it is. */
     }
     for (int side = 0; side < 2; ++side) {
         const int from = sourceSide[side];
         const std::string suffix = targetSuffix[side];
         int limbPair[kLimbRoles];
         for (int r = 0; r < kLimbRoles; ++r) limbPair[r] = addPair(src.limb[from][r], std::string(kLimbTarget[r]) + suffix);
-        /* The clavicle is left unaligned for the same reason as the trunk. */
         pointAt(limbPair[1], limbPair[2]);
         pointAt(limbPair[2], limbPair[3]);
         pointAt(limbPair[4], limbPair[5]);
@@ -409,8 +472,6 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
             for (int k = 0; k < 3; ++k) {
                 char name[32];
                 std::snprintf(name, sizeof(name), "%s_%02d%s", kFingerTarget[f], k + 1, suffix.c_str());
-                /* A finger is followed only from its first joint on: a second joint without the
-                   first would bend from the wrong place. */
                 const bool chainIntact = k == 0 || fingerPair[k - 1] >= 0;
                 fingerPair[k] = (limbPair[3] >= 0 && chainIntact) ? addPair(src.finger[from][f][k], name) : -1;
             }
@@ -418,11 +479,10 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
             pointAt(fingerPair[1], fingerPair[2]);
             if (f == 2) middleBase = fingerPair[0];
         }
-        pointAt(limbPair[3], middleBase);      /* the hand points at the middle finger */
+        pointAt(limbPair[3], middleBase);
     }
-    rep.mappedJoints = static_cast<int>(pairs.size());
+    rep->mappedJoints = static_cast<int>(pairs.size());
 
-    /* ---- rest-pose alignment: this rig's bone turned onto the file's bone ---- */
     for (Pair& p : pairs) {
         if (p.nextSource < 0 || p.nextTarget < 0) continue;
         const Vec3 dirTarget = tj[static_cast<size_t>(p.nextTarget)].worldPosition - tj[static_cast<size_t>(p.target)].worldPosition;
@@ -430,8 +490,6 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
         if (dirTarget.length() < 1e-5f || dirSource.length() < 1e-7f) continue;
         p.align = Quat::fromTo(dirTarget, dirSource);
     }
-    /* The end of a limb has nothing to point at (a toe, a finger tip, a hand without fingers). It
-       keeps the alignment of the paired joint above it, so that it stays as it is on its parent. */
     for (int j = 0; j < J; ++j) {
         const int pi = pairOfTarget[static_cast<size_t>(j)];
         if (pi < 0) continue;
@@ -448,7 +506,6 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
         }
     }
 
-    /* ---- how much bigger or smaller this figure is: ratio of the leg lengths ---- */
     float scale = 1.0f;
     {
         auto legLength = [&](int thigh, int shin, int foot, const std::vector<Vec3>& pos) {
@@ -466,71 +523,58 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
                                           src.limb[from][6] >= 0 ? target.jointIndex(("foot" + suffix).c_str()) : -1, targetPos);
         if (sourceLeg > 1e-6f && targetLeg > 1e-6f) scale = targetLeg / sourceLeg;
     }
+    if (outScale) *outScale = scale;
 
-    /* ---- evaluation order of the file's nodes: parents first ---- */
-    std::vector<int> order;
-    order.reserve(N);
-    {
-        std::vector<char> done(N, 0);
-        for (size_t pass = 0; pass < N && order.size() < N; ++pass) {
-            bool progressed = false;
-            for (size_t n = 0; n < N; ++n) {
-                if (done[n]) continue;
-                const int parent = source.nodes[n].parent;
-                if (parent >= 0 && (static_cast<size_t>(parent) >= N || !done[static_cast<size_t>(parent)])) continue;
-                done[n] = 1;
-                order.push_back(static_cast<int>(n));
-                progressed = true;
-            }
-            if (!progressed) break;     /* a cycle: the importer rejects those, but do not spin */
-        }
-    }
-    std::vector<Vec3> restT(N), restS(N);
-    std::vector<Quat> restR(N);
-    for (size_t n = 0; n < N; ++n) {
-        restT[n] = positionOf(source.nodes[n].local);
-        restS[n] = scaleOf(source.nodes[n].local);
-        restR[n] = quatOf(source.nodes[n].local);
-    }
-
-    const float hz = (std::isfinite(sampleHz) && sampleHz >= 5.0f && sampleHz <= 120.0f) ? sampleHz : 30.0f;
     const int hipsTarget = target.jointIndex("hips");
     const int hipsPair = pairOfTarget[static_cast<size_t>(hipsTarget)];
     std::vector<const ImportedAnimationChannel*> chT(N), chR(N), chS(N);
     std::vector<Mat4> world(N);
     std::vector<Quat> worldRot(static_cast<size_t>(J));
-    int skippedEmpty = 0, travelling = 0;
 
     for (const ImportedAnimation& anim : source.animations) {
         if (outClips && outClips->size() >= 128) break;
         std::fill(chT.begin(), chT.end(), nullptr);
         std::fill(chR.begin(), chR.end(), nullptr);
         std::fill(chS.begin(), chS.end(), nullptr);
-        float duration = std::isfinite(anim.duration) ? anim.duration : 0.0f;
+        float tStart = showcaseMode ? 1e30f : 0.0f;
+        float tEnd = (!showcaseMode && std::isfinite(anim.duration)) ? anim.duration : 0.0f;
         bool movesAPairedJoint = false;
         for (const ImportedAnimationChannel& c : anim.channels) {
             if (c.node < 0 || static_cast<size_t>(c.node) >= N || c.times.empty() || c.values.empty()) continue;
+            if (showcaseMode && !isJoint[static_cast<size_t>(c.node)]) continue;
             if (c.path == 0) chT[static_cast<size_t>(c.node)] = &c;
             else if (c.path == 1) chR[static_cast<size_t>(c.node)] = &c;
             else if (c.path == 2) chS[static_cast<size_t>(c.node)] = &c;
-            duration = std::max(duration, c.times.back());
+            if (showcaseMode) {
+                tStart = std::min(tStart, c.times.front());
+                tEnd = std::max(tEnd, c.times.back());
+            } else {
+                tEnd = std::max(tEnd, c.times.back());
+            }
             if (c.path == 1) for (const Pair& p : pairs) if (p.source == c.node) { movesAPairedJoint = true; break; }
         }
-        if (!movesAPairedJoint) { ++skippedEmpty; continue; }
-        duration = std::min(duration, 180.0f);
+        if (!movesAPairedJoint) {
+            if (ioSkippedEmpty) ++(*ioSkippedEmpty);
+            continue;
+        }
+        if (!std::isfinite(tStart) || tStart > tEnd) tStart = 0.0f;
+        float duration = std::min(tEnd - tStart, 180.0f);
         const bool still = duration < 1e-3f;
-        if (still) duration = 1.0f;       /* a single pose: hold it for a second */
-        const int frames = std::max(2, static_cast<int>(std::ceil(duration * hz)) + 1);
+        if (still) duration = 1.0f;
+        int frames = std::max(2, static_cast<int>(std::lround(duration * hz)) + 1);
+        if (!showcaseMode) {
+            frames = std::max(2, static_cast<int>(std::ceil(duration * hz)) + 1);
+        }
 
         RetargetedClip clip;
-        clip.name = anim.name;
+        clip.name = showcaseMode && !showcaseClipName.empty() ? showcaseClipName : anim.name;
         clip.duration = duration;
         clip.frames = frames;
         clip.quats.assign(static_cast<size_t>(frames) * static_cast<size_t>(J) * 4, 0.0f);
         std::vector<Vec3> hipsTravel(static_cast<size_t>(frames), Vec3(0, 0, 0));
 
         for (int f = 0; f < frames; ++f) {
-            const float t = still ? 0.0f : duration * static_cast<float>(f) / static_cast<float>(frames - 1);
+            const float t = still ? tStart : (tStart + duration * static_cast<float>(f) / static_cast<float>(frames - 1));
             for (int n : order) {
                 const size_t i = static_cast<size_t>(n);
                 Vec3 tr = restT[i], sc = restS[i];
@@ -547,7 +591,7 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
                 const int parent = tj[static_cast<size_t>(j)].parent;
                 const Quat parentRot = parent >= 0 ? worldRot[static_cast<size_t>(parent)] : Quat::identity();
                 const int pi = pairOfTarget[static_cast<size_t>(j)];
-                Quat rot = parentRot;      /* unpaired: no rotation of its own */
+                Quat rot = parentRot;
                 if (pi >= 0) {
                     const Pair& p = pairs[static_cast<size_t>(pi)];
                     const Quat now = quatOf(world[static_cast<size_t>(p.source)]);
@@ -568,8 +612,6 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
             }
         }
 
-        /* Keep neighbouring frames on the same side of the quaternion sphere, so that blending
-           two frames never takes the long way round. */
         for (int f = 1; f < frames; ++f) {
             float* prev = &clip.quats[static_cast<size_t>(f - 1) * static_cast<size_t>(J) * 4];
             float* cur = &clip.quats[static_cast<size_t>(f) * static_cast<size_t>(J) * 4];
@@ -582,12 +624,25 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
             }
         }
 
-        /* Travel: a walk that leaves the spot is played on the spot. What is taken out is the
-           steady drift between the first and the last frame, so sway and bounce stay. */
+        /* Showcase clips often repeat one cycle inside a fixed 9-second crowd timeline: trim to one clean period. */
+        bool trimmedPeriod = false;
+        if (showcaseMode && !still) {
+            const int period = findRepeatingPeriod(clip.quats, hipsTravel, frames, J, hz);
+            if (period > 0 && period + 1 < frames) {
+                frames = period + 1;
+                duration = static_cast<float>(period) / hz;
+                clip.frames = frames;
+                clip.duration = duration;
+                clip.quats.resize(static_cast<size_t>(frames) * static_cast<size_t>(J) * 4);
+                hipsTravel.resize(static_cast<size_t>(frames));
+                trimmedPeriod = true;
+            }
+        }
+
         const Vec3 drift = horizontal(hipsTravel.back() - hipsTravel.front());
         if (!still && drift.length() > 0.25f) {
             clip.travels = true;
-            ++travelling;
+            if (ioTravelling) ++(*ioTravelling);
             for (int f = 0; f < frames; ++f) {
                 hipsTravel[static_cast<size_t>(f)] -= drift * (static_cast<float>(f) / static_cast<float>(frames - 1));
             }
@@ -604,7 +659,6 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
             }
         }
 
-        /* Does it loop? The last pose has to be the first again, joint by joint and at the hips. */
         if (!still) {
             float worst = 0.0f;
             const float* first = clip.quats.data();
@@ -615,10 +669,192 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
                 worst = std::max(worst, angleBetween(a, b));
             }
             const float hipsGap = (hipsTravel.back() - hipsTravel.front()).length();
-            clip.looping = worst < radians(9.0f) && hipsGap < 0.05f;
+            clip.looping = trimmedPeriod || (worst < radians(9.0f) && hipsGap < 0.05f);
         }
         if (outClips) outClips->push_back(std::move(clip));
-        ++rep.animationsAdded;
+        ++rep->animationsAdded;
+    }
+    return true;
+}
+
+} // namespace
+
+bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleHz,
+                        std::vector<RetargetedClip>* outClips, RetargetReport* report) {
+    RetargetReport local;
+    RetargetReport& rep = report ? *report : local;
+    rep = RetargetReport{};
+    if (outClips) outClips->clear();
+    rep.animationsInFile = static_cast<int>(source.animations.size());
+    const size_t N = source.nodes.size();
+    const int J = target.jointCount();
+    if (N == 0 || J == 0) {
+        rep.message = N == 0 ? "The file has no nodes." : "This model has no skeleton to move.";
+        return false;
+    }
+
+    /* ---- evaluation order and rest local TRS of the file's nodes (computed once) ---- */
+    std::vector<int> order;
+    order.reserve(N);
+    {
+        std::vector<char> done(N, 0);
+        for (size_t pass = 0; pass < N && order.size() < N; ++pass) {
+            bool progressed = false;
+            for (size_t n = 0; n < N; ++n) {
+                if (done[n]) continue;
+                const int parent = source.nodes[n].parent;
+                if (parent >= 0 && (static_cast<size_t>(parent) >= N || !done[static_cast<size_t>(parent)])) continue;
+                done[n] = 1;
+                order.push_back(static_cast<int>(n));
+                progressed = true;
+            }
+            if (!progressed) break;
+        }
+    }
+    std::vector<Vec3> restT(N), restS(N);
+    std::vector<Quat> restR(N);
+    for (size_t n = 0; n < N; ++n) {
+        restT[n] = positionOf(source.nodes[n].local);
+        restS[n] = scaleOf(source.nodes[n].local);
+        restR[n] = quatOf(source.nodes[n].local);
+    }
+    const float hz = (std::isfinite(sampleHz) && sampleHz >= 5.0f && sampleHz <= 120.0f) ? sampleHz : 30.0f;
+
+    /* ---- Detect multi-figure showcase scenes (N copies of one rig inside one animation track) ---- */
+    std::vector<const ImportedSkin*> realSkins;
+    for (const ImportedSkin& s : source.skins) {
+        if (s.joints.size() >= 5) realSkins.push_back(&s);
+    }
+
+    bool isMultiFigureShowcase = false;
+    std::vector<size_t> animatedSkins;
+    if (realSkins.size() >= 2 && !source.animations.empty()) {
+        const size_t refCount = realSkins[0]->joints.size();
+        bool allSameRig = true;
+        std::vector<int> ownerSkin(N, -1);
+        std::vector<std::string> refNames(refCount);
+        for (size_t k = 0; k < refCount; ++k) {
+            const int jn = realSkins[0]->joints[k];
+            if (jn < 0 || static_cast<size_t>(jn) >= N) { allSameRig = false; break; }
+            refNames[k] = plainJointName(source.nodes[static_cast<size_t>(jn)].name);
+            ownerSkin[static_cast<size_t>(jn)] = 0;
+        }
+        for (size_t si = 1; si < realSkins.size() && allSameRig; ++si) {
+            if (realSkins[si]->joints.size() != refCount) { allSameRig = false; break; }
+            size_t same = 0;
+            for (size_t k = 0; k < refCount; ++k) {
+                const int jn = realSkins[si]->joints[k];
+                if (jn < 0 || static_cast<size_t>(jn) >= N || ownerSkin[static_cast<size_t>(jn)] >= 0) {
+                    allSameRig = false;
+                    break;
+                }
+                ownerSkin[static_cast<size_t>(jn)] = static_cast<int>(si);
+                if (plainJointName(source.nodes[static_cast<size_t>(jn)].name) == refNames[k]) ++same;
+            }
+            if (same * 10 < refCount * 9) allSameRig = false;
+        }
+        if (allSameRig) {
+            std::vector<char> skinMoved(realSkins.size(), 0);
+            for (const ImportedAnimation& anim : source.animations) {
+                for (const ImportedAnimationChannel& c : anim.channels) {
+                    if (c.path == 1 && c.node >= 0 && static_cast<size_t>(c.node) < N && !c.times.empty()) {
+                        const int os = ownerSkin[static_cast<size_t>(c.node)];
+                        if (os >= 0) skinMoved[static_cast<size_t>(os)] = 1;
+                    }
+                }
+            }
+            for (size_t si = 0; si < realSkins.size(); ++si) {
+                if (skinMoved[si]) animatedSkins.push_back(si);
+            }
+            if (animatedSkins.size() >= 2) {
+                isMultiFigureShowcase = true;
+                /* Order animated figures front-to-back (+Z nearest camera first), left-to-right (+X)
+                   just like tools/glb_figures/figures_to_clips.py::Scene.animated(). */
+                std::vector<Vec3> skinPlace(realSkins.size(), Vec3(0, 0, 0));
+                float figHeight = 1.7f;
+                for (size_t si = 0; si < realSkins.size(); ++si) {
+                    Vec3 sum(0, 0, 0);
+                    float minY = 1e30f, maxY = -1e30f;
+                    int cnt = 0;
+                    for (int jn : realSkins[si]->joints) {
+                        const Vec3 wp = positionOf(source.nodes[static_cast<size_t>(jn)].world);
+                        sum += wp;
+                        minY = std::min(minY, wp.y);
+                        maxY = std::max(maxY, wp.y);
+                        ++cnt;
+                    }
+                    if (cnt > 0) skinPlace[si] = sum / static_cast<float>(cnt);
+                    if (si == 0 && maxY > minY + 0.1f) figHeight = maxY - minY;
+                }
+                const float rowTol = 0.25f * figHeight;
+                std::sort(animatedSkins.begin(), animatedSkins.end(), [&](size_t a, size_t b) {
+                    return skinPlace[a].z > skinPlace[b].z;
+                });
+                std::vector<size_t> ordered;
+                ordered.reserve(animatedSkins.size());
+                size_t rowBegin = 0;
+                while (rowBegin < animatedSkins.size()) {
+                    const float rowZ = skinPlace[animatedSkins[rowBegin]].z;
+                    size_t rowEnd = rowBegin + 1;
+                    while (rowEnd < animatedSkins.size() && (rowZ - skinPlace[animatedSkins[rowEnd]].z) <= rowTol) {
+                        ++rowEnd;
+                    }
+                    std::sort(animatedSkins.begin() + static_cast<std::ptrdiff_t>(rowBegin),
+                              animatedSkins.begin() + static_cast<std::ptrdiff_t>(rowEnd),
+                              [&](size_t a, size_t b) { return skinPlace[a].x < skinPlace[b].x; });
+                    for (size_t k = rowBegin; k < rowEnd; ++k) ordered.push_back(animatedSkins[k]);
+                    rowBegin = rowEnd;
+                }
+                animatedSkins.swap(ordered);
+            }
+        }
+    }
+
+    bool facingFromToes = true, namesAreAnatomical = true;
+    int travelling = 0, skippedEmpty = 0;
+    float scale = 1.0f;
+
+    if (isMultiFigureShowcase) {
+        rep.animationsInFile = static_cast<int>(animatedSkins.size());
+        const bool isKnown14MixamoShowcase =
+            (realSkins.size() == 15 && animatedSkins.size() == 14 && realSkins[0]->joints.size() == 66);
+        for (size_t idx = 0; idx < animatedSkins.size(); ++idx) {
+            const ImportedSkin* skin = realSkins[animatedSkins[idx]];
+            std::vector<char> isJoint(N, 0);
+            for (int n : skin->joints) {
+                if (n >= 0 && static_cast<size_t>(n) < N) isJoint[static_cast<size_t>(n)] = 1;
+            }
+            std::string clipLabel;
+            if (isKnown14MixamoShowcase && known14ShowcaseClipName(static_cast<int>(idx)) != nullptr) {
+                clipLabel = known14ShowcaseClipName(static_cast<int>(idx));
+            } else {
+                clipLabel = "Showcase Motion " + std::to_string(idx + 1);
+            }
+            if (!retargetOneJointSet(source, isJoint, target, order, restT, restR, restS,
+                                     hz, true, clipLabel, outClips, &rep,
+                                     &facingFromToes, &namesAreAnatomical,
+                                     &travelling, &skippedEmpty, &scale)) {
+                return false;
+            }
+        }
+    } else {
+        std::vector<char> isJoint(N, 0);
+        const ImportedSkin* skin = !realSkins.empty() ? realSkins[0] : nullptr;
+        /* If skin[0] is a static T-pose copy and a sibling skin carries the animation, pick the animated one. */
+        if (animatedSkins.size() == 1) {
+            skin = realSkins[animatedSkins[0]];
+        }
+        if (skin) {
+            for (int n : skin->joints) if (n >= 0 && static_cast<size_t>(n) < N) isJoint[static_cast<size_t>(n)] = 1;
+        } else {
+            std::fill(isJoint.begin(), isJoint.end(), 1);
+        }
+        if (!retargetOneJointSet(source, isJoint, target, order, restT, restR, restS,
+                                 hz, false, "", outClips, &rep,
+                                 &facingFromToes, &namesAreAnatomical,
+                                 &travelling, &skippedEmpty, &scale)) {
+            return false;
+        }
     }
 
     rep.compatible = true;
@@ -627,14 +863,18 @@ bool retargetAnimations(const GlbAsset& source, const Rig& target, float sampleH
                       " animation(s) moves a joint this avatar has.";
         return false;
     }
-    rep.message = std::to_string(rep.animationsAdded) + " animation(s) added. " + std::to_string(rep.mappedJoints) + " of this avatar's " +
+    rep.message = std::to_string(rep.animationsAdded) + " animation(s) added" +
+                  (isMultiFigureShowcase ? " (split from " + std::to_string(realSkins.size()) + "-figure showcase)" : "") +
+                  ". " + std::to_string(rep.mappedJoints) + " of this avatar's " +
                   std::to_string(J) + " joints follow the file's " + std::to_string(rep.sourceJoints) + " (" +
                   std::to_string(rep.recognisedJoints) + " recognised by name). Size ratio " +
                   std::to_string(static_cast<int>(std::lround(scale * 100.0f))) + " %.";
     if (!facingFromToes) rep.message += " The file has no toes, so its facing was taken from the names of its sides.";
     if (!namesAreAnatomical) rep.message += " The file's left and right names are mirrored; sides were matched by position.";
     if (travelling > 0) rep.message += " " + std::to_string(travelling) + " travelling animation(s) play on the spot.";
-    if (skippedEmpty > 0) rep.message += " " + std::to_string(skippedEmpty) + " animation(s) of the file moved none of these joints and were left out.";
+    if (!isMultiFigureShowcase && skippedEmpty > 0) {
+        rep.message += " " + std::to_string(skippedEmpty) + " animation(s) of the file moved none of these joints and were left out.";
+    }
     return true;
 }
 

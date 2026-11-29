@@ -40,5 +40,17 @@ class RemoteGlbUrlTest {
             RemoteGlbUrl.validateRedirectTarget(origin, "https://localhost:8443/mylove.glb")
         }
     }
+
+    @Test
+    fun unescapesMarkdownUnderscoresAndHtmlAmpersandsInDropboxShowcaseLink() {
+        val pasted =
+            "Use this https://www.dropbox.com/scl/fi/exampleid/showcase\\_pack\\_-\\_14\\_anims.glb?rlkey=testkey&amp;st=testst&amp;dl=0"
+        val normalized = RemoteGlbUrl.normalizeDownloadUrl(pasted)
+        assertEquals(
+            "https://www.dropbox.com/scl/fi/exampleid/showcase_pack_-_14_anims.glb?rlkey=testkey&st=testst&dl=1",
+            normalized.toString()
+        )
+        assertEquals("showcase_pack_-_14_anims.glb", RemoteGlbUrl.deriveDisplayName(normalized))
+    }
 }
 

@@ -84,6 +84,22 @@ data class AvatarAutoRigResult(
     }
 }
 
+data class AvatarMotionBakeResult(
+    val file: File,
+    val sourceJoints: Int,
+    val recognisedJoints: Int,
+    val mappedJoints: Int,
+    val animationsInFile: Int,
+    val animationsAdded: Int,
+    val totalAnimations: Int,
+    val autoRiggedFirst: Boolean,
+) {
+    fun summaryLine(): String {
+        val prefix = if (autoRiggedFirst) "Auto-rigged (71 joints) + retargeted" else "Retargeted"
+        return "$prefix $animationsAdded/$animationsInFile clip(s) ($mappedJoints/$sourceJoints joints) · $totalAnimations total clips"
+    }
+}
+
 /**
  * Renderer-independent host facade for the pinned AvatarForge C++ generation kernel.
  * Generation is a native, on-device operation; it is not run merely by opening the app.
@@ -333,10 +349,97 @@ object AvatarForgeEngine {
         )
     }
 
+    /**
+     * Retargets humanoid motions (including multi-figure showcase packs) from [motionGlb] onto
+     * [targetGlb], auto-rigging [targetGlb] first if it has no AvatarForge skeleton, and writes a
+     * self-contained multi-material `.glb` carrying all built-in + retargeted animations.
+     */
+    suspend fun importMotionsOntoGlb(
+        context: Context,
+        targetGlb: File,
+        motionGlb: File,
+        outputName: String = buildAnimatedFilename(targetGlb.name),
+        requestedMemoryBudgetBytes: Long = DEFAULT_MEMORY_BUDGET_BYTES,
+        preserveLiveRig: Boolean = false,
+    ): AvatarMotionBakeResult = runInterruptible(Dispatchers.IO) {
+        require(targetGlb.isFile && targetGlb.length() > 0L) { "Target GLB file does not exist or is empty." }
+        require(motionGlb.isFile && motionGlb.length() > 0L) { "Motion GLB file does not exist or is empty." }
+        GlbValidator.validate(targetGlb)
+        GlbValidator.validate(motionGlb)
+
+        val engineHealth = health()
+        check(engineHealth.usable) {
+            engineHealth.problem ?: "AvatarForge native engine is unavailable"
+        }
+
+        val appContext = context.applicationContext
+        val resources = DeviceResourceGovernor(appContext).snapshot()
+        val budget = maxOf(
+            MIN_MEMORY_BUDGET_BYTES,
+            minOf(requestedMemoryBudgetBytes, DEFAULT_MEMORY_BUDGET_BYTES, resources.availableRamBytes / 2),
+        )
+
+        require(outputName == File(outputName).name && outputName.endsWith(".glb", ignoreCase = true)) {
+            "Output name must be a plain .glb filename inside app-private storage"
+        }
+        val directory = File(appContext.filesDir, "avatars")
+        check(directory.isDirectory || directory.mkdirs()) { "Could not create the private avatar library directory" }
+        val destination = File(directory, outputName)
+        val temporaryOutput = File.createTempFile("motions-", ".glb.part", directory)
+
+        val stats = try {
+            NativeMethods.importMotionsOntoGlb(
+                targetGlbPath = targetGlb.absolutePath,
+                motionGlbPath = motionGlb.absolutePath,
+                outputPath = temporaryOutput.absolutePath,
+                memoryBudgetBytes = budget,
+                cancellationToken = NativeCancellationToken(),
+                preserveLiveRig = preserveLiveRig,
+            ).also { result ->
+                check(result.size == 7) { "Motion bake returned ${result.size} fields; expected 7" }
+                check(temporaryOutput.isFile && temporaryOutput.length() > 0L) {
+                    "Motion bake reported success but no non-empty GLB was written"
+                }
+                GlbValidator.validate(temporaryOutput)
+            }
+        } catch (failure: Throwable) {
+            temporaryOutput.delete()
+            NativeMethods.clearLiveRig()
+            throw failure
+        }
+
+        try {
+            Files.move(temporaryOutput.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (failure: Exception) {
+            temporaryOutput.delete()
+            NativeMethods.clearLiveRig()
+            throw IllegalStateException("Could not atomically publish the motion-baked GLB.", failure)
+        }
+        if (preserveLiveRig) {
+            NativeMethods.bindLiveRigPath(destination.absolutePath)
+        }
+        AvatarMotionBakeResult(
+            file = destination,
+            sourceJoints = stats[0].toInt(),
+            recognisedJoints = stats[1].toInt(),
+            mappedJoints = stats[2].toInt(),
+            animationsInFile = stats[3].toInt(),
+            animationsAdded = stats[4].toInt(),
+            totalAnimations = stats[5].toInt(),
+            autoRiggedFirst = stats[6] != 0L,
+        )
+    }
+
     private fun buildRiggedFilename(sourceName: String): String {
         val rawStem = sourceName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_-]"), "-").trim('-').take(40)
         val cleanStem = rawStem.ifEmpty { "humanoid" }.removePrefix("rigged-")
         return "rigged-$cleanStem-${System.currentTimeMillis()}.glb"
+    }
+
+    private fun buildAnimatedFilename(sourceName: String): String {
+        val rawStem = sourceName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_-]"), "-").trim('-').take(36)
+        val cleanStem = rawStem.ifEmpty { "avatar" }.removePrefix("animated-")
+        return "animated-$cleanStem-${System.currentTimeMillis()}.glb"
     }
 
     /** Saves a `.glb` file into the public `Downloads/3D Mega Hub/` folder on Android 10+. */
@@ -393,6 +496,14 @@ private object NativeMethods {
     ): LongArray
     external fun autoRig(
         inputPath: String,
+        outputPath: String,
+        memoryBudgetBytes: Long,
+        cancellationToken: NativeCancellationToken,
+        preserveLiveRig: Boolean,
+    ): LongArray
+    external fun importMotionsOntoGlb(
+        targetGlbPath: String,
+        motionGlbPath: String,
         outputPath: String,
         memoryBudgetBytes: Long,
         cancellationToken: NativeCancellationToken,

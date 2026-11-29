@@ -59,6 +59,7 @@ struct NativeAvatarSession {
     float boundsMax[3] = {0.0f, 1.75f, 0.0f};
     float minDistance = 0.05f;
     float maxDistance = 100.0f;
+    std::string sourceGlbPath;
     std::string verificationReport;
     /* Measured with steady_clock in nativeCreate/nativeRender; -1 means "not measured". */
     int64_t importMicros = -1;        /* af_engine_import_glb()                              */
@@ -190,6 +191,7 @@ jlong createImportedSession(JNIEnv* env, jobject surface, jstring glbPath, jint 
     }
     session->width = width;
     session->height = height;
+    session->sourceGlbPath = pathCopy;
 
     if (allowLiveRig == JNI_TRUE) {
         auto live = af::LiveRigRegistry::acquireForPath(pathCopy);
@@ -1380,7 +1382,18 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeImportMotions(
         const char* chars = env->GetStringUTFChars(path, nullptr);
         if (chars) {
             rc = jniBarrier<int32_t>(env, "AvatarForge motion import", static_cast<int32_t>(AF_ERR_INTERNAL), [&]() -> int32_t {
-                return af_engine_import_motions(session->engine, chars, &report);
+                const int32_t importRc = af_engine_import_motions(session->engine, chars, &report);
+                if (importRc == AF_OK && report.animations_added > 0 && !session->sourceGlbPath.empty()) {
+                    const std::string tmpPath = session->sourceGlbPath + ".motions.part";
+                    if (af_engine_export_glb(session->engine, tmpPath.c_str()) == AF_OK) {
+                        if (std::rename(tmpPath.c_str(), session->sourceGlbPath.c_str()) != 0) {
+                            std::remove(tmpPath.c_str());
+                        }
+                    } else {
+                        std::remove(tmpPath.c_str());
+                    }
+                }
+                return importRc;
             });
             env->ReleaseStringUTFChars(path, chars);
         } else {

@@ -917,6 +917,409 @@ int main(int argc, char** argv) {
         check(p.state().time == 0.0f && p.state().speed == 1.0f && p.advance(-1.0f, nullptr, 0) == 0, "not-a-number durations, speeds, steps and seeks leave the player at a defined state");
     }
 
+    /* ================================================================ multi-figure showcase + custom export roundtrip === */
+    {
+        /* Build a synthetic 15-skin / 66-joint Mixamo showcase GLB matching the exact layout of
+           Sketchfab multi-figure animation showcases (14 animated copies in 2 spatial rows + 1
+           static T-pose copy placed first in skins[0], trailing _<id> / .003 suffixes on joint
+           names including fingers, frame 0 = bind T-pose, and distinct repeating periods packed
+           into a single 9.33 s @ 30 fps animation track). */
+        struct JointSpec { const char* base; int parent; float tx, ty, tz; };
+        static const JointSpec kMixamo66[66] = {
+            {"mixamorig:Hips", -1, 0.0f, 0.95f, 0.0f},
+            {"mixamorig:Spine", 0, 0.0f, 0.10f, 0.0f},
+            {"mixamorig:Spine1", 1, 0.0f, 0.12f, 0.0f},
+            {"mixamorig:Spine2", 2, 0.0f, 0.12f, 0.0f},
+            {"mixamorig:Neck", 3, 0.0f, 0.13f, 0.0f},
+            {"mixamorig:Head", 4, 0.0f, 0.09f, 0.0f},
+            {"mixamorig:LeftEye", 5, 0.03f, 0.04f, 0.08f},
+            {"mixamorig:RightEye", 5, -0.03f, 0.04f, 0.08f},
+            {"mixamorig:LeftShoulder", 3, 0.06f, 0.10f, 0.0f},
+            {"mixamorig:LeftArm", 8, 0.11f, 0.0f, 0.0f},
+            {"mixamorig:LeftForeArm", 9, 0.26f, 0.0f, 0.0f},
+            {"mixamorig:LeftHand", 10, 0.24f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandThumb1", 11, 0.02f, -0.01f, 0.03f},
+            {"mixamorig:LeftHandThumb2", 12, 0.03f, 0.0f, 0.02f},
+            {"mixamorig:LeftHandThumb3", 13, 0.025f, 0.0f, 0.015f},
+            {"mixamorig:LeftHandThumb4", 14, 0.02f, 0.0f, 0.01f},
+            {"mixamorig:LeftHandIndex1", 11, 0.08f, 0.0f, 0.025f},
+            {"mixamorig:LeftHandIndex2", 16, 0.035f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandIndex3", 17, 0.025f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandIndex4", 18, 0.02f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandMiddle1", 11, 0.085f, 0.0f, 0.008f},
+            {"mixamorig:LeftHandMiddle2", 20, 0.04f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandMiddle3", 21, 0.028f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandMiddle4", 22, 0.02f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandRing1", 11, 0.08f, 0.0f, -0.01f},
+            {"mixamorig:LeftHandRing2", 24, 0.035f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandRing3", 25, 0.025f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandRing4", 26, 0.02f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandPinky1", 11, 0.075f, 0.0f, -0.025f},
+            {"mixamorig:LeftHandPinky2", 28, 0.03f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandPinky3", 29, 0.02f, 0.0f, 0.0f},
+            {"mixamorig:LeftHandPinky4", 30, 0.015f, 0.0f, 0.0f},
+            {"mixamorig:RightShoulder", 3, -0.06f, 0.10f, 0.0f},
+            {"mixamorig:RightArm", 32, -0.11f, 0.0f, 0.0f},
+            {"mixamorig:RightForeArm", 33, -0.26f, 0.0f, 0.0f},
+            {"mixamorig:RightHand", 34, -0.24f, 0.0f, 0.0f},
+            {"mixamorig:RightHandThumb1", 35, -0.02f, -0.01f, 0.03f},
+            {"mixamorig:RightHandThumb2", 36, -0.03f, 0.0f, 0.02f},
+            {"mixamorig:RightHandThumb3", 37, -0.025f, 0.0f, 0.015f},
+            {"mixamorig:RightHandThumb4", 38, -0.02f, 0.0f, 0.01f},
+            {"mixamorig:RightHandIndex1", 35, -0.08f, 0.0f, 0.025f},
+            {"mixamorig:RightHandIndex2", 40, -0.035f, 0.0f, 0.0f},
+            {"mixamorig:RightHandIndex3", 41, -0.025f, 0.0f, 0.0f},
+            {"mixamorig:RightHandIndex4", 42, -0.02f, 0.0f, 0.0f},
+            {"mixamorig:RightHandMiddle1", 35, -0.085f, 0.0f, 0.008f},
+            {"mixamorig:RightHandMiddle2", 44, -0.04f, 0.0f, 0.0f},
+            {"mixamorig:RightHandMiddle3", 45, -0.028f, 0.0f, 0.0f},
+            {"mixamorig:RightHandMiddle4", 46, -0.02f, 0.0f, 0.0f},
+            {"mixamorig:RightHandRing1", 35, -0.08f, 0.0f, -0.01f},
+            {"mixamorig:RightHandRing2", 48, -0.035f, 0.0f, 0.0f},
+            {"mixamorig:RightHandRing3", 49, -0.025f, 0.0f, 0.0f},
+            {"mixamorig:RightHandRing4", 50, -0.02f, 0.0f, 0.0f},
+            {"mixamorig:RightHandPinky1", 35, -0.075f, 0.0f, -0.025f},
+            {"mixamorig:RightHandPinky2", 52, -0.03f, 0.0f, 0.0f},
+            {"mixamorig:RightHandPinky3", 53, -0.02f, 0.0f, 0.0f},
+            {"mixamorig:RightHandPinky4", 54, -0.015f, 0.0f, 0.0f},
+            {"mixamorig:LeftUpLeg", 0, 0.09f, -0.05f, 0.0f},
+            {"mixamorig:LeftLeg", 56, 0.0f, -0.43f, 0.0f},
+            {"mixamorig:LeftFoot", 57, 0.0f, -0.41f, 0.0f},
+            {"mixamorig:LeftToeBase", 58, 0.0f, -0.06f, 0.12f},
+            {"mixamorig:LeftToe_End", 59, 0.0f, 0.0f, 0.05f},
+            {"mixamorig:RightUpLeg", 0, -0.09f, -0.05f, 0.0f},
+            {"mixamorig:RightLeg", 61, 0.0f, -0.43f, 0.0f},
+            {"mixamorig:RightFoot", 62, 0.0f, -0.41f, 0.0f},
+            {"mixamorig:RightToeBase", 63, 0.0f, -0.06f, 0.12f},
+            {"mixamorig:RightToe_End", 64, 0.0f, 0.0f, 0.05f}
+        };
+
+        /* 15 copies: skins[0] is the static T-pose copy; skins[1..14] are placed in scrambled skin
+           order across front row (z=+1.2, 8 copies) and back row (z=-1.2, 6 copies) so spatial row
+           sorting must order them front-to-back (+Z first), left-to-right (+X ascending). */
+        struct CopySpec { float x, z; int rowOrder; int periodFrames; };
+        static const CopySpec kCopies[15] = {
+            { 4.0f, -1.2f, -1,   0}, /* skins[0]: static T-pose copy */
+            { 1.5f,  1.2f,  5,  72}, /* 06 -> 05 Dance 1 (2.40s = 72f), wait: rowOrder 0..13 */
+            {-3.5f,  1.2f,  0,  33}, /* 01 Jumping jacks (1.10s = 33f) */
+            { 2.5f, -1.2f, 13, 279}, /* 14 Idle arms crossed */
+            {-1.5f,  1.2f,  2,  57}, /* 03 Squats arms up (1.90s = 57f) */
+            {-2.5f, -1.2f,  8, 243}, /* 09 Dance 3 wide stance */
+            {-2.5f,  1.2f,  1, 256}, /* 02 Arms up flex */
+            { 3.5f,  1.2f,  7, 220}, /* 08 Dance 2 arm raised */
+            {-0.5f,  1.2f,  3, 277}, /* 04 Sit-ups */
+            {-1.5f, -1.2f,  9,  69}, /* 10 Dance 4 spins (2.30s = 69f) */
+            { 0.5f,  1.2f,  4,  72}, /* 05 Dance 1 (2.40s = 72f) */
+            { 1.5f, -1.2f, 12, 164}, /* 13 Arms out stepping */
+            { 2.5f,  1.2f,  6,  36}, /* 07 Walk in place (1.20s = 36f) */
+            {-0.5f, -1.2f, 10,  78}, /* 11 Strut in place (2.60s = 78f) */
+            { 0.5f, -1.2f, 11, 279}  /* 12 Idle looking around */
+        };
+        /* Fix x coordinates of front row (rowOrder 0..7) so they are strictly ascending! */
+        const float frontX[8] = {-3.5f, -2.5f, -1.5f, -0.5f, 0.5f, 1.5f, 2.5f, 3.5f};
+        const float backX[6]  = {-2.5f, -1.5f, -0.5f, 0.5f, 1.5f, 2.5f};
+
+        std::vector<uint8_t> bin;
+        auto appendBin = [&](const void* data, size_t nBytes) -> size_t {
+            while (bin.size() & 3u) bin.push_back(0);
+            const size_t off = bin.size();
+            const uint8_t* p = static_cast<const uint8_t*>(data);
+            bin.insert(bin.end(), p, p + nBytes);
+            while (bin.size() & 3u) bin.push_back(0);
+            return off;
+        };
+
+        /* Minimal 3-vertex triangle mesh so the GLB is also valid geometry if inspected. */
+        const float triPos[9] = {0.0f, 0.0f, 0.0f, 0.1f, 0.0f, 0.0f, 0.0f, 0.1f, 0.0f};
+        const uint16_t triJoints[12] = {0,0,0,0, 0,0,0,0, 0,0,0,0};
+        const float triWeights[12] = {1,0,0,0, 1,0,0,0, 1,0,0,0};
+        const uint16_t triIdx[3] = {0, 1, 2};
+        const size_t posOff = appendBin(triPos, sizeof(triPos));
+        const size_t jntOff = appendBin(triJoints, sizeof(triJoints));
+        const size_t wgtOff = appendBin(triWeights, sizeof(triWeights));
+        const size_t idxOff = appendBin(triIdx, sizeof(triIdx));
+
+        const int kFrames = 280; /* frames 1..280 @ 30 Hz = 0.0333..9.3333 s, matching Sketchfab showcases */
+        std::vector<float> times(static_cast<size_t>(kFrames));
+        for (int f = 0; f < kFrames; ++f) times[static_cast<size_t>(f)] = static_cast<float>(f + 1) / 30.0f;
+        const size_t timeOff = appendBin(times.data(), times.size() * sizeof(float));
+
+        struct ViewRec { size_t off, len; };
+        struct AccRec { int view; int comp; const char* type; size_t count; bool bounds; float mn, mx; };
+        std::vector<ViewRec> views = {
+            {posOff, sizeof(triPos)},
+            {jntOff, sizeof(triJoints)},
+            {wgtOff, sizeof(triWeights)},
+            {idxOff, sizeof(triIdx)},
+            {timeOff, times.size() * sizeof(float)}
+        };
+        std::vector<AccRec> accs = {
+            {0, 5126, "VEC3", 3, true, 0.0f, 0.1f},
+            {1, 5123, "VEC4", 3, false, 0.0f, 0.0f},
+            {2, 5126, "VEC4", 3, false, 0.0f, 0.0f},
+            {3, 5123, "SCALAR", 3, false, 0.0f, 0.0f},
+            {4, 5126, "SCALAR", static_cast<size_t>(kFrames), true, times.front(), times.back()}
+        };
+        const int accTime = 4;
+
+        struct ChanRec { int node; const char* path; int sampler; };
+        struct SampRec { int inAcc; int outAcc; };
+        std::vector<ChanRec> channels;
+        std::vector<SampRec> samplers;
+
+        auto axisQuat = [](float ax, float ay, float az, float rad, float* q) {
+            const float s = std::sin(rad * 0.5f);
+            q[0] = ax * s; q[1] = ay * s; q[2] = az * s; q[3] = std::cos(rad * 0.5f);
+        };
+
+        for (int c = 0; c < 15; ++c) {
+            if (kCopies[c].rowOrder < 0) continue; /* skins[0] is the static T-pose copy */
+            const int ro = kCopies[c].rowOrder;
+            const int period = kCopies[c].periodFrames;
+            const float cx = (ro < 8) ? frontX[ro] : backX[ro - 8];
+            const float cz = (ro < 8) ? 1.2f : -1.2f;
+            const int baseNode = c * 67; /* 66 joints + 1 mesh node per copy */
+
+            /* Hips translation: periodic bounce/squat starting at t = 1/30 s */
+            std::vector<float> hipTr(static_cast<size_t>(kFrames) * 3);
+            for (int f = 0; f < kFrames; ++f) {
+                const float phase = 2.0f * 3.14159265f * static_cast<float>(f % period) / static_cast<float>(period);
+                float dy = 0.0f;
+                if (ro == 0) dy = 0.10f * (0.5f - 0.5f * std::cos(phase));      /* Jumping jacks hop */
+                else if (ro == 2) dy = -0.20f * (0.5f - 0.5f * std::cos(phase)); /* Squats drop */
+                else dy = 0.02f * std::sin(phase);
+                hipTr[static_cast<size_t>(f) * 3 + 0] = cx;
+                hipTr[static_cast<size_t>(f) * 3 + 1] = 0.95f + dy;
+                hipTr[static_cast<size_t>(f) * 3 + 2] = cz;
+            }
+            views.push_back({appendBin(hipTr.data(), hipTr.size() * sizeof(float)), hipTr.size() * sizeof(float)});
+            accs.push_back({static_cast<int>(views.size() - 1), 5126, "VEC3", static_cast<size_t>(kFrames), false, 0, 0});
+            samplers.push_back({accTime, static_cast<int>(accs.size() - 1)});
+            channels.push_back({baseNode + 0, "translation", static_cast<int>(samplers.size() - 1)});
+
+            /* Animate LeftArm (9), RightArm (33), LeftUpLeg (56), and LeftHandThumb1..3 (12,13,14) */
+            const int animJoints[6] = {9, 33, 56, 12, 13, 14};
+            for (int aj = 0; aj < 6; ++aj) {
+                const int jIdx = animJoints[aj];
+                std::vector<float> qv(static_cast<size_t>(kFrames) * 4, 0.0f);
+                for (int f = 0; f < kFrames; ++f) {
+                    const float phase = 2.0f * 3.14159265f * static_cast<float>(f % period) / static_cast<float>(period);
+                    const float wave = 0.5f - 0.5f * std::cos(phase);
+                    float rad = (0.25f + 0.05f * static_cast<float>(ro)) * wave;
+                    if (jIdx == 9) axisQuat(0.0f, 0.0f, 1.0f,  1.10f * wave + 0.03f * static_cast<float>(ro), &qv[static_cast<size_t>(f) * 4]);
+                    else if (jIdx == 33) axisQuat(0.0f, 0.0f, 1.0f, -1.10f * wave - 0.03f * static_cast<float>(ro), &qv[static_cast<size_t>(f) * 4]);
+                    else if (jIdx == 56) axisQuat(-1.0f, 0.0f, 0.0f, (ro == 2 ? 0.85f : 0.30f) * wave, &qv[static_cast<size_t>(f) * 4]);
+                    else axisQuat(0.0f, 1.0f, 0.0f, rad * static_cast<float>(aj - 2), &qv[static_cast<size_t>(f) * 4]);
+                }
+                views.push_back({appendBin(qv.data(), qv.size() * sizeof(float)), qv.size() * sizeof(float)});
+                accs.push_back({static_cast<int>(views.size() - 1), 5126, "VEC4", static_cast<size_t>(kFrames), false, 0, 0});
+                samplers.push_back({accTime, static_cast<int>(accs.size() - 1)});
+                channels.push_back({baseNode + jIdx, "rotation", static_cast<int>(samplers.size() - 1)});
+            }
+        }
+
+        std::string js;
+        js.reserve(1u << 17);
+        js += "{\"asset\":{\"version\":\"2.0\",\"generator\":\"ShowcaseTest\"},\"scene\":0,\"scenes\":[{\"nodes\":[";
+        for (int c = 0; c < 15; ++c) {
+            if (c) js += ',';
+            js += std::to_string(c * 67) + "," + std::to_string(c * 67 + 66);
+        }
+        js += "]}],\"nodes\":[";
+        for (int c = 0; c < 15; ++c) {
+            const int ro = kCopies[c].rowOrder;
+            const float cx = (ro < 0) ? kCopies[c].x : ((ro < 8) ? frontX[ro] : backX[ro - 8]);
+            const float cz = (ro < 0) ? kCopies[c].z : ((ro < 8) ? 1.2f : -1.2f);
+            const int baseNode = c * 67;
+            for (int j = 0; j < 66; ++j) {
+                if (c > 0 || j > 0) js += ',';
+                /* Mix _<id> and .00N suffixes on joint names, including Spine1/2 and Thumb1/2/3! */
+                char suffix[16];
+                if (c % 2 == 0) std::snprintf(suffix, sizeof(suffix), "_%d", 10 + c * 3 + (j % 5));
+                else std::snprintf(suffix, sizeof(suffix), ".%03d", c);
+                js += "{\"name\":\"";
+                js += kMixamo66[j].base;
+                js += suffix;
+                js += "\",\"translation\":[";
+                char tbuf[96];
+                const float tx = (j == 0) ? cx : kMixamo66[j].tx;
+                const float ty = kMixamo66[j].ty;
+                const float tz = (j == 0) ? cz : kMixamo66[j].tz;
+                std::snprintf(tbuf, sizeof(tbuf), "%.5f,%.5f,%.5f]", tx, ty, tz);
+                js += tbuf;
+                std::vector<int> kids;
+                for (int k = 0; k < 66; ++k) if (kMixamo66[k].parent == j) kids.push_back(baseNode + k);
+                if (!kids.empty()) {
+                    js += ",\"children\":[";
+                    for (size_t k = 0; k < kids.size(); ++k) {
+                        if (k) js += ',';
+                        js += std::to_string(kids[k]);
+                    }
+                    js += ']';
+                }
+                js += '}';
+            }
+            js += ",{\"name\":\"BodyMesh_" + std::to_string(c) + "\",\"mesh\":0,\"skin\":" + std::to_string(c) + "}";
+        }
+        js += "],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2},\"indices\":3}]}],\"skins\":[";
+        for (int c = 0; c < 15; ++c) {
+            if (c) js += ',';
+            js += "{\"joints\":[";
+            for (int j = 0; j < 66; ++j) {
+                if (j) js += ',';
+                js += std::to_string(c * 67 + j);
+            }
+            js += "]}";
+        }
+        js += "],\"animations\":[{\"name\":\"Animation\",\"channels\":[";
+        for (size_t i = 0; i < channels.size(); ++i) {
+            if (i) js += ',';
+            js += "{\"sampler\":" + std::to_string(channels[i].sampler) +
+                  ",\"target\":{\"node\":" + std::to_string(channels[i].node) +
+                  ",\"path\":\"" + channels[i].path + "\"}}";
+        }
+        js += "],\"samplers\":[";
+        for (size_t i = 0; i < samplers.size(); ++i) {
+            if (i) js += ',';
+            js += "{\"input\":" + std::to_string(samplers[i].inAcc) +
+                  ",\"output\":" + std::to_string(samplers[i].outAcc) + ",\"interpolation\":\"LINEAR\"}";
+        }
+        js += "]}],\"accessors\":[";
+        for (size_t i = 0; i < accs.size(); ++i) {
+            if (i) js += ',';
+            char abuf[256];
+            if (accs[i].bounds) {
+                if (std::strcmp(accs[i].type, "VEC3") == 0) {
+                    std::snprintf(abuf, sizeof(abuf),
+                                  "{\"bufferView\":%d,\"componentType\":%d,\"count\":%zu,\"type\":\"VEC3\",\"min\":[%.4f,%.4f,%.4f],\"max\":[%.4f,%.4f,%.4f]}",
+                                  accs[i].view, accs[i].comp, accs[i].count,
+                                  accs[i].mn, accs[i].mn, accs[i].mn, accs[i].mx, accs[i].mx, accs[i].mx);
+                } else {
+                    std::snprintf(abuf, sizeof(abuf),
+                                  "{\"bufferView\":%d,\"componentType\":%d,\"count\":%zu,\"type\":\"%s\",\"min\":[%.5f],\"max\":[%.5f]}",
+                                  accs[i].view, accs[i].comp, accs[i].count, accs[i].type, accs[i].mn, accs[i].mx);
+                }
+            } else {
+                std::snprintf(abuf, sizeof(abuf),
+                              "{\"bufferView\":%d,\"componentType\":%d,\"count\":%zu,\"type\":\"%s\"}",
+                              accs[i].view, accs[i].comp, accs[i].count, accs[i].type);
+            }
+            js += abuf;
+        }
+        js += "],\"bufferViews\":[";
+        for (size_t i = 0; i < views.size(); ++i) {
+            if (i) js += ',';
+            js += "{\"buffer\":0,\"byteOffset\":" + std::to_string(views[i].off) +
+                  ",\"byteLength\":" + std::to_string(views[i].len) + "}";
+        }
+        js += "],\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}]}";
+        while (js.size() & 3u) js.push_back(' ');
+
+        std::vector<uint8_t> showcaseGlb(12 + 8 + js.size() + 8 + bin.size());
+        const uint32_t magic = 0x46546C67u, ver = 2u;
+        const uint32_t totalLen = static_cast<uint32_t>(showcaseGlb.size());
+        const uint32_t jsLen = static_cast<uint32_t>(js.size()), jsType = 0x4E4F534Au;
+        const uint32_t binLen = static_cast<uint32_t>(bin.size()), binType = 0x004E4942u;
+        std::memcpy(showcaseGlb.data() + 0, &magic, 4);
+        std::memcpy(showcaseGlb.data() + 4, &ver, 4);
+        std::memcpy(showcaseGlb.data() + 8, &totalLen, 4);
+        std::memcpy(showcaseGlb.data() + 12, &jsLen, 4);
+        std::memcpy(showcaseGlb.data() + 16, &jsType, 4);
+        std::memcpy(showcaseGlb.data() + 20, js.data(), js.size());
+        std::memcpy(showcaseGlb.data() + 20 + js.size(), &binLen, 4);
+        std::memcpy(showcaseGlb.data() + 24 + js.size(), &binType, 4);
+        std::memcpy(showcaseGlb.data() + 28 + js.size(), bin.data(), bin.size());
+
+        af_engine* scEngine = nullptr;
+        check(af_engine_create(&spec, &cb, &scEngine) == AF_OK && scEngine != nullptr, "showcase: create fresh avatar engine");
+        check(af_engine_import_glb_from_memory(scEngine, bytes, size) == AF_OK, "showcase: import baseline avatar");
+        af_motion_import_report scReport{};
+        const int32_t scRc = af_engine_import_motions_from_memory(scEngine, showcaseGlb.data(), showcaseGlb.size(), &scReport);
+        std::printf("INFO showcase: rc=%d added=%d source_joints=%d mapped=%d msg=\"%s\"\n",
+                    scRc, scReport.animations_added, scReport.source_joints, scReport.mapped_joints, scReport.message);
+        check(scRc == AF_OK && scReport.compatible == 1, "showcase: 15-skin Mixamo showcase GLB is accepted");
+        check(scReport.source_joints == 66 && scReport.mapped_joints >= 50,
+              "showcase: 66 Mixamo joints with _id/.00N suffixes map cleanly including fingers");
+        check(scReport.animations_added == 14 && af_engine_animation_count(scEngine) == builtIn + 14,
+              "showcase: all 14 animated figures become 14 separate clips while the static T-pose copy is skipped");
+
+        Model scm;
+        scm.read(scEngine);
+        const int jj = scm.animation("Jumping jacks");
+        const int flex = scm.animation("Arms up flex");
+        const int sq = scm.animation("Squats arms up");
+        const int situps = scm.animation("Sit-ups");
+        const int spins = scm.animation("Dance 4 spins");
+        const int crossed = scm.animation("Idle arms crossed");
+        check(jj == builtIn && flex == builtIn + 1 && sq == builtIn + 2 && situps == builtIn + 3 &&
+              spins == builtIn + 9 && crossed == builtIn + 13,
+              "showcase: 14 clips are ordered front-row (+Z) left-to-right then back-row (-Z) left-to-right");
+
+        const float jjDur = af_engine_animation_duration(scEngine, jj);
+        const float sqDur = af_engine_animation_duration(scEngine, sq);
+        const float situpsDur = af_engine_animation_duration(scEngine, situps);
+        std::printf("INFO showcase durations: Jumping jacks=%.2fs, Squats=%.2fs, Sit-ups=%.2fs\n", jjDur, sqDur, situpsDur);
+        check(jjDur > 0.95f && jjDur < 1.25f && sqDur > 1.75f && sqDur < 2.05f && situpsDur > 8.5f,
+              "showcase: repeating loop periods (1.10s, 1.90s) are trimmed while full-track clips keep their full length");
+
+        /* Check finger phalanx classification wasn't clobbered by _<id> / .00N suffixes: thumb_03 moves on the mapped left thumb. */
+        const std::vector<float> jjRest = scm.pose(-1, 0.0f);
+        const std::vector<float> jjPeak = scm.pose(jj, jjDur * 0.5f);
+        const float t3MoveL = length(scm.at(jjPeak, "thumb_03_L") - scm.at(jjPeak, "hand_L") -
+                                     (scm.at(jjRest, "thumb_03_L") - scm.at(jjRest, "hand_L")));
+        const float t3MoveR = length(scm.at(jjPeak, "thumb_03_R") - scm.at(jjPeak, "hand_R") -
+                                     (scm.at(jjRest, "thumb_03_R") - scm.at(jjRest, "hand_R")));
+        check(std::max(t3MoveL, t3MoveR) > 0.004f, "showcase: finger phalanx rotations survive trailing node copy suffixes");
+
+        /* Export the avatar WITH the 14 retargeted clips and re-import into a fresh engine!
+           Note scEngine is an imported GLB (exercising writeImportedGlb); also test a generated
+           avatar below (exercising writeGlb). */
+        uint8_t* expBytes = nullptr;
+        size_t expSize = 0;
+        check(af_engine_export_glb_to_memory(scEngine, &expBytes, &expSize) == AF_OK && expBytes != nullptr && expSize > 1000,
+              "showcase: export imported avatar carrying built-in + 14 retargeted showcase clips");
+        af_engine* reimp = nullptr;
+        check(af_engine_create(&spec, &cb, &reimp) == AF_OK && reimp != nullptr, "showcase: create re-import engine");
+        check(af_engine_import_glb_from_memory(reimp, expBytes, expSize) == AF_OK, "showcase: re-import exported GLB");
+        check(af_engine_animation_count(reimp) == builtIn + 14,
+              "showcase: re-imported GLB preserves all built-in + 14 custom retargeted clips");
+        Model rem;
+        rem.read(reimp);
+        const int reJj = rem.animation("Jumping jacks");
+        const int reSq = rem.animation("Squats arms up");
+        check(reJj >= 0 && reSq >= 0, "showcase: custom clip names survive GLB export and re-import");
+        if (reJj >= 0 && reSq >= 0) {
+            const std::vector<float> preP = scm.pose(jj, jjDur * 0.5f);
+            const std::vector<float> postP = rem.pose(reJj, jjDur * 0.5f);
+            const float hipDiff = length(rem.at(postP, "hips") - scm.at(preP, "hips"));
+            const float handDiff = length(rem.at(postP, "hand_L") - scm.at(preP, "hand_L"));
+            std::printf("INFO showcase roundtrip (writeImportedGlb): hips diff=%.2f mm, hand_L diff=%.2f mm\n",
+                        hipDiff * 1000.0f, handDiff * 1000.0f);
+            check(hipDiff < 0.01f && handDiff < 0.015f,
+                  "showcase: exported translation channels preserve restTranslation + hip offset cleanly");
+        }
+        af_arena_free(expBytes);
+        af_engine_destroy(reimp);
+        af_engine_destroy(scEngine);
+
+        /* Also verify writeGlb (procedural avatar -> import showcase -> export -> re-import). */
+        af_motion_import_report genSc{};
+        check(af_engine_import_motions_from_memory(gen, showcaseGlb.data(), showcaseGlb.size(), &genSc) == AF_OK &&
+              genSc.animations_added == 14, "showcase: procedural avatar engine accepts 14 showcase clips");
+        uint8_t* genExp = nullptr;
+        size_t genExpSize = 0;
+        check(af_engine_export_glb_to_memory(gen, &genExp, &genExpSize) == AF_OK && genExp != nullptr,
+              "showcase: procedural writeGlb exports built-in + custom retargeted clips");
+        af_engine* genReimp = nullptr;
+        check(af_engine_create(&spec, &cb, &genReimp) == AF_OK && genReimp != nullptr &&
+              af_engine_import_glb_from_memory(genReimp, genExp, genExpSize) == AF_OK,
+              "showcase: procedural writeGlb re-imports cleanly");
+        check(af_engine_animation_count(genReimp) == af_engine_animation_count(gen),
+              "showcase: procedural writeGlb preserves exact custom animation count");
+        af_arena_free(genExp);
+        af_engine_destroy(genReimp);
+    }
+
     af_arena_free(bytes);
     af_engine_destroy(shown);
     af_engine_destroy(gen);

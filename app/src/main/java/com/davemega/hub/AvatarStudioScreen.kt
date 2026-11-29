@@ -215,7 +215,10 @@ fun AvatarStudioScreen(
     var avatarPaused by remember(avatarUri) { mutableStateOf(false) }
     var avatarLoop by remember(avatarUri) { mutableStateOf(true) }
     var avatarSpeed by remember(avatarUri) { mutableStateOf(1.0f) }
-    var motionImportStatus by remember(avatarUri) { mutableStateOf("") }
+    var motionImportStatus by remember { mutableStateOf("") }
+    var remoteMotionUrl by remember { mutableStateOf("") }
+    var isImportingMotion by remember { mutableStateOf(false) }
+    var pendingSelectClipIndex by remember { mutableStateOf(-1) }
 
     // Filament gltfio preview & MP4 hardware video export state
     var filamentPreviewView by remember { mutableStateOf<FilamentPreviewView?>(null) }
@@ -238,7 +241,7 @@ fun AvatarStudioScreen(
     var autoRigStatus by remember { mutableStateOf("") }
     var autoPlayAfterRig by remember { mutableStateOf(false) }
     val generating = generationJob?.isActive == true
-    val controlsEnabled = !generating && !isImporting && !mp4Exporting
+    val controlsEnabled = !generating && !isImporting && !mp4Exporting && !isImportingMotion
     val isDiagnosticActive = pixelDiagnosticPath != null && avatarUri?.path == pixelDiagnosticPath
     val isStaticImportedMesh = importedFile != null &&
         (fileSummary?.skinCount ?: 0) == 0 &&
@@ -246,12 +249,110 @@ fun AvatarStudioScreen(
         !isDiagnosticActive
     val palette = remember(appearance.accentHex) { CyberPalette.fromHex(appearance.accentHex) }
 
+    fun playAvatarClip(index: Int, crossFade: Boolean = true) {
+        avatarClip = index
+        avatarPaused = false
+        val view = avatarView ?: return
+        if (crossFade) {
+            view.crossFadeTo(index, fadeSeconds = 0.25f, loop = avatarLoop, speed = avatarSpeed)
+        } else {
+            view.playAnimation(index)
+        }
+    }
+
+    suspend fun retargetMotionFileOntoCurrentModel(tempGlb: File) {
+        val view = avatarView
+        val targetFile = importedFile
+        if (view != null && !useFilamentAnimationPreview) {
+            val previousCount = avatarClips.size
+            view.importMotionsFromGlb(tempGlb) { report ->
+                tempGlb.delete()
+                isImportingMotion = false
+                if (report.succeeded) {
+                    motionImportStatus = "Added ${report.animationsAdded}/${report.animationsInFile} retargeted clip(s) " +
+                        "(${report.mappedJoints}/${report.sourceJoints} joints) · ready to play & export."
+                    playAvatarClip(previousCount)
+                } else {
+                    motionImportStatus = "Motion import (${report.rc}): ${report.message}"
+                }
+            }
+            return
+        }
+        if (targetFile != null && engineHealth.usable) {
+            try {
+                motionImportStatus = "Baking retargeted motions onto ${targetFile.name}…"
+                pixelDiagnosticPath = null
+                val baked = AvatarForgeEngine.importMotionsOntoGlb(
+                    context = context,
+                    targetGlb = targetFile,
+                    motionGlb = tempGlb,
+                )
+                val firstNewClip = (baked.totalAnimations - baked.animationsAdded).coerceAtLeast(0)
+                val summary = baked.summaryLine()
+                motionImportStatus = summary
+                generationStatus = summary
+                pendingSelectClipIndex = firstNewClip
+                autoPlayAfterRig = true
+                onGenerated(Uri.fromFile(baked.file), baked.file.name)
+            } catch (cancelled: CancellationException) {
+                motionImportStatus = "Motion retargeting cancelled."
+            } catch (err: Throwable) {
+                motionImportStatus = "Motion import failed: ${err.message ?: err.javaClass.simpleName}"
+            } finally {
+                tempGlb.delete()
+                isImportingMotion = false
+            }
+            return
+        }
+        tempGlb.delete()
+        isImportingMotion = false
+        motionImportStatus = "Create an avatar or import a humanoid .glb before retargeting motions."
+    }
+
+    fun retargetMotionFromUrl(rawUrl: String) {
+        if (rawUrl.isBlank() || !controlsEnabled) return
+        if (avatarView == null && importedFile == null) {
+            motionImportStatus = "Create an avatar or import a humanoid .glb before retargeting motions."
+            return
+        }
+        isImportingMotion = true
+        motionImportStatus = "Downloading motion GLB…"
+        scope.launch {
+            val downloaded = withContext(Dispatchers.IO) {
+                val dst = File(context.cacheDir, "remote_motion_${System.currentTimeMillis()}.glb")
+                runCatching {
+                    RemoteGlbUrl.downloadToFile(
+                        rawUrl = rawUrl,
+                        destinationTempFile = dst,
+                        onProgress = { got, total ->
+                            val mb = got / (1024L * 1024L)
+                            val totalMb = if (total > 0L) " / ${total / (1024L * 1024L)} MB" else " MB"
+                            motionImportStatus = "Downloading motion GLB ($mb$totalMb)…"
+                        }
+                    )
+                    dst
+                }.onFailure { dst.delete() }
+            }
+            downloaded.fold(
+                onSuccess = { tempGlb ->
+                    motionImportStatus = "Retargeting humanoid motion GLB…"
+                    retargetMotionFileOntoCurrentModel(tempGlb)
+                },
+                onFailure = { err ->
+                    isImportingMotion = false
+                    motionImportStatus = "Motion download failed: ${err.message ?: err.javaClass.simpleName}"
+                }
+            )
+        }
+    }
+
     val motionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val view = avatarView ?: run {
-            motionImportStatus = "Render or open an avatar in the 3D viewport before importing motions."
+        if (avatarView == null && importedFile == null) {
+            motionImportStatus = "Create an avatar or import a humanoid .glb before retargeting motions."
             return@rememberLauncherForActivityResult
         }
+        isImportingMotion = true
         motionImportStatus = "Retargeting humanoid motion GLB…"
         scope.launch {
             val copied = withContext(Dispatchers.IO) {
@@ -264,32 +365,12 @@ fun AvatarStudioScreen(
                 }
             }
             copied.fold(
-                onSuccess = { tempGlb ->
-                    view.importMotionsFromGlb(tempGlb) { report ->
-                        tempGlb.delete()
-                        motionImportStatus = if (report.succeeded) {
-                            "Added ${report.animationsAdded}/${report.animationsInFile} retargeted clip(s) " +
-                                "(${report.mappedJoints}/${report.sourceJoints} joints)."
-                        } else {
-                            "Motion import (${report.rc}): ${report.message}"
-                        }
-                    }
-                },
+                onSuccess = { tempGlb -> retargetMotionFileOntoCurrentModel(tempGlb) },
                 onFailure = { err ->
+                    isImportingMotion = false
                     motionImportStatus = "Motion import failed: ${err.message ?: err.javaClass.simpleName}"
                 }
             )
-        }
-    }
-
-    fun playAvatarClip(index: Int, crossFade: Boolean = true) {
-        avatarClip = index
-        avatarPaused = false
-        val view = avatarView ?: return
-        if (crossFade) {
-            view.crossFadeTo(index, fadeSeconds = 0.25f, loop = avatarLoop, speed = avatarSpeed)
-        } else {
-            view.playAnimation(index)
         }
     }
 
@@ -345,10 +426,22 @@ fun AvatarStudioScreen(
         if (!autoPlayAfterRig) return@LaunchedEffect
         if (!useFilamentAnimationPreview && avatarClips.isNotEmpty()) {
             autoPlayAfterRig = false
-            playAvatarClip(avatarClips.first().index)
+            val targetIdx = if (pendingSelectClipIndex >= 0) {
+                pendingSelectClipIndex.coerceIn(0, avatarClips.lastIndex)
+            } else {
+                avatarClips.first().index
+            }
+            pendingSelectClipIndex = -1
+            playAvatarClip(targetIdx)
         } else if (useFilamentAnimationPreview && animationCount > 0) {
             autoPlayAfterRig = false
-            filamentPreviewView?.selectAnimation(0)
+            val targetIdx = if (pendingSelectClipIndex >= 0) {
+                pendingSelectClipIndex.coerceIn(0, animationCount - 1)
+            } else {
+                0
+            }
+            pendingSelectClipIndex = -1
+            filamentPreviewView?.selectAnimation(targetIdx)
             filamentPreviewView?.setAnimationPlaying(true)
         }
     }
@@ -1063,6 +1156,10 @@ fun AvatarStudioScreen(
                         avatarView?.setAnimationSpeed(spd)
                     },
                     onLaunchMotionPicker = { motionPicker.launch(arrayOf("*/*")) },
+                    remoteMotionUrl = remoteMotionUrl,
+                    onRemoteMotionUrlChange = { remoteMotionUrl = it.take(4_096) },
+                    isImportingMotion = isImportingMotion,
+                    onImportMotionUrl = { retargetMotionFromUrl(remoteMotionUrl) },
                     motionImportStatus = motionImportStatus,
                     controlsEnabled = controlsEnabled,
                     importedFile = importedFile,
@@ -1672,7 +1769,7 @@ fun AvatarStudioScreen(
                             CreatorChip("Stand", avatarClip == AvatarForgeSurfaceView.NO_ANIMATION) {
                                 playAvatarClip(AvatarForgeSurfaceView.NO_ANIMATION)
                             }
-                            avatarClips.take(8).forEach { clip ->
+                            avatarClips.forEach { clip ->
                                 CreatorChip(CreatorLabels.animation(clip.name), avatarClip == clip.index) {
                                     playAvatarClip(clip.index)
                                 }
@@ -1849,6 +1946,10 @@ private fun MotionAndVideoPanel(
     avatarSpeed: Float,
     onSetAvatarSpeed: (Float) -> Unit,
     onLaunchMotionPicker: () -> Unit,
+    remoteMotionUrl: String = "",
+    onRemoteMotionUrlChange: (String) -> Unit = {},
+    isImportingMotion: Boolean = false,
+    onImportMotionUrl: () -> Unit = {},
     motionImportStatus: String,
     controlsEnabled: Boolean,
     importedFile: File?,
@@ -1856,6 +1957,7 @@ private fun MotionAndVideoPanel(
     isAutoRigging: Boolean = false,
     onAutoRig: () -> Unit = {}
 ) {
+    val canRetargetMotions = importedFile != null || !avatarLibrary.isEmpty()
     if (useFilamentAnimationPreview) {
         if (animationCount > 0) {
             Text(
@@ -1997,14 +2099,10 @@ private fun MotionAndVideoPanel(
             }
             OutlinedButton(onClick = onStopAvatar) { Text("Stop") }
             CreatorChip(if (avatarLoop) "Loop: on" else "Loop: off", avatarLoop, onClick = onToggleAvatarLoop)
-            OutlinedButton(onClick = onLaunchMotionPicker, enabled = controlsEnabled) {
-                Text("Import Motion GLB")
-            }
             listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { speed ->
                 CreatorChip("${speed}x", avatarSpeed == speed) { onSetAvatarSpeed(speed) }
             }
         }
-        if (motionImportStatus.isNotBlank()) Text(motionImportStatus, fontSize = 11.sp)
     } else {
         Text(
             if (importedFile == null) {
@@ -2025,5 +2123,37 @@ private fun MotionAndVideoPanel(
                 Text(if (isAutoRigging) "Auto-Rigging 71 Joints…" else "\u26A1 Auto-Rig Humanoid (A/T-Pose \u2192 71 Joints + 17 Clips)")
             }
         }
+    }
+
+    if (canRetargetMotions) {
+        Text(
+            "Retarget Motion Pack (.glb / Mixamo / Multi-Figure Showcase)",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(onClick = onLaunchMotionPicker, enabled = controlsEnabled) {
+                Text(if (isImportingMotion) "Retargeting…" else "Import Motion .GLB")
+            }
+            OutlinedButton(
+                onClick = onImportMotionUrl,
+                enabled = controlsEnabled && remoteMotionUrl.isNotBlank()
+            ) {
+                Text(if (isImportingMotion) "Downloading…" else "Apply Motion URL")
+            }
+        }
+        OutlinedTextField(
+            value = remoteMotionUrl,
+            onValueChange = onRemoteMotionUrlChange,
+            label = { Text("Dropbox / HTTPS Motion .glb URL") },
+            placeholder = { Text("https://www.dropbox.com/.../14_anims.glb?dl=0") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (motionImportStatus.isNotBlank()) Text(motionImportStatus, fontSize = 11.sp)
     }
 }

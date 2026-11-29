@@ -31,29 +31,24 @@
 
 namespace af {
 
+struct ExportedExtraClip {
+    std::string name;
+    float duration = 0.0f;
+    bool looping = false;
+    int frames = 0;
+    const float* quats = nullptr;    /* frames * jointCount * 4 local quaternions (xyzw) */
+    const float* offsets = nullptr;  /* optional frames * jointCount * 3 translation offsets */
+};
+
 struct GlbOptions {
     bool embedTextures = true;      /* false writes a geometry-only file (fast, for tests)       */
     bool includeMorphTargets = true;
     bool includeAnimations = true;
     bool includeTangents = true;
-    /*
-     * Animation sampling rate. The clips are authored as key data and sampled here: glTF can carry
-     * either. Sampling keeps the file player-agnostic (no dependency on how a viewer interpolates
-     * cubics) and costs nothing at these sizes - 30 Hz over a 2.4 s clip is 73 quaternions per
-     * joint.
-     */
     float animationSampleHz = 30.0f;
-    /*
-     * Places the exported avatar on y = 0.
-     *
-     * This is the one place a translation is legitimate, because it is a placement decision for a
-     * FILE rather than a deformation of a model: the mesh is in bind space, so shifting it means
-     * shifting the skeleton's root and post-multiplying every inverse bind matrix by the same
-     * translation. Inside the engine nothing is ever moved this way - the field grounds the model
-     * itself - and the offset is recorded in extras so a consumer can undo it.
-     */
     bool groundToZero = true;
     bool prettyExtras = false;
+    const std::vector<ExportedExtraClip>* extraClips = nullptr;
 };
 
 struct GlbResult {

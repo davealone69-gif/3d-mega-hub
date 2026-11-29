@@ -1789,6 +1789,30 @@ int32_t exportToVector(af_engine* e, std::vector<uint8_t>* out) {
     go.includeMorphTargets = e->rig.jointCount() > 0;
     go.includeAnimations = !e->clipCache.empty();
     go.groundToZero = true;
+    std::vector<ExportedExtraClip> extraClips;
+    const size_t exportJointCount = static_cast<size_t>(e->rig.jointCount());
+    if (go.includeAnimations && exportJointCount > 0) {
+        for (const af_engine::Animation& a : e->animations) {
+            if (a.source == 0 || a.cache < 0 || static_cast<size_t>(a.cache) >= e->clipCache.size()) continue;
+            const size_t ci = static_cast<size_t>(a.cache);
+            const int frames = (ci < e->clipFrameCount.size()) ? e->clipFrameCount[ci] : 0;
+            if (frames < 2 || e->clipCache[ci].size() != static_cast<size_t>(frames) * exportJointCount * 4) continue;
+            ExportedExtraClip ec;
+            ec.name = a.name;
+            ec.duration = a.duration;
+            ec.looping = a.looping;
+            ec.frames = frames;
+            ec.quats = e->clipCache[ci].data();
+            if (ci < e->clipOffsetCache.size() &&
+                e->clipOffsetCache[ci].size() == static_cast<size_t>(frames) * exportJointCount * 3) {
+                ec.offsets = e->clipOffsetCache[ci].data();
+            }
+            extraClips.push_back(std::move(ec));
+        }
+        if (!extraClips.empty()) {
+            go.extraClips = &extraClips;
+        }
+    }
     GlbResult res;
     if (e->restMesh.positions.empty() && !e->vertsRest.empty()) {
         if (!writeImportedGlb(e->vertsRest, e->indices, e->submeshes,
@@ -2077,15 +2101,123 @@ bool adoptImportedRig(af_engine* e, const GlbAsset& asset) {
         e->animations.clear();
         return true;   /* rigged, but nothing to play */
     }
-    /* Offer what the FILE carries: its animations, matched to library clips by name. */
+    /* Offer what the FILE carries: its animations, matched to library clips by name, plus any
+       custom retargeted animations baked directly onto this AvatarForge skeleton. */
     std::vector<af_engine::Animation> offered;
     int unknown = 0;
+    const std::vector<Joint>& adoptedJoints = e->rig.joints();
     for (const ImportedAnimation& a : asset.animations) {
         bool found = false;
         for (const af_engine::Animation& lib : e->animations) {
             if (lib.name == a.name) { offered.push_back(lib); found = true; break; }
         }
-        if (!found) ++unknown;
+        if (found) continue;
+
+        /* Sample custom channels targeting joints of this adopted skeleton. */
+        float dur = a.duration;
+        bool anyBound = false;
+        for (const ImportedAnimationChannel& ch : a.channels) {
+            if (ch.node < 0 || static_cast<size_t>(ch.node) >= jointOfNode.size()) continue;
+            if (jointOfNode[static_cast<size_t>(ch.node)] < 0) continue;
+            if ((ch.path == 0 || ch.path == 1) && !ch.times.empty() && ch.values.size() == ch.times.size()) {
+                anyBound = true;
+                dur = std::max(dur, ch.times.back());
+            }
+        }
+        if (!anyBound || dur <= 1e-4f || offered.size() >= 512) {
+            ++unknown;
+            continue;
+        }
+        const float hz = 30.0f;
+        const int frames = std::max(2, std::min(7200, static_cast<int>(std::ceil(dur * hz)) + 1));
+        std::vector<float> quats(static_cast<size_t>(frames) * static_cast<size_t>(n) * 4, 0.0f);
+        std::vector<float> offsets(static_cast<size_t>(frames) * static_cast<size_t>(n) * 3, 0.0f);
+        for (int f = 0; f < frames; ++f) {
+            for (int jn = 0; jn < n; ++jn) {
+                const Quat& rq = adoptedJoints[static_cast<size_t>(jn)].restRotation;
+                float* dst = &quats[(static_cast<size_t>(f) * static_cast<size_t>(n) + static_cast<size_t>(jn)) * 4];
+                dst[0] = rq.x; dst[1] = rq.y; dst[2] = rq.z; dst[3] = rq.w;
+            }
+        }
+        bool anyOffset = false;
+        float maxHoriz = 0.0f;
+        for (const ImportedAnimationChannel& ch : a.channels) {
+            if (ch.node < 0 || static_cast<size_t>(ch.node) >= jointOfNode.size()) continue;
+            const int jn = jointOfNode[static_cast<size_t>(ch.node)];
+            if (jn < 0 || ch.times.empty() || ch.values.size() != ch.times.size()) continue;
+            for (int f = 0; f < frames; ++f) {
+                const float t = dur * static_cast<float>(f) / static_cast<float>(frames - 1);
+                size_t hi = 0;
+                while (hi < ch.times.size() && ch.times[hi] < t) ++hi;
+                if (ch.path == 1) {
+                    Quat q = Quat::identity();
+                    if (hi == 0) {
+                        const Vec4& v = ch.values.front();
+                        q = Quat(v.x, v.y, v.z, v.w).normalized();
+                    } else if (hi >= ch.times.size()) {
+                        const Vec4& v = ch.values.back();
+                        q = Quat(v.x, v.y, v.z, v.w).normalized();
+                    } else {
+                        const size_t lo = hi - 1;
+                        const float span = ch.times[hi] - ch.times[lo];
+                        const float u = (ch.interpolation == 1 || span <= 1e-7f) ? 0.0f : (t - ch.times[lo]) / span;
+                        const Vec4& v0 = ch.values[lo];
+                        const Vec4& v1 = ch.values[hi];
+                        q = Quat::slerp(Quat(v0.x, v0.y, v0.z, v0.w).normalized(),
+                                        Quat(v1.x, v1.y, v1.z, v1.w).normalized(), u);
+                    }
+                    float* dst = &quats[(static_cast<size_t>(f) * static_cast<size_t>(n) + static_cast<size_t>(jn)) * 4];
+                    dst[0] = q.x; dst[1] = q.y; dst[2] = q.z; dst[3] = q.w;
+                } else if (ch.path == 0) {
+                    Vec3 tv(0.0f, 0.0f, 0.0f);
+                    if (hi == 0) {
+                        const Vec4& v = ch.values.front();
+                        tv = Vec3(v.x, v.y, v.z);
+                    } else if (hi >= ch.times.size()) {
+                        const Vec4& v = ch.values.back();
+                        tv = Vec3(v.x, v.y, v.z);
+                    } else {
+                        const size_t lo = hi - 1;
+                        const float span = ch.times[hi] - ch.times[lo];
+                        const float u = (ch.interpolation == 1 || span <= 1e-7f) ? 0.0f : (t - ch.times[lo]) / span;
+                        const Vec4& v0 = ch.values[lo];
+                        const Vec4& v1 = ch.values[hi];
+                        tv = Vec3(v0.x + (v1.x - v0.x) * u,
+                                  v0.y + (v1.y - v0.y) * u,
+                                  v0.z + (v1.z - v0.z) * u);
+                    }
+                    const Vec3 delta = tv - adoptedJoints[static_cast<size_t>(jn)].restTranslation;
+                    if (std::fabs(delta.x) > 1e-5f || std::fabs(delta.y) > 1e-5f || std::fabs(delta.z) > 1e-5f) {
+                        anyOffset = true;
+                        maxHoriz = std::max(maxHoriz, std::sqrt(delta.x * delta.x + delta.z * delta.z));
+                    }
+                    float* dst = &offsets[(static_cast<size_t>(f) * static_cast<size_t>(n) + static_cast<size_t>(jn)) * 3];
+                    dst[0] = delta.x; dst[1] = delta.y; dst[2] = delta.z;
+                }
+            }
+        }
+        /* Check loop seamlessness between first and last sampled frame. */
+        float seamDiff = 0.0f;
+        for (int jn = 0; jn < n; ++jn) {
+            const float* q0 = &quats[static_cast<size_t>(jn) * 4];
+            const float* q1 = &quats[(static_cast<size_t>(frames - 1) * static_cast<size_t>(n) + static_cast<size_t>(jn)) * 4];
+            const float d = std::fabs(q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3]);
+            seamDiff = std::max(seamDiff, 1.0f - std::min(1.0f, d));
+        }
+        af_engine::Animation custom;
+        custom.name = a.name.empty() ? ("motion " + std::to_string(offered.size() + 1)) : a.name;
+        custom.duration = dur;
+        custom.looping = (seamDiff < 0.015f);
+        custom.clip = -1;
+        custom.source = 1;
+        custom.travels = (maxHoriz > 0.35f);
+        custom.cache = static_cast<int32_t>(e->clipCache.size());
+        e->clipCache.push_back(std::move(quats));
+        e->clipOffsetCache.resize(e->clipCache.size());
+        if (anyOffset) e->clipOffsetCache.back() = std::move(offsets);
+        e->clipFrameCount.resize(e->clipCache.size(), 0);
+        e->clipFrameCount.back() = frames;
+        offered.push_back(std::move(custom));
     }
     e->animations.swap(offered);
     char msg[200];

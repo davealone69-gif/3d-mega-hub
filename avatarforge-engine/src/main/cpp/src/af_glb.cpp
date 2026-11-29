@@ -537,6 +537,80 @@ bool writeGlb(const Mesh& mesh, const UVLayout* layout, const Rig* rig, const Te
                 ++res.animations;
             }
         }
+
+        if (options.extraClips != nullptr) {
+            const std::vector<Joint>& joints = rig->joints();
+            for (const ExportedExtraClip& ec : *options.extraClips) {
+                if (ec.frames < 2 || ec.quats == nullptr) continue;
+                const int frames = ec.frames;
+                const float dur = ec.duration > 1e-4f ? ec.duration : static_cast<float>(frames - 1) / hz;
+                AnimOut ao;
+                ao.name = ec.name;
+                ao.duration = dur;
+                ao.looping = ec.looping;
+                std::vector<float> times(static_cast<size_t>(frames));
+                for (int f = 0; f < frames; ++f) {
+                    times[static_cast<size_t>(f)] = dur * static_cast<float>(f) / static_cast<float>(frames - 1);
+                }
+                Accessor at;
+                at.componentType = 5126; at.type = "SCALAR"; at.count = times.size();
+                at.hasBounds = true; at.mn[0] = times.front(); at.mx[0] = times.back();
+                at.view = b.addView(times.data(), times.size() * sizeof(float), 0);
+                const int accTime = b.addAccessor(at);
+
+                int bound = 0;
+                for (int jn = 0; jn < jointCount; ++jn) {
+                    std::vector<float> quats(static_cast<size_t>(frames) * 4);
+                    Quat prev = Quat::identity();
+                    for (int f = 0; f < frames; ++f) {
+                        const float* srcQ = &ec.quats[(static_cast<size_t>(f) * static_cast<size_t>(jointCount) + static_cast<size_t>(jn)) * 4];
+                        Quat q = Quat(srcQ[0], srcQ[1], srcQ[2], srcQ[3]).normalized();
+                        if (f > 0 && prev.dot(q) < 0.0f) q = q * -1.0f;
+                        prev = q;
+                        quats[static_cast<size_t>(f) * 4 + 0] = q.x;
+                        quats[static_cast<size_t>(f) * 4 + 1] = q.y;
+                        quats[static_cast<size_t>(f) * 4 + 2] = q.z;
+                        quats[static_cast<size_t>(f) * 4 + 3] = q.w;
+                    }
+                    Accessor aq;
+                    aq.componentType = 5126; aq.type = "VEC4"; aq.count = static_cast<size_t>(frames);
+                    aq.view = b.addView(quats.data(), quats.size() * sizeof(float), 0);
+                    ao.channels.push_back({jn, static_cast<int>(ao.samplers.size()), "rotation"});
+                    ao.samplers.push_back({accTime, b.addAccessor(aq)});
+                    ++bound;
+
+                    if (ec.offsets != nullptr) {
+                        bool anyTr = false;
+                        for (int f = 0; f < frames; ++f) {
+                            const float* o = &ec.offsets[(static_cast<size_t>(f) * static_cast<size_t>(jointCount) + static_cast<size_t>(jn)) * 3];
+                            if (std::fabs(o[0]) > 1e-6f || std::fabs(o[1]) > 1e-6f || std::fabs(o[2]) > 1e-6f) {
+                                anyTr = true;
+                                break;
+                            }
+                        }
+                        if (anyTr) {
+                            const Joint& jt = joints[static_cast<size_t>(jn)];
+                            std::vector<float> trans(static_cast<size_t>(frames) * 3);
+                            for (int f = 0; f < frames; ++f) {
+                                const float* o = &ec.offsets[(static_cast<size_t>(f) * static_cast<size_t>(jointCount) + static_cast<size_t>(jn)) * 3];
+                                trans[static_cast<size_t>(f) * 3 + 0] = jt.restTranslation.x + o[0];
+                                trans[static_cast<size_t>(f) * 3 + 1] = jt.restTranslation.y + o[1] + ((jt.parent < 0) ? dy : 0.0f);
+                                trans[static_cast<size_t>(f) * 3 + 2] = jt.restTranslation.z + o[2];
+                            }
+                            Accessor atr;
+                            atr.componentType = 5126; atr.type = "VEC3"; atr.count = static_cast<size_t>(frames);
+                            atr.view = b.addView(trans.data(), trans.size() * sizeof(float), 0);
+                            ao.channels.push_back({jn, static_cast<int>(ao.samplers.size()), "translation"});
+                            ao.samplers.push_back({accTime, b.addAccessor(atr)});
+                        }
+                    }
+                }
+                if (bound > 0) {
+                    anims.push_back(std::move(ao));
+                    ++res.animations;
+                }
+            }
+        }
     }
 
     /* ==========================================================================================
@@ -1364,10 +1438,11 @@ bool writeImportedGlb(const std::vector<af_vertex>& vertsRest,
                 if (anyTr) {
                     std::vector<float> trans(static_cast<size_t>(frames) * 3);
                     for (int f = 0; f < frames; ++f) {
+                        const Joint& jt = rig->joints()[static_cast<size_t>(jn)];
                         const Vec3& tv = frameTrans[static_cast<size_t>(f)][static_cast<size_t>(jn)];
-                        trans[static_cast<size_t>(f) * 3 + 0] = tv.x;
-                        trans[static_cast<size_t>(f) * 3 + 1] = tv.y + ((jn == 0) ? dy : 0.0f);
-                        trans[static_cast<size_t>(f) * 3 + 2] = tv.z;
+                        trans[static_cast<size_t>(f) * 3 + 0] = jt.restTranslation.x + tv.x;
+                        trans[static_cast<size_t>(f) * 3 + 1] = jt.restTranslation.y + tv.y + ((jt.parent < 0) ? dy : 0.0f);
+                        trans[static_cast<size_t>(f) * 3 + 2] = jt.restTranslation.z + tv.z;
                     }
                     Accessor atr;
                     atr.componentType = 5126; atr.type = "VEC3"; atr.count = static_cast<size_t>(frames);
@@ -1379,6 +1454,80 @@ bool writeImportedGlb(const std::vector<af_vertex>& vertsRest,
             if (bound > 0) {
                 anims.push_back(std::move(ao));
                 ++res.animations;
+            }
+        }
+
+        if (options.extraClips != nullptr) {
+            const std::vector<Joint>& joints = rig->joints();
+            for (const ExportedExtraClip& ec : *options.extraClips) {
+                if (ec.frames < 2 || ec.quats == nullptr) continue;
+                const int frames = ec.frames;
+                const float dur = ec.duration > 1e-4f ? ec.duration : static_cast<float>(frames - 1) / hz;
+                AnimOut ao;
+                ao.name = ec.name;
+                ao.duration = dur;
+                ao.looping = ec.looping;
+                std::vector<float> times(static_cast<size_t>(frames));
+                for (int f = 0; f < frames; ++f) {
+                    times[static_cast<size_t>(f)] = dur * static_cast<float>(f) / static_cast<float>(frames - 1);
+                }
+                Accessor at;
+                at.componentType = 5126; at.type = "SCALAR"; at.count = times.size();
+                at.hasBounds = true; at.mn[0] = times.front(); at.mx[0] = times.back();
+                at.view = b.addView(times.data(), times.size() * sizeof(float), 0);
+                const int accTime = b.addAccessor(at);
+
+                int bound = 0;
+                for (int jn = 0; jn < jointCount; ++jn) {
+                    std::vector<float> quats(static_cast<size_t>(frames) * 4);
+                    Quat prev = Quat::identity();
+                    for (int f = 0; f < frames; ++f) {
+                        const float* srcQ = &ec.quats[(static_cast<size_t>(f) * static_cast<size_t>(jointCount) + static_cast<size_t>(jn)) * 4];
+                        Quat q = Quat(srcQ[0], srcQ[1], srcQ[2], srcQ[3]).normalized();
+                        if (f > 0 && prev.dot(q) < 0.0f) q = q * -1.0f;
+                        prev = q;
+                        quats[static_cast<size_t>(f) * 4 + 0] = q.x;
+                        quats[static_cast<size_t>(f) * 4 + 1] = q.y;
+                        quats[static_cast<size_t>(f) * 4 + 2] = q.z;
+                        quats[static_cast<size_t>(f) * 4 + 3] = q.w;
+                    }
+                    Accessor aq;
+                    aq.componentType = 5126; aq.type = "VEC4"; aq.count = static_cast<size_t>(frames);
+                    aq.view = b.addView(quats.data(), quats.size() * sizeof(float), 0);
+                    ao.channels.push_back({jn, static_cast<int>(ao.samplers.size()), "rotation"});
+                    ao.samplers.push_back({accTime, b.addAccessor(aq)});
+                    ++bound;
+
+                    if (ec.offsets != nullptr) {
+                        bool anyTr = false;
+                        for (int f = 0; f < frames; ++f) {
+                            const float* o = &ec.offsets[(static_cast<size_t>(f) * static_cast<size_t>(jointCount) + static_cast<size_t>(jn)) * 3];
+                            if (std::fabs(o[0]) > 1e-6f || std::fabs(o[1]) > 1e-6f || std::fabs(o[2]) > 1e-6f) {
+                                anyTr = true;
+                                break;
+                            }
+                        }
+                        if (anyTr) {
+                            const Joint& jt = joints[static_cast<size_t>(jn)];
+                            std::vector<float> trans(static_cast<size_t>(frames) * 3);
+                            for (int f = 0; f < frames; ++f) {
+                                const float* o = &ec.offsets[(static_cast<size_t>(f) * static_cast<size_t>(jointCount) + static_cast<size_t>(jn)) * 3];
+                                trans[static_cast<size_t>(f) * 3 + 0] = jt.restTranslation.x + o[0];
+                                trans[static_cast<size_t>(f) * 3 + 1] = jt.restTranslation.y + o[1] + ((jt.parent < 0) ? dy : 0.0f);
+                                trans[static_cast<size_t>(f) * 3 + 2] = jt.restTranslation.z + o[2];
+                            }
+                            Accessor atr;
+                            atr.componentType = 5126; atr.type = "VEC3"; atr.count = static_cast<size_t>(frames);
+                            atr.view = b.addView(trans.data(), trans.size() * sizeof(float), 0);
+                            ao.channels.push_back({jn, static_cast<int>(ao.samplers.size()), "translation"});
+                            ao.samplers.push_back({accTime, b.addAccessor(atr)});
+                        }
+                    }
+                }
+                if (bound > 0) {
+                    anims.push_back(std::move(ao));
+                    ++res.animations;
+                }
             }
         }
     }

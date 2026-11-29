@@ -21,15 +21,37 @@ internal object ImportedGlbPreparation {
         onProgress: (String) -> Unit = {}
     ): Result {
         if (GlbPreviewRouting.isAvatarForgeExport(GlbPreviewRouting.summarize(source))) return Result(source, null)
-        val images = GlbTextureBudget.inspect(source) ?: return Result(source, null)
+
+        var working = source
+        var showcaseNote: String? = null
+        val showcaseOut = File(source.parentFile, source.name + ".single")
+        onProgress("Inspecting GLB scene…")
+        val showcaseSummary = GlbShowcaseConverter.convertIfShowcase(source, showcaseOut)
+        if (showcaseSummary != null && showcaseOut.isFile) {
+            val validShowcase = runCatching {
+                GlbValidator.validate(showcaseOut)
+                true
+            }.getOrDefault(false)
+            if (validShowcase) {
+                source.delete()
+                working = showcaseOut
+                showcaseNote = "split ${showcaseSummary.sourceSkins}-figure showcase into 1 figure with ${showcaseSummary.clipCount} clips"
+            } else {
+                showcaseOut.delete()
+            }
+        } else {
+            showcaseOut.delete()
+        }
+
+        val images = GlbTextureBudget.inspect(working) ?: return Result(working, showcaseNote)
         val plan = GlbTextureBudget.plan(images, budgetBytes)
-        if (!plan.needsRewrite) return Result(source, null)
+        if (!plan.needsRewrite) return Result(working, showcaseNote)
 
         val megabyte = 1024L * 1024L
         onProgress("Reducing ${plan.divisors.size} textures: they need ${plan.decodedBefore / megabyte} MB decoded…")
-        val target = File(source.parentFile, source.name + ".fit")
+        val target = File(working.parentFile, working.name + ".fit")
         val rewritten = try {
-            GlbTextureBudget.rewrite(source, target, plan, scaler) && target.isFile && run {
+            GlbTextureBudget.rewrite(working, target, plan, scaler) && target.isFile && run {
                 GlbValidator.validate(target)
                 true
             }
@@ -40,18 +62,17 @@ internal object ImportedGlbPreparation {
         }
         if (!rewritten) {
             target.delete()
-            return Result(
-                source,
-                "its textures need ${plan.decodedBefore / megabyte} MB decoded and could not be reduced"
-            )
+            val texWarn = "its textures need ${plan.decodedBefore / megabyte} MB decoded and could not be reduced"
+            return Result(working, listOfNotNull(showcaseNote, texWarn).joinToString("; "))
         }
         // Report what the rewritten file really holds, not what was planned.
         val after = GlbTextureBudget.inspect(target)?.sumOf { it.decodedBytes } ?: plan.decodedAfter
-        source.delete()
+        working.delete()
+        val texNote = "${plan.divisors.size} of ${plan.images.size} textures reduced to at most ${plan.sideLimit} pixels a side " +
+            "(${plan.decodedBefore / megabyte} MB decoded before, ${after / megabyte} MB after)"
         return Result(
             target,
-            "${plan.divisors.size} of ${plan.images.size} textures reduced to at most ${plan.sideLimit} pixels a side " +
-                "(${plan.decodedBefore / megabyte} MB decoded before, ${after / megabyte} MB after)"
+            listOfNotNull(showcaseNote, texNote).joinToString("; ")
         )
     }
 }
