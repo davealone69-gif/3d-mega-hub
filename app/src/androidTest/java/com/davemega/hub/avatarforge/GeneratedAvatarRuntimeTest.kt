@@ -21,6 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.davemega.hub.MainActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -72,6 +73,11 @@ private data class CaptureResult(
 
 @RunWith(AndroidJUnit4::class)
 class GeneratedAvatarRuntimeTest {
+    @Before
+    fun enableDiagnosticDownloadsForRuntimeVerification() {
+        DiagnosticDownloads.instrumentationExportEnabled = true
+    }
+
     private fun diagnosticsDir(context: android.content.Context): File =
         File(context.filesDir, "avatarforge-diagnostics").apply {
             check(mkdirs() || isDirectory) {

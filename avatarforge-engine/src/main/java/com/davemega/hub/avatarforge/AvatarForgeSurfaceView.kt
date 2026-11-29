@@ -1227,7 +1227,7 @@ class AvatarForgeSurfaceView(
             }
         }.onFailure { Log.e(TAG, "Could not save renderer telemetry to app files", it) }
         runCatching {
-            DiagnosticDownloads.save(context, TELEMETRY_FILE, "application/json") { output ->
+            DiagnosticDownloads.saveIfEnabled(context, TELEMETRY_FILE, "application/json") { output ->
                 output.write(text.toByteArray(Charsets.UTF_8))
             }
         }.onFailure { Log.e(TAG, "Could not save renderer telemetry to Downloads", it) }
@@ -1325,23 +1325,35 @@ class AvatarForgeSurfaceView(
             /* Latest measured snapshot (at most about one second old); null before the first frame. */
             .put("telemetry", latestTelemetry?.toJson() ?: org.json.JSONObject.NULL)
         runCatching {
-            val uri = DiagnosticDownloads.save(
-                context,
-                "renderer_diagnostics.json",
-                "application/json"
-            ) { output ->
-                output.write(report.toString(2).toByteArray(Charsets.UTF_8))
+            context.getExternalFilesDir(null)?.let { directory ->
+                File(directory, "renderer_diagnostics.json").writeText(report.toString(2), Charsets.UTF_8)
             }
+        }
+        if (DiagnosticDownloads.shouldExportToDownloads(context)) {
+            runCatching {
+                val uri = DiagnosticDownloads.save(
+                    context,
+                    "renderer_diagnostics.json",
+                    "application/json"
+                ) { output ->
+                    output.write(report.toString(2).toByteArray(Charsets.UTF_8))
+                }
+                preferences.edit()
+                    .putString("downloads_report_uri", uri.toString())
+                    .remove("downloads_report_error")
+                    .commit()
+                Log.i(TAG, "Diagnostic report saved: $uri")
+            }.onFailure { failure ->
+                preferences.edit()
+                    .putString("downloads_report_error", failure.message ?: failure.javaClass.simpleName)
+                    .commit()
+                Log.e(TAG, "Could not save diagnostic report to Downloads", failure)
+            }
+        } else {
             preferences.edit()
-                .putString("downloads_report_uri", uri.toString())
+                .remove("downloads_report_uri")
                 .remove("downloads_report_error")
                 .commit()
-            Log.i(TAG, "Diagnostic report saved: $uri")
-        }.onFailure { failure ->
-            preferences.edit()
-                .putString("downloads_report_error", failure.message ?: failure.javaClass.simpleName)
-                .commit()
-            Log.e(TAG, "Could not save diagnostic report to Downloads", failure)
         }
     }
 
@@ -1486,7 +1498,8 @@ class AvatarForgeSurfaceView(
                             recycleBitmap()
                             pixelCopyComplete.set(true)
                             val screenshot = if (saved) outputFile!!.absolutePath else "UNAVAILABLE"
-                            val downloadsScreenshotUri = if (saved) runCatching {
+                            val exportToDownloads = DiagnosticDownloads.shouldExportToDownloads(context)
+                            val downloadsScreenshotUri = if (saved && exportToDownloads) runCatching {
                                 DiagnosticDownloads.save(context, outputName, "image/png") { output ->
                                     outputFile!!.inputStream().buffered().use { it.copyTo(output) }
                                 }
@@ -1496,8 +1509,11 @@ class AvatarForgeSurfaceView(
                             context.getSharedPreferences(SMOKE_PREFS, Context.MODE_PRIVATE).edit()
                                 .putString("downloads_screenshot_uri", downloadsScreenshotUri?.toString())
                                 .commit()
-                            val downloadsLabel = downloadsScreenshotUri?.let { "; saved to ${DiagnosticDownloads.locationLabel()}/$outputName" }
-                                ?: "; Downloads screenshot export failed (see renderer_diagnostics.json)"
+                            val downloadsLabel = when {
+                                downloadsScreenshotUri != null -> "; saved to ${DiagnosticDownloads.locationLabel()}/$outputName"
+                                exportToDownloads -> "; Downloads screenshot export failed (see renderer_diagnostics.json)"
+                                else -> ""
+                            }
                             val message = if (passed) {
                                 "REAL + VERIFIED: PixelCopy saw $visiblePixels geometry pixels (background RGB=$backgroundRed,$backgroundGreen,$backgroundBlue) after $presentedFrames successful EGL swaps; screenshot=$screenshot$downloadsLabel"
                             } else {

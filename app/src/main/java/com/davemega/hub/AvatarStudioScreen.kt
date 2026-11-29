@@ -69,6 +69,7 @@ import com.davemega.hub.avatarforge.AvatarRegionNames
 import com.davemega.hub.avatarforge.AvatarSpec
 import com.davemega.hub.avatarforge.Build
 import com.davemega.hub.avatarforge.CameraPreset
+import com.davemega.hub.avatarforge.DiagnosticDownloads
 import com.davemega.hub.avatarforge.EvidenceIdentity
 import com.davemega.hub.avatarforge.HairStyle
 import com.davemega.hub.avatarforge.LightingPreset
@@ -126,6 +127,21 @@ fun AvatarStudioScreen(
 
     var pixelDiagnosticPath by remember { mutableStateOf<String?>(null) }
     var diagnosticScreenshot by remember { mutableStateOf<File?>(null) }
+    var exportReportsToDownloads by remember {
+        mutableStateOf(DiagnosticDownloads.isUserDownloadsExportEnabled(context))
+    }
+    var reportsCleanupStatus by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        if (!DiagnosticDownloads.instrumentationExportEnabled) {
+            val cleaned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                DiagnosticDownloads.autoCleanOnStartup(context)
+            }
+            if (cleaned > 0) {
+                diagnosticScreenshot = null
+                reportsCleanupStatus = "Auto-deleted $cleaned old diagnostic report file(s)."
+            }
+        }
+    }
     var remoteGlbUrl by remember { mutableStateOf("") }
     var generationPrompt by remember {
         mutableStateOf("Adult woman, athletic build, 175 cm tall, swept purple undercut hair, black jacket and jeans")
@@ -595,10 +611,15 @@ fun AvatarStudioScreen(
                 .border(1.dp, palette.border, stageShape)
                 .padding(4.dp)
         ) {
-            key(avatarUri, useFilamentAnimationPreview) {
+            key(avatarUri, useFilamentAnimationPreview, exportReportsToDownloads) {
                 if (importedFile != null && !useFilamentAnimationPreview) {
                     val viewportActive = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
                     val isDiagnosticSession = pixelDiagnosticPath != null && importedFile.absolutePath == pixelDiagnosticPath
+                    val shouldVerifyPixels = isDebuggable && (
+                        isDiagnosticSession ||
+                            DiagnosticDownloads.instrumentationExportEnabled ||
+                            exportReportsToDownloads
+                        )
                     DisposableEffect(Unit) {
                         onDispose {
                             viewportActive.set(false)
@@ -611,7 +632,7 @@ fun AvatarStudioScreen(
                             AvatarForgeSurfaceView(
                                 context = viewContext,
                                 glbFile = importedFile,
-                                verifyVisiblePixels = isDebuggable,
+                                verifyVisiblePixels = shouldVerifyPixels,
                                 preferVulkan = false,
                                 allowLiveRig = !isDiagnosticSession,
                                 onCapabilities = { joints, shapes, isLive ->
@@ -1361,6 +1382,81 @@ fun AvatarStudioScreen(
                     onClick = { shareAppFile(screenshot, "image/png", "Share diagnostic capture") },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Share Diagnostic Capture") }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.bgCard)
+                    .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "RENDER REPORTS & DOWNLOADS CLEANUP",
+                    color = palette.textPrimary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (exportReportsToDownloads)
+                        "Opt-in enabled: saving reports inside Downloads/${DiagnosticDownloads.DIRECTORY_NAME}/ (auto-expires after 24h)."
+                    else
+                        "Downloads stays clean: render reports are NOT saved to Downloads and old reports auto-delete on launch.",
+                    color = palette.textMuted,
+                    fontSize = 10.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CreatorChip(
+                        label = "Auto-Delete / Keep Downloads Clean",
+                        selected = !exportReportsToDownloads,
+                        enabled = controlsEnabled
+                    ) {
+                        exportReportsToDownloads = false
+                        scope.launch {
+                            val removed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                DiagnosticDownloads.setUserDownloadsExportEnabled(context, false)
+                                DiagnosticDownloads.deleteAllReports(context)
+                            }
+                            diagnosticScreenshot = null
+                            reportsCleanupStatus = "Downloads export OFF · Deleted $removed saved report file(s)."
+                        }
+                    }
+                    CreatorChip(
+                        label = "Save to Downloads/${DiagnosticDownloads.DIRECTORY_NAME}/",
+                        selected = exportReportsToDownloads,
+                        enabled = controlsEnabled
+                    ) {
+                        exportReportsToDownloads = true
+                        DiagnosticDownloads.setUserDownloadsExportEnabled(context, true)
+                        reportsCleanupStatus = "Saving future reports inside Downloads/${DiagnosticDownloads.DIRECTORY_NAME}/."
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            val removed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                DiagnosticDownloads.deleteAllReports(context)
+                            }
+                            diagnosticScreenshot = null
+                            reportsCleanupStatus = if (removed > 0) {
+                                "Deleted $removed report file(s) from Downloads/${DiagnosticDownloads.DIRECTORY_NAME}/ and app cache."
+                            } else {
+                                "No app-owned render reports left to delete. (Tip: to wipe older builds' reports in one go, open My Files → Internal storage → Download → delete folder \"3D Mega Hub Diagnostics\".)"
+                            }
+                        }
+                    },
+                    enabled = controlsEnabled,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Delete All Diagnostic Reports", fontSize = 11.sp)
+                }
+                if (reportsCleanupStatus.isNotBlank()) {
+                    Text(reportsCleanupStatus, color = palette.accent, fontSize = 10.sp)
+                }
             }
         }
     }

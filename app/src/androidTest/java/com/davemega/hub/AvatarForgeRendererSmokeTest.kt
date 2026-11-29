@@ -21,6 +21,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.davemega.hub.avatarforge.AvatarForgeRendererRuntime
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
+import com.davemega.hub.avatarforge.DiagnosticDownloads
 import com.davemega.hub.avatarforge.RendererTelemetry
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -32,11 +33,16 @@ import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AvatarForgeRendererSmokeTest {
+    @Before
+    fun enableDiagnosticDownloadsForSmokeVerification() {
+        DiagnosticDownloads.instrumentationExportEnabled = true
+    }
     /**
      * Every test hands the next one an idle GPU. A viewport left open keeps drawing; with a
      * million-triangle avatar on a software-rendered emulator that is several seconds of GPU time
