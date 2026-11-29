@@ -49,6 +49,10 @@ const Case kCases[] = {
     {"man in a long coat", OUTFIT, AF_OUTFIT_COAT, "coat"},
     {"woman in a bikini", OUTFIT, AF_OUTFIT_SWIMWEAR, "swimwear"},
     {"man in swimwear", OUTFIT, AF_OUTFIT_SWIMWEAR, "swimwear"},
+    {"woman in a gothic corset", OUTFIT, AF_OUTFIT_CORSET, "corset"},
+    {"woman in a biker outfit", OUTFIT, AF_OUTFIT_BIKER_GOTH, "biker goth"},
+    {"warrior in hellknight armour", OUTFIT, AF_OUTFIT_HELLKNIGHT, "hellknight"},
+    {"cyborg warrior", OUTFIT, AF_OUTFIT_CYBORG, "cyborg"},
     /* Footwear. */
     {"woman in a t-shirt wearing sneakers", FOOTWEAR, AF_FOOTWEAR_SNEAKER, "sneaker"},
     {"woman in a coat wearing boots", FOOTWEAR, AF_FOOTWEAR_BOOT, "boot"},

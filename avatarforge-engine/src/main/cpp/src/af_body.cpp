@@ -766,8 +766,10 @@ bool buildBodyMesh(const BodyField& field, const BodyBuildOptions& optionsIn,
      * Declaring the two volumes overtly makes the result geometry-independent.
      */
     std::vector<DetailRegion> micro;
-    micro.push_back({Vec3(0.0f, m.mouthY, m.head.centreZ - m.head.rz * 0.35f),
-                     Vec3(m.mouthWidth * 0.80f, m.lipWidth * 0.58f, m.head.rz * 0.62f)});
+    micro.push_back({field.mouthCentre() + Vec3(0.0f, 0.0f, m.head.rz * 0.25f),
+                     Vec3(m.mouthWidth * 0.85f, m.lipWidth * 0.65f, m.head.rz * 0.50f)});
+    micro.push_back({field.noseTip() + Vec3(0.0f, 0.0f, m.head.rz * 0.18f),
+                     Vec3(m.head.rx * 0.34f, (m.y.eyeY - m.mouthY) * 0.65f, m.head.rz * 0.36f)});
     for (int side : {-1, 1}) {
         const Vec3 e = field.eyeCentre(side);
         micro.push_back({e, Vec3(m.eyeRadius * 2.3f, m.eyeRadius * 2.3f, m.eyeRadius * 2.3f)});
@@ -809,19 +811,18 @@ bool buildBodyMesh(const BodyField& field, const BodyBuildOptions& optionsIn,
         const int nthreads = maxi(1, threads);
         parallelFor(static_cast<int>(triCount), nthreads, [&](int t0i, int t1i) {
             for (int t = t0i; t < t1i; ++t) {
-                const Vec3 c = (mesh.positions[mesh.indices[t * 3]] + mesh.positions[mesh.indices[t * 3 + 1]] +
-                                mesh.positions[mesh.indices[t * 3 + 2]]) / 3.0f;
-                const int r = mesh.regions[mesh.indices[t * 3]];
-                /* Two refinement criteria:
-                   (a) facial and small hard-edged features (eyes, lips, teeth, tongue, nails)
-                       always get the fine lattice, because they are below the coarse spacing;
-                   (b) everywhere else, refine only where the surface actually deviates from flat
-                       at the current spacing - measured by projecting the centroid onto the true
-                       isosurface and comparing. A smooth cheek or a flat torso closes without
-                       refining, a nostril, finger or ear refines at once. */
-                /* First pass: refine every surface triangle in the trunk/limb bounds.
-                   Later passes remain selective and are reserved for the head, hands and feet. */
-                bool want = alwaysFine(r) || (options.refineBody && round == 0 && inBodyCore(c));
+                const uint32_t i0 = mesh.indices[t * 3];
+                const uint32_t i1 = mesh.indices[t * 3 + 1];
+                const uint32_t i2 = mesh.indices[t * 3 + 2];
+                const Vec3 c = (mesh.positions[i0] + mesh.positions[i1] + mesh.positions[i2]) / 3.0f;
+                const int r = mesh.regions[i0];
+                const int r1 = mesh.regions[i1];
+                const int r2 = mesh.regions[i2];
+                const bool regionBorder = (r != r1 || r != r2);
+                /* Refine facial/fine features, first-round body core, and material/garment borders
+                   so necklines, straps, hems, bikini/corset contours and hairlines subdivide to
+                   2 mm instead of stair-stepping on the 4 mm trunk lattice. */
+                bool want = alwaysFine(r) || regionBorder || (options.refineBody && round == 0 && inBodyCore(c));
                 if (!want && inDetailRegion(c)) {
                     const Vec3 projected = projectToSurface(unionField, c, cell * 0.35f, cell * 0.5f, 2);
                     const float deviation = (projected - c).length();

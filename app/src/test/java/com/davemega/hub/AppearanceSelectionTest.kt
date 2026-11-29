@@ -198,5 +198,20 @@ class AppearanceSelectionTest {
         assertEquals(matrix.selection.cyberware, decoded.cyberware)
         assertEquals(matrix.selection.scars, decoded.scars)
         assertEquals(matrix.selection.avatarId(), decoded.avatarId())
+
+        // 5) Signature archetypes (Gothic Corset, Biker Goth, Hellknight, Cyborg Synth) round-trip cleanly
+        val presetIds = StudioPresets.builtIn.map { it.id }.toSet()
+        assertTrue(presetIds.containsAll(setOf("gothic_corset", "biker_goth", "hellknight", "cyborg_synth", "crimson_gown")))
+        for (preset in StudioPresets.builtIn) {
+            val spec = preset.selection.toSpec().requireGeneratable()
+            assertEquals(preset.selection.outfit, spec.outfit)
+            assertTrue(spec.prompt.length <= 500)
+            val roundTripped = AppearanceSelection.fromJsonString(preset.selection.toJsonString())!!
+            assertEquals(preset.selection.outfit, roundTripped.outfit)
+        }
+        assertEquals(11, Outfit.CORSET.value)
+        assertEquals(12, Outfit.BIKER_GOTH.value)
+        assertEquals(13, Outfit.HELLKNIGHT.value)
+        assertEquals(14, Outfit.CYBORG.value)
     }
 }

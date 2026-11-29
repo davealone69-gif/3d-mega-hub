@@ -64,7 +64,19 @@ enum class Outfit(val value: Int) {
     ARMOR_LEATHER(6), SPACESUIT(7), ATHLETIC(8), COAT(9),
 
     /** A two-piece: bandeau top and briefs; trunks on a male body. */
-    SWIMWEAR(10);
+    SWIMWEAR(10),
+
+    /** Boned satin gothic corset, lace trim, choker, and sheer thigh-high stockings. */
+    CORSET(11),
+
+    /** Cropped studded biker leather jacket, choker, bracers, and dark fitted jeans. */
+    BIKER_GOTH(12),
+
+    /** Forged obsidian plate armour with swept gothic pauldrons and blood-crimson filigree. */
+    HELLKNIGHT(13),
+
+    /** Synthetic cybernetic chassis with glowing thoracic arc core and dorsal exo-spine. */
+    CYBORG(14);
 
     companion object {
         fun of(value: Int) = entries.firstOrNull { it.value == value } ?: NONE

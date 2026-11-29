@@ -15,8 +15,9 @@
 
 namespace af {
 
-/** Number of distinct strand-card texture strips packed side-by-side in the hair card UV tile. */
-constexpr int kHairCardVariants = 4;
+/** Number of distinct strand-card texture strips packed side-by-side in the hair card UV tile
+    (0..2 = lush scalp locks, 3 = wispy baby-hair flyaways, 4 = dark espresso brow/lash fibres). */
+constexpr int kHairCardVariants = 5;
 
 struct HairCardReport {
     int cardCount = 0;

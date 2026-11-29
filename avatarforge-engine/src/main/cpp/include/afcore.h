@@ -126,7 +126,11 @@ typedef enum af_outfit {
     AF_OUTFIT_SPACESUIT = 7,
     AF_OUTFIT_ATHLETIC = 8,
     AF_OUTFIT_COAT = 9,
-    AF_OUTFIT_SWIMWEAR = 10    /* two-piece: bandeau top and briefs; trunks on a male body       */
+    AF_OUTFIT_SWIMWEAR = 10,   /* two-piece: bandeau top and briefs; trunks on a male body       */
+    AF_OUTFIT_CORSET = 11,     /* gothic boned sweetheart corset + mini-skirt & thigh stockings  */
+    AF_OUTFIT_BIKER_GOTH = 12, /* studded leather biker jacket + fitted top + leather trousers   */
+    AF_OUTFIT_HELLKNIGHT = 13, /* dark obsidian plate cuirass + spiked pauldrons + crimson trim  */
+    AF_OUTFIT_CYBORG = 14      /* cybernetic titanium-carbon exosuit + glowing thoracic core     */
 } af_outfit;
 
 typedef enum af_footwear { AF_FOOTWEAR_NONE = 0, AF_FOOTWEAR_SNEAKER = 1, AF_FOOTWEAR_BOOT = 2,

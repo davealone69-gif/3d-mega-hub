@@ -315,9 +315,8 @@ BodyMetrics Anatomy::solve(const af_spec& spec) {
     m.eyeSeparation = m.head.rx * (female ? 0.795f : 0.805f);
     m.eyeRadius   = m.head.rx * 0.156f;
     m.irisRadius  = m.eyeRadius * 0.495f;
-    /* The line between the lips lies 0.39 of the way from the chin up to the eyes: about a third
-       of the lower face is above it (nose to mouth) and two thirds below (mouth to chin). */
-    m.mouthY      = lerpf(m.y.chinY, m.y.eyeY, 0.40f);
+    /* Balanced classical facial thirds: compact philtrum and generous rounded chin height. */
+    m.mouthY      = lerpf(m.y.chinY, m.y.eyeY, female ? 0.465f : 0.440f);
     m.eyeZ        = -m.head.rz * 0.825f;  /* eyeball centres seated inside the bony orbit beneath the brow */
     m.mouthWidth  = m.lipWidth * 1.12f;   /* mouth corners extend slightly past vermilion */
     m.bustSep     = m.bustSeg.rx * 0.62f; /* breast centres inside the bust seg*/
@@ -325,11 +324,11 @@ BodyMetrics Anatomy::solve(const af_spec& spec) {
     /* ---------- limbs --------------------------------------------------------------- */
     const float upperArmR = circ.bicep / (2.0f * kPi) * 0.92f;
     m.upperArmR = upperArmR;
-    m.elbowR    = upperArmR * 0.85f;
+    m.elbowR    = upperArmR * 0.87f;
     const float forearmR = circ.forearm / (2.0f * kPi) * 0.94f;
     m.forearmR  = forearmR;
     m.wristR    = maxf(circ.wrist / (2.0f * kPi) * 0.96f, 0.0205f);
-    m.deltoidR  = upperArmR * (female ? 1.24f : 1.30f);
+    m.deltoidR  = upperArmR * (female ? 1.12f : 1.28f);
     /* Sex-differentiated metacarpal hand breadth & thickness (ANSUR II / Greiner 1991:
        female ~75.5 x 23.5 mm at 1.70 m; male ~87.5 x 28.0 mm at 1.80 m). */
     m.palmWidth = m.handLength * (female ? 0.418f : 0.445f);
@@ -394,8 +393,8 @@ BodyMetrics Anatomy::solve(const af_spec& spec) {
     m.gastrocBulge        = maxf(0.0f, m.calfRx    * (0.20f * muscleExcess));
     m.tibialisBulge       = maxf(0.0f, m.calfRx    * (0.09f * muscleExcess));
     m.pecBulge            = maxf(0.0f, m.chest.rz  * (0.10f * muscleExcess + (female ? 0.0f : 0.06f)));
-    m.trapeziusBulge      = maxf(0.0f, m.neck.rx   * (0.55f * muscleExcess + 0.35f));
-    m.latBulge            = maxf(0.0f, m.chest.rx  * (0.12f * muscleExcess));
+    m.trapeziusBulge      = maxf(0.0f, m.neck.rx   * ((female ? 0.30f : 0.52f) * muscleExcess + (female ? 0.14f : 0.28f)));
+    m.latBulge            = maxf(0.0f, m.chest.rx  * (0.10f * muscleExcess));
     m.abDepth             = maxf(0.0f, m.waist.rz  * (0.06f * muscleExcess));
     m.obliqueBulge        = maxf(0.0f, m.waist.rx  * (0.05f * muscleExcess));
     m.gluteBulge          = m.hip.rz * maxf(0.04f, 0.16f + 0.10f * clampf(fatExcess, -0.5f, 1.0f) + (female ? 0.06f : 0.0f)

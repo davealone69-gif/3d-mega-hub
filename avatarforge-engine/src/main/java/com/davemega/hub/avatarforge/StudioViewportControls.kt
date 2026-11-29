@@ -160,6 +160,10 @@ data class AvatarCustomizationState(
             Outfit.ATHLETIC -> "athletic wear"
             Outfit.COAT -> "long coat"
             Outfit.SWIMWEAR -> "swimwear"
+            Outfit.CORSET -> "gothic corset"
+            Outfit.BIKER_GOTH -> "biker goth leather"
+            Outfit.HELLKNIGHT -> "hellknight obsidian plate"
+            Outfit.CYBORG -> "cyborg exosuit"
         }
         parts += sexWord
         parts += buildWord
@@ -175,10 +179,10 @@ data class AvatarCustomizationState(
         val prompt = buildPrompt()
         val clampedMelanin = skinMelanin.coerceIn(0.05f, 0.95f)
         val footwear = when (outfit) {
-            Outfit.ARMOR_PLATE -> Footwear.SABATON
-            Outfit.ARMOR_LEATHER, Outfit.SPACESUIT, Outfit.COAT -> Footwear.BOOT
+            Outfit.ARMOR_PLATE, Outfit.HELLKNIGHT -> Footwear.SABATON
+            Outfit.ARMOR_LEATHER, Outfit.SPACESUIT, Outfit.COAT, Outfit.BIKER_GOTH, Outfit.CYBORG -> Footwear.BOOT
             Outfit.TSHIRT, Outfit.JEANS_JACKET, Outfit.ATHLETIC -> Footwear.SNEAKER
-            Outfit.DRESS -> Footwear.HEEL
+            Outfit.DRESS, Outfit.CORSET -> Footwear.HEEL
             Outfit.SUIT -> Footwear.BOOT
             Outfit.NONE, Outfit.SWIMWEAR -> Footwear.NONE
         }
@@ -197,10 +201,14 @@ data class AvatarCustomizationState(
 
     companion object {
         val SELECTABLE_OUTFITS = listOf(
-            Outfit.TSHIRT,
-            Outfit.JEANS_JACKET,
+            Outfit.CORSET,
+            Outfit.BIKER_GOTH,
+            Outfit.HELLKNIGHT,
+            Outfit.CYBORG,
             Outfit.DRESS,
+            Outfit.JEANS_JACKET,
             Outfit.SUIT,
+            Outfit.TSHIRT,
             Outfit.ATHLETIC,
             Outfit.SWIMWEAR,
             Outfit.COAT,
@@ -239,6 +247,10 @@ data class AvatarCustomizationState(
             Outfit.ATHLETIC -> "Athletic"
             Outfit.COAT -> "Coat"
             Outfit.SWIMWEAR -> "Swimwear"
+            Outfit.CORSET -> "Gothic Corset"
+            Outfit.BIKER_GOTH -> "Biker Goth"
+            Outfit.HELLKNIGHT -> "Hellknight"
+            Outfit.CYBORG -> "Cyborg Synth"
         }
 
         fun displayName(build: Build): String = when (build) {

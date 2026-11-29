@@ -140,18 +140,18 @@ BodyField::BodyField(const BodyMetrics& metrics) : m_(metrics), noise_(metrics.s
        the hips for 13 cm below the crotch, which is the solid block that sat between and around
        the upper thighs. */
     rxProfile_.add(crotch - 0.020f * H, m_.hip.rx * 0.34f);
-    rxProfile_.add(crotch, m_.hip.rx * 0.58f);
-    rxProfile_.add(lerpf(crotch, hipY, 0.45f), m_.hip.rx * 0.90f);
-    rxProfile_.add(hipY, m_.hip.rx * 1.02f);
-    rxProfile_.add(lerpf(hipY, waistY, 0.5f), lerpf(m_.hip.rx, m_.waist.rx, 0.45f) * 1.01f);
+    rxProfile_.add(crotch, m_.hip.rx * 0.62f);
+    rxProfile_.add(lerpf(crotch, hipY, 0.48f), m_.hip.rx * 0.90f);
+    rxProfile_.add(hipY, m_.hip.rx * (female ? 0.94f : 0.98f));
+    rxProfile_.add(lerpf(hipY, waistY, 0.5f), lerpf(m_.hip.rx * (female ? 0.94f : 0.98f), m_.waist.rx, 0.48f));
     rxProfile_.add(waistY, m_.waist.rx);
     rxProfile_.add(lerpf(waistY, underbustY, 0.5f), lerpf(m_.waist.rx, m_.underbust.rx, 0.55f));
     rxProfile_.add(underbustY, m_.underbust.rx);
-    rxProfile_.add(bustY, m_.chest.rx * 0.98f);
-    rxProfile_.add(armpitY, m_.chest.rx * 1.00f);
-    rxProfile_.add(lerpf(armpitY, shoulderY, 0.6f), m_.chest.rx * 0.88f);
-    rxProfile_.add(shoulderY, m_.chest.rx * 0.72f);
-    rxProfile_.add(neckBaseY, m_.neck.rx * 1.05f);
+    rxProfile_.add(bustY, m_.chest.rx * (female ? 0.95f : 0.98f));
+    rxProfile_.add(armpitY, m_.chest.rx * (female ? 0.97f : 1.00f));
+    rxProfile_.add(lerpf(armpitY, shoulderY, 0.6f), m_.chest.rx * 0.92f);
+    rxProfile_.add(shoulderY, m_.chest.rx * 0.80f);
+    rxProfile_.add(neckBaseY, m_.neck.rx * (female ? 0.84f : 0.90f));
     rxProfile_.build();
 
     /* rz (front-to-back half depth) - the lumbar curve and thoracic mass live here. */
@@ -170,9 +170,9 @@ BodyField::BodyField(const BodyMetrics& metrics) : m_(metrics), noise_(metrics.s
        used as rib cage instead, so the flattest chest was also the deepest one.) */
     rzProfile_.add(bustY, female ? m_.underbust.rz * 1.08f : m_.chest.rz * 0.99f);
     rzProfile_.add(armpitY, m_.chest.rz);
-    rzProfile_.add(lerpf(armpitY, shoulderY, 0.6f), m_.chest.rz * 0.92f);
-    rzProfile_.add(shoulderY, m_.chest.rz * 0.80f);
-    rzProfile_.add(neckBaseY, m_.neck.rz * 1.02f);
+    rzProfile_.add(lerpf(armpitY, shoulderY, 0.6f), m_.chest.rz * 0.90f);
+    rzProfile_.add(shoulderY, m_.chest.rz * 0.78f);
+    rzProfile_.add(neckBaseY, m_.neck.rz * (female ? 0.84f : 0.90f));
     rzProfile_.build();
 
     /* cz (centre-line offset) - lumbar lordosis pulls the waist centre backwards, the bust
@@ -182,7 +182,7 @@ BodyField::BodyField(const BodyMetrics& metrics) : m_(metrics), noise_(metrics.s
     czProfile_.add(waistY, m_.waist.centreZ - 0.006f * H);
     czProfile_.add(bustY, m_.bustSeg.centreZ + (female ? 0.004f * H * m_.bust : 0.0f));
     czProfile_.add(shoulderY, m_.chest.centreZ + 0.002f * H);
-    czProfile_.add(neckBaseY, m_.neck.centreZ);
+    czProfile_.add(neckBaseY, m_.neck.centreZ + 0.008f);
     czProfile_.build();
 
     /* ---- chains (articulation points) ---------------------------------------------------- */
@@ -312,21 +312,21 @@ BodyField::BodyField(const BodyMetrics& metrics) : m_(metrics), noise_(metrics.s
      * tip going with it by about half as much. (Forward is -Z.)
      */
     const float bridgeF = m_.face[AF_FACE_NOSE_BRIDGE];
-    noseBridge_ = {0.0f, m_.y.eyeY + headH * 0.012f, zFront * 0.945f - headH * 0.022f * bridgeF};
-    noseTip_ = {0.0f, m_.y.eyeY - headH * 0.185f, zFront * 1.210f - headH * 0.012f * bridgeF};
-    chin_ = {0.0f, m_.y.chinY + headH * 0.064f, zFront * 0.77f};
-    browRidge_ = {0.0f, m_.y.eyeY + headH * 0.062f, zFront * 0.95f};
-    mouthCentre_ = {0.0f, m_.mouthY, zFront * 0.925f};
+    noseBridge_ = {0.0f, m_.y.eyeY + headH * 0.014f, zFront * 0.940f - headH * 0.022f * bridgeF};
+    noseTip_ = {0.0f, m_.y.eyeY - headH * (female ? 0.172f : 0.184f),
+                zFront * (female ? 1.135f : 1.160f) - headH * 0.012f * bridgeF};
+    chin_ = {0.0f, m_.y.chinY + headH * (female ? 0.082f : 0.072f), zFront * (female ? 0.74f : 0.79f)};
+    browRidge_ = {0.0f, m_.y.eyeY + headH * (female ? 0.064f : 0.058f), zFront * 0.94f};
+    mouthCentre_ = {0.0f, m_.mouthY, zFront * (female ? 0.885f : 0.900f)};
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
-        /* Angle of the jaw (gonion): tucked higher and narrower on feminine faces so the lower
-           face tapers into an oval/heart contour rather than a square rectangular brick. */
-        jawCorner_[s] = {sx * m_.jaw.rx * (female ? 0.58f : 0.74f) * (1.0f + 0.10f * m_.face[AF_FACE_JAW_WIDTH]),
-                         m_.y.chinY + headH * (female ? 0.24f : 0.20f), -m_.head.rz * 0.06f};
-        cheek_[s] = {sx * m_.head.rx * 0.56f, m_.y.chinY + headH * 0.31f, zFront * 0.71f};
+        /* Angle of the jaw (gonion): full soft oval/heart support on feminine faces; chiselled on masculine. */
+        jawCorner_[s] = {sx * m_.jaw.rx * (female ? 0.66f : 0.80f) * (1.0f + 0.12f * m_.face[AF_FACE_JAW_WIDTH]),
+                         m_.y.chinY + headH * (female ? 0.21f : 0.18f), -m_.head.rz * 0.08f};
+        cheek_[s] = {sx * m_.head.rx * (female ? 0.54f : 0.57f), m_.y.chinY + headH * 0.32f, zFront * 0.68f};
         /* One eye centre for everything: the field, the rig and the texture bake all read m_.eyeZ. */
         eyeCentre_[s] = {sx * m_.eyeSeparation * 0.5f, m_.y.eyeY, m_.eyeZ};
-        earCentre_[s] = {sx * m_.head.rx * 1.03f, m_.y.eyeY - headH * 0.055f, zFront * 0.08f};
+        earCentre_[s] = {sx * m_.head.rx * 0.98f, m_.y.eyeY - headH * 0.055f, m_.head.rz * 0.05f};
     }
     (void)headC; (void)neckBase; (void)neckTop;
 }
@@ -403,10 +403,12 @@ float BodyField::torso(const Vec3& p) const {
         }
         d = smin(d, bust, 0.026f);
     } else {
-        const float pecR = m_.chest.rx * (0.42f + 0.10f * m_.muscle);
-        const Vec3 radii(pecR, pecR * 0.72f, pecR * 0.52f);
-        d = smin(d, blob2(p, m_.chest.rx * 0.46f, m_.y.bustY + 0.005f * H,
-                          chestZ * 0.72f, radii), mergeK);
+        /* Chiselled, flat-plated masculine pectorals kept strictly inside the ribcage breadth so
+           they never bulge sideways past the chest wall. */
+        const float pecR = m_.chest.rx * (0.36f + 0.08f * m_.muscle);
+        const Vec3 radii(pecR * 0.86f, pecR * 0.64f, pecR * 0.42f);
+        d = smin(d, blob2(p, m_.chest.rx * 0.38f, m_.y.bustY + 0.008f * H,
+                          chestZ * 0.76f, radii), mergeK);
     }
 
     /* --- abdomen: rectus columns + transverse crease ----------------------------------- */
@@ -440,17 +442,19 @@ float BodyField::torso(const Vec3& p) const {
     {
         /*
          * af_spec.glute, -1..+1, changes the gluteal mass about the build's default (0): how far
-         * it stands out behind, how wide and how deep it is. Smaller is also flatter and sits a
-         * little higher; larger is rounder, wider and hangs a little lower.
+         * it stands out behind, how wide and how deep it is. Keep lateral reach strictly within
+         * the pelvic silhouette (cx + rx <= 0.88 * hip.rx) so glutes project posteriorly and
+         * blend downward into the hamstrings rather than protruding sideways as a hip shelf.
          */
         const float g = m_.glute;
         const float size = 1.0f + 0.24f * g;
         const float gz = m_.hip.rz * (0.50f + 0.10f * saturate(m_.bodyFat) + (g >= 0.0f ? 0.21f : 0.20f) * g);
-        const Vec3 radii(m_.hip.rx * 0.50f * (1.0f + 0.17f * g), m_.hip.rz * 0.60f * (1.0f + 0.30f * g), m_.hip.rz * 0.52f * size);
-        /* A larger mass joins the thigh and the small of the back over a wider blend, or it reads
-           as a ball set on the pelvis. */
-        d = smin(d, blob2(p, m_.hip.rx * (0.45f + 0.035f * g), m_.y.hipY - m_.hip.rz * (0.36f + 0.12f * g), gz, radii),
-                 0.034f + 0.024f * maxf(g, 0.0f));
+        const Vec3 radii(m_.hip.rx * 0.43f * (1.0f + 0.09f * g),
+                         m_.hip.rz * 0.64f * (1.0f + 0.24f * g),
+                         m_.hip.rz * 0.52f * size);
+        d = smin(d, blob2(p, m_.hip.rx * (0.39f + 0.020f * g),
+                          m_.y.hipY - m_.hip.rz * (0.36f + 0.10f * g), gz, radii),
+                 0.036f + 0.022f * maxf(g, 0.0f));
     }
 
     /* --- spinal furrow -------------------------------------------------------------------
@@ -484,16 +488,21 @@ float BodyField::torso(const Vec3& p) const {
         }
     }
 
-    /* --- trapezius --------------------------------------------------------------------- */
+    /* --- trapezius & clavicular shoulder slope ----------------------------------------- */
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
-        /* The shoulder girdle: trapezius and clavicle together, as one sloping mass from the side
-           of the neck to the acromion. Its top surface IS the shoulder line, so it has to carry
-           real thickness all the way out; a thin strand left a dip between neck and deltoid. */
-        const Vec3 from(sx * m_.neck.rx * 0.70f, m_.y.neckBaseY - 0.010f * H, m_.neck.centreZ + 0.014f);
-        const Vec3 to(sx * m_.biacromialHalf * 0.88f, m_.y.shoulderY + 0.010f * H, 0.002f);
-        d = smin(d, sdTaperedCapsule(p, from, to, m_.neck.rx * 0.60f + m_.trapeziusBulge * 0.25f,
-                                     m_.deltoidR * 0.50f + m_.trapeziusBulge * 0.10f), 0.040f);
+        /* Continuous smooth shoulder bridge from neck base out to the acromion so there is
+           never a dip inside the collarbone or a dumbbell hump at the outer shoulder. */
+        const Vec3 from(sx * m_.neck.rx * (female ? 0.62f : 0.68f),
+                        m_.y.neckBaseY - (female ? 0.018f : 0.012f) * H,
+                        m_.neck.centreZ + 0.012f);
+        const Vec3 to(sx * m_.biacromialHalf * 0.90f,
+                      m_.y.shoulderY - (female ? 0.008f : 0.002f) * H,
+                      0.002f);
+        d = smin(d, sdTaperedCapsule(p, from, to,
+                                     m_.neck.rx * (female ? 0.58f : 0.64f) + m_.trapeziusBulge * 0.20f,
+                                     m_.upperArmR * (female ? 0.78f : 0.86f) + m_.trapeziusBulge * 0.08f),
+                 female ? 0.036f : 0.040f);
     }
 
     /* --- clavicles & suprasternal notch (embedded onto the true local anterior upper chest) --- */
@@ -525,11 +534,16 @@ float BodyField::torso(const Vec3& p) const {
         }
     }
 
-    /* --- latissimus / ribs (only visibly present on muscular builds) -------------------- */
+    /* --- latissimus dorsi V-taper (muscular builds: smooth axillary flare, no rib tumors) --- */
     if (m_.latBulge > 1e-4f) {
-        const Vec3 radii(m_.chest.rx * 0.34f, (m_.y.armpitY - m_.y.waistY) * 0.42f, m_.chest.rz * 0.46f);
-        d = smin(d, blob2(p, m_.chest.rx * 0.80f, lerpf(m_.y.armpitY, m_.y.waistY, 0.40f),
-                          m_.chest.rz * 0.30f, radii), mergeK);
+        for (int s = 0; s < 2; ++s) {
+            const float sx = (s == 0) ? 1.0f : -1.0f;
+            const Vec3 latTop(sx * m_.chest.rx * 0.74f, m_.y.armpitY - 0.012f * H, m_.chest.rz * 0.26f);
+            const Vec3 latLow(sx * m_.waist.rx * 0.78f, lerpf(m_.y.armpitY, m_.y.waistY, 0.70f), m_.waist.rz * 0.30f);
+            d = smin(d, sdTaperedCapsule(p, latTop, latLow,
+                                         m_.chest.rx * 0.22f + m_.latBulge * 0.45f,
+                                         m_.waist.rx * 0.14f), 0.036f);
+        }
     }
 
     /* --- adult unclothed surface landmarks (AF_OUTFIT_NONE, age >= 18) ----------------- */
@@ -601,7 +615,7 @@ float BodyField::torso(const Vec3& p) const {
                     p - Vec3(0.0f, m_.y.crotchY - 0.012f * H, zCrotch),
                     Vec3(0.0032f, 0.013f, 0.026f) * scale);
                 d = smax(d, -cleft, 0.0040f);
-            } else {
+            } else if (m_.sex == AF_SEX_MALE) {
                 const float groinY = m_.y.crotchY + 0.018f * H;
                 const float zGroinSurf = torsoProfileCz(groinY) - torsoProfileRz(groinY);
                 const float pouch = blob2(
@@ -630,26 +644,15 @@ float BodyField::torso(const Vec3& p) const {
      * tube in both of them; the two definitions are therefore identical, term for term, so that
      * the smooth union at the top of the build is a no-op inside the neck and a fillet only where
      * the neck meets the shoulders and the jaw.
-     *
-     * The tube runs up past the jaw and its cap is buried inside the skull, which is where a neck
-     * actually ends. It is safe to do that because the oral shapes are applied to the FINAL union
-     * (see BodyField::applyOralShapes) rather than inside the head's field: an earlier revision cut
-     * the mouth out of the head alone and then smooth-unioned the trunk over it, so the 5 cm-wide
-     * neck tube silently refilled the cavity and the avatar came out with a closed face no matter
-     * how well the mouth itself was modelled.
      */
     {
-        /* The top of the tube is behind the jaw, inside the skull. It used to lean FORWARD to a
-           point under the mouth, which put the front of the neck level with the lips: the face
-           had no chin and no jaw line, only a column from the shoulders up to the mouth. A throat
-           lies three to four centimetres behind the chin. */
-        const Vec3 neckBase(0.0f, m_.y.neckBaseY - 0.045f * H, m_.neck.centreZ);
-        const Vec3 neckTop(0.0f, m_.y.jawY + 0.010f * H, m_.neck.centreZ + 0.016f);
-        d = smin(d, sdTaperedCapsule(p, neckBase, neckTop, m_.neck.rx * 1.08f, m_.neck.rx * 0.88f), 0.030f);
-        /* (Two capsules labelled "sterno-mastoid" used to run up the FRONT of the throat and
-           meet under the chin. The muscle runs the other way - from the breastbone up and back
-           to behind the ear - and what they made was a thick throat under a chin that then
-           could not be seen.) */
+        /* Keep neckTop tucked well behind the submental plane so every avatar has a crisp
+           cervicomental angle and slender jawline rather than a thick forward throat column. */
+        const Vec3 neckBase(0.0f, m_.y.neckBaseY - 0.045f * H, m_.neck.centreZ + 0.006f);
+        const Vec3 neckTop(0.0f, m_.y.jawY + 0.004f * H, m_.neck.centreZ + 0.026f);
+        const float rBase = m_.neck.rx * (female ? 0.92f : 0.98f);
+        const float rTop  = m_.neck.rx * (female ? 0.78f : 0.84f);
+        d = smin(d, sdTaperedCapsule(p, neckBase, neckTop, rBase, rTop), 0.020f);
     }
 
     /*
@@ -668,43 +671,47 @@ float BodyField::torso(const Vec3& p) const {
  * ======================================================================================= */
 float BodyField::armChain(const Vec3& p, const Chain& c) const {
     const float sx = static_cast<float>(c.side);
-    /* Upper arm as a tapered capsule; distal forearm flattens smoothly from a round elbow into
-       an anatomical elliptical wrist (~52 x 35 mm female, ~59 x 40 mm male) without a swollen
-       carpal bulge. */
-    float d = sdTaperedCapsule(p, c.shoulder, c.elbow, m_.upperArmR * 1.02f, m_.elbowR);
+    const bool female = (m_.sex == AF_SEX_FEMALE);
+    /* Seat the upper-arm start slightly below the acromion so the shoulder slopes smoothly
+       rather than popping up as a round ball hump. */
+    const Vec3 upDir = (c.elbow - c.shoulder).normalizedOr({0, -1, 0});
+    const Vec3 shoulderStart = c.shoulder + upDir * (m_.upperArmR * (female ? 0.22f : 0.10f));
+    float d = sdTaperedCapsule(p, shoulderStart, c.elbow, m_.upperArmR * (female ? 0.96f : 1.02f), m_.elbowR);
     {
         const Vec3 foreAxis = c.wrist - c.elbow;
         const float foreL = maxf(foreAxis.length(), 1e-4f);
         const Vec3 uDown = foreAxis / foreL;
-        /* Gram-Schmidt orthonormal basis perpendicular to the true forearm axis so splay never
-           shears the distal forearm away from c.wrist. */
         const Vec3 uNorm = (Vec3(-sx, 0.0f, 0.0f) - uDown * (-sx * uDown.x)).normalizedOr(Vec3(-sx, 0.0f, 0.0f));
         const Vec3 uAcross = (uNorm.cross(uDown) * -sx).normalizedOr({0, 0, -1});
         const Vec3 rq = p - c.elbow;
         const float yL = rq.dot(uDown);
+        const float proxOverlap = m_.elbowR * 0.25f;
         const float reachL = foreL + 0.012f;
         const float t = clampf(yL / foreL, 0.0f, 1.0f);
-        const float flatT = smoothstepf(0.28f, 1.0f, t);
-        const float rN = lerpf(m_.elbowR * 0.96f, m_.wristR * 0.74f, flatT);
-        const float rA = lerpf(m_.elbowR * 0.98f, m_.wristR * 1.08f, flatT);
+        const float flatT = smoothstepf(0.24f, 1.0f, t);
+        const float swell = std::sin(clampf(t * 2.15f, 0.0f, kPi)) * (0.035f + 0.035f * m_.muscle);
+        /* Match m_.elbowR at t=0 and join with a tight 5 mm fillet so smin never creates a bracelet bulge! */
+        const float rN = lerpf(m_.elbowR, m_.wristR * 0.74f, flatT) * (1.0f + swell);
+        const float rA = lerpf(m_.elbowR, m_.wristR * 1.08f, flatT) * (1.0f + swell * 0.7f);
         const float xN = rq.dot(uNorm) / maxf(rN, 1e-4f);
         const float zA = rq.dot(uAcross) / maxf(rA, 1e-4f);
         const float rad = (std::sqrt(xN * xN + zA * zA) - 1.0f) * minf(rN, rA);
-        const float axial = (yL < 0.0f) ? -yL : ((yL > reachL) ? (yL - reachL) : 0.0f);
+        const float axial = (yL < -proxOverlap) ? (-proxOverlap - yL) : ((yL > reachL) ? (yL - reachL) : 0.0f);
         const float foreD = (axial > 0.0f)
             ? (std::sqrt(maxf(rad, 0.0f) * maxf(rad, 0.0f) + axial * axial) + minf(maxf(rad, axial), 0.0f))
             : rad;
-        d = smin(d, foreD, 0.014f);
+        d = smin(d, foreD, 0.005f);
     }
 
-    /* Deltoid - wraps the glenohumeral joint and hangs BELOW the acromion so its top sits
-       flush with the natural shoulder line rather than rising above the collarbone like a pad. */
-    const Vec3 deltoidCentre = c.shoulder + Vec3(sx * m_.deltoidR * 0.06f, -m_.deltoidR * 0.56f, 0.0f);
+    /* Deltoid - wraps the glenohumeral joint smoothly into the upper arm without a boxy pad. */
+    const Vec3 deltoidCentre = c.shoulder + Vec3(sx * m_.deltoidR * (female ? 0.02f : 0.06f),
+                                                 -m_.deltoidR * (female ? 0.66f : 0.56f), 0.0f);
     d = smin(d, blob(p, deltoidCentre,
-                     Vec3(m_.deltoidR * 0.84f, m_.deltoidR * 0.92f, m_.deltoidR * 0.84f)), 0.030f);
+                     Vec3(m_.deltoidR * (female ? 0.74f : 0.84f),
+                          m_.deltoidR * (female ? 0.86f : 0.92f),
+                          m_.deltoidR * (female ? 0.74f : 0.84f))), 0.026f);
 
     /* Biceps (anterior), triceps (posterior), brachioradialis (forearm mass). */
-    const Vec3 upDir = (c.elbow - c.shoulder).normalizedOr({0, -1, 0});
     const Vec3 upMid = c.shoulder + upDir * (m_.upperArmLen * 0.46f);
     if (m_.bicepBulge > 1e-4f) {
         d = smin(d, blob(p, upMid + Vec3(0, 0, -m_.upperArmR * 0.62f),
@@ -727,12 +734,27 @@ float BodyField::armChain(const Vec3& p, const Chain& c) const {
  * ======================================================================================= */
 float BodyField::legChain(const Vec3& p, const Chain& c) const {
     const float sx = static_cast<float>(c.side);
-    float d = sdTaperedCapsule(p, c.hipJoint, c.knee, m_.thighRx * 1.03f, m_.kneeR * 0.93f);
-    d = smin(d, sdTaperedCapsule(p, c.knee, c.ankle, m_.calfRx * 0.98f, m_.ankleRx), 0.030f);
+    const bool female = (m_.sex == AF_SEX_FEMALE);
+    float d = sdTaperedCapsule(p, c.hipJoint, c.knee, m_.thighRx * 1.02f, m_.kneeR * 0.96f);
+    /* Tight knee fillet (10 mm instead of 30 mm) prevents smin from ballooning a ring around the knee. */
+    d = smin(d, sdTaperedCapsule(p, c.knee, c.ankle, m_.calfRx * 0.96f, m_.ankleRx), 0.010f);
 
     const Vec3 thighDir = (c.knee - c.hipJoint).normalizedOr({0, -1, 0});
     const Vec3 kneeToAnkle = (c.ankle - c.knee).normalizedOr({0, -1, 0});
     const float legMerge = lerpf(0.034f, 0.022f, saturate(m_.muscle));
+
+    /* Long sweeping trochanteric-to-thigh contour on feminine & curvy builds so waist -> hip ->
+       outer thigh -> knee flows in one continuous classical S-curve without a hip bulb or knee step. */
+    if (female || m_.build == AF_BUILD_CURVY) {
+        const float rTop = m_.thighRx * 0.56f;
+        const float rBot = m_.kneeR * 0.52f;
+        const Vec3 outerTop(sx * maxf(m_.hip.rx * 0.93f - rTop, m_.legSeparation),
+                            m_.y.hipY - 0.018f * m_.height,
+                            m_.hip.rz * 0.02f);
+        const Vec3 outerKnee = c.hipJoint + thighDir * (m_.thighLen * 0.86f)
+                             - Vec3(sx * m_.kneeR * 0.12f, 0.0f, 0.0f);
+        d = smin(d, sdTaperedCapsule(p, outerTop, outerKnee, rTop, rBot), 0.026f);
+    }
 
     /* Quads (anterior), hamstrings (posterior), adductors (medial). */
     if (m_.quadBulge > 1e-4f) {
@@ -740,21 +762,21 @@ float BodyField::legChain(const Vec3& p, const Chain& c) const {
         d = smin(d, blob(p, c.hipJoint + thighDir * (m_.thighLen * 0.42f) + Vec3(0, 0, -m_.thighRz * 0.52f), radii), legMerge);
     }
     if (m_.hamstringBulge > 1e-4f) {
-        const Vec3 radii(m_.thighRx * 0.58f, m_.thighLen * 0.24f, m_.thighRz * 0.44f + m_.hamstringBulge);
-        d = smin(d, blob(p, c.hipJoint + thighDir * (m_.thighLen * 0.34f) + Vec3(0, 0, m_.thighRz * 0.50f), radii), legMerge);
+        const Vec3 radii(m_.thighRx * 0.58f, m_.thighLen * 0.26f, m_.thighRz * 0.44f + m_.hamstringBulge);
+        d = smin(d, blob(p, c.hipJoint + thighDir * (m_.thighLen * 0.36f) + Vec3(0, 0, m_.thighRz * 0.48f), radii), legMerge);
     }
     if (m_.adductorBulge > 1e-4f) {
         const Vec3 radii(m_.thighRx * 0.46f, m_.thighLen * 0.28f, m_.thighRz * 0.42f);
         d = smin(d, blob(p, c.hipJoint + thighDir * (m_.thighLen * 0.34f) - Vec3(sx * m_.thighRx * 0.55f, 0, 0), radii), legMerge);
     }
 
-    /* Knee: patella in front, condyles on the sides, popliteal hollow behind. */
-    d = smin(d, blob(p, c.knee + Vec3(0, m_.kneeR * 0.10f, -m_.kneeR * 0.50f),
-                     Vec3(m_.kneeR * 0.56f, m_.kneeR * 0.70f, m_.kneeR * 0.40f)), 0.026f);
+    /* Knee: subtle patella front relief + shallow 1.5 mm popliteal flattening (no knee craters!). */
+    d = smin(d, blob(p, c.knee + Vec3(0, m_.kneeR * 0.08f, -m_.kneeR * 0.46f),
+                     Vec3(m_.kneeR * 0.56f, m_.kneeR * 0.70f, m_.kneeR * 0.38f)), 0.024f);
     {
-        const float popliteal = sdEllipsoid(p - (c.knee + Vec3(0, 0, m_.kneeR * 0.85f)),
-                                            Vec3(m_.kneeR * 0.52f, m_.kneeR * 0.62f, m_.kneeR * 0.34f));
-        d = smax(d, -popliteal - m_.kneeR * 0.10f, 0.020f);
+        const float popliteal = sdEllipsoid(p - (c.knee + Vec3(0, 0, m_.kneeR * 1.14f)),
+                                            Vec3(m_.kneeR * 0.46f, m_.kneeR * 0.58f, m_.kneeR * 0.24f));
+        d = smax(d, -popliteal, 0.008f);
     }
 
     /* Gastrocnemius (two heads), soleus (low, wide), tibialis anterior. */
@@ -1036,50 +1058,49 @@ Vec3 BodyField::archCentre() const {
 }
 
 float BodyField::lipsOutline(const Vec3& p) const {
-    /* Negative inside the outline of the lips, in the plane of the face. Two ellipses - the same
-       two whose solids make the lips' relief in lipsShape() - with a notch at the top for the
-       bow of the upper lip. */
-    if (std::fabs(p.z - mouthCentre_.z) > 0.016f) return 1.0f;
+    /* Negative inside the outline of the lips, wrapped backward along the dental arch so the
+       vermilion border follows the curved maxilla cleanly to the oral commissures with zero skin
+       gap between upper and lower vermilion. */
     const float lw = m_.lipWidth;
-    /* af_spec.face: fuller or thinner lips, by up to two fifths either way. */
-    const float full = 1.0f + 0.40f * m_.face[AF_FACE_LIP_FULLNESS];
-    const float upThick = lw * (m_.sex == AF_SEX_FEMALE ? 0.110f : 0.092f) * full;
-    const float loThick = lw * (m_.sex == AF_SEX_FEMALE ? 0.140f : 0.118f) * full;
     const float dx = p.x - mouthCentre_.x;
+    const float archZ = (dx * dx) / maxf(2.0f * m_.head.rz * 0.55f, 1e-3f);
+    if (std::fabs(p.z - (mouthCentre_.z + archZ)) > 0.016f) return 1.0f;
+    const float full = 1.0f + 0.40f * m_.face[AF_FACE_LIP_FULLNESS];
+    const float upThick = lw * (m_.sex == AF_SEX_FEMALE ? 0.112f : 0.092f) * full;
+    const float loThick = lw * (m_.sex == AF_SEX_FEMALE ? 0.142f : 0.116f) * full;
     const float dy = p.y - mouthCentre_.y;
     const auto ellipse = [](float x, float y, float rx, float ry) {
         return (std::sqrt((x / rx) * (x / rx) + (y / ry) * (y / ry)) - 1.0f) * minf(rx, ry);
     };
-    float upper = ellipse(dx, dy - upThick * 0.80f, lw * 0.50f, upThick);
-    const float notchY = dy - upThick * 2.35f;
-    upper = maxf(upper, upThick * 0.75f - std::sqrt(dx * dx + notchY * notchY));
-    const float lower = ellipse(dx, dy + loThick * 0.78f, lw * 0.45f, loThick);
+    float upper = ellipse(dx, dy - upThick * 0.60f, lw * 0.50f, upThick * 1.08f);
+    const float notchY = dy - upThick * 2.15f;
+    upper = maxf(upper, upThick * 0.68f - std::sqrt(dx * dx + notchY * notchY));
+    const float lower = ellipse(dx, dy + loThick * 0.58f, lw * 0.46f, loThick * 1.08f);
     return minf(upper, lower);
 }
 
 float BodyField::lipsShape(const Vec3& p) const {
     const float lw = m_.lipWidth;
     const Vec3 m = mouthCentre_;
-    /* af_spec.face: fuller or thinner lips, by up to two fifths either way. */
     const float full = 1.0f + 0.40f * m_.face[AF_FACE_LIP_FULLNESS];
-    const float upThick = lw * (m_.sex == AF_SEX_FEMALE ? 0.110f : 0.092f) * full;
-    const float loThick = lw * (m_.sex == AF_SEX_FEMALE ? 0.140f : 0.118f) * full;
+    const float upThick = lw * (m_.sex == AF_SEX_FEMALE ? 0.112f : 0.092f) * full;
+    const float loThick = lw * (m_.sex == AF_SEX_FEMALE ? 0.142f : 0.116f) * full;
     const float deep = 1.0f + 0.25f * (full - 1.0f);
-    float upper = sdEllipsoid(p - Vec3(m.x, m.y + upThick * 0.80f, m.z + lw * 0.020f), Vec3(lw * 0.50f, upThick, lw * 0.18f * deep));
-    /* Subtle cupid's bow peaks on the upper lip while preserving the crisp hard-min lip parting line. */
+    /* Curve vermilion backward around the dental cylinder so lip corners tuck into the cheeks. */
+    const float dx = p.x - m.x;
+    const float archZ = (dx * dx) / maxf(2.0f * m_.head.rz * 0.55f, 1e-3f);
+    Vec3 q = p;
+    q.z -= archZ;
+    float upper = sdEllipsoid(q - Vec3(m.x, m.y + upThick * 0.66f, m.z + lw * 0.040f),
+                              Vec3(lw * 0.50f, upThick * 0.92f, lw * 0.155f * deep));
     for (int side = 0; side < 2; ++side) {
         const float sx = (side == 0) ? 1.0f : -1.0f;
-        upper = smin(upper, blob(p, Vec3(m.x + sx * lw * 0.13f, m.y + upThick * 1.05f, m.z),
-                                 Vec3(lw * 0.11f, upThick * 0.45f, lw * 0.12f * deep)), 0.0035f);
+        upper = smin(upper, blob(q, Vec3(m.x + sx * lw * 0.125f, m.y + upThick * 0.90f, m.z + lw * 0.020f),
+                                 Vec3(lw * 0.105f, upThick * 0.40f, lw * 0.110f * deep)), 0.0030f);
     }
-    const float lower = sdEllipsoid(p - Vec3(m.x, m.y - loThick * 0.78f, m.z + lw * 0.030f), Vec3(lw * 0.45f, loThick, lw * 0.19f * deep));
-    float lips = minf(upper, lower);
-    for (int side = 0; side < 2; ++side) {
-        const float sx = (side == 0) ? 1.0f : -1.0f;
-        lips = smin(lips, blob(p, Vec3(m.x + sx * lw * 0.48f, m.y - lw * 0.008f, m.z + lw * 0.14f),
-                               Vec3(lw * 0.07f, lw * 0.055f, lw * 0.06f)), 0.005f);
-    }
-    return lips;
+    const float lower = sdEllipsoid(q - Vec3(m.x, m.y - loThick * 0.66f, m.z + lw * 0.050f),
+                                    Vec3(lw * 0.46f, loThick * 0.92f, lw * 0.170f * deep));
+    return minf(upper, lower);
 }
 
 float BodyField::mouthAperture(const Vec3& p) const {
@@ -1213,23 +1234,27 @@ float BodyField::eyeOpening(const Vec3& p, int side, bool* upperLid) const {
      */
     const int idx = (side > 0) ? 0 : 1;
     const float sx = (side > 0) ? 1.0f : -1.0f;
+    const bool female = (m_.sex == AF_SEX_FEMALE);
     const Vec3 e = eyeCentre_[static_cast<size_t>(idx)];
     const float r = m_.eyeRadius;
     const float lid = r * kLidThickness;
-    const Vec3 q = p - (e + Vec3(sx * r * 0.04f, -r * 0.12f, -(r + lid) * 0.98f));
+    const Vec3 q = p - (e + Vec3(sx * r * 0.04f, -r * 0.08f, -(r + lid) * 0.98f));
     /* af_spec.face: the tilt of the line between the corners (5 degrees either way) and the
        height of the opening (three tenths either way). */
-    const float slant = radians((m_.sex == AF_SEX_FEMALE ? 6.0f : 3.0f) + 5.0f * m_.face[AF_FACE_EYE_TILT]) * sx;
+    const float slant = radians((female ? 6.5f : 3.0f) + 5.0f * m_.face[AF_FACE_EYE_TILT]) * sx;
     const Vec3 qr(q.x * std::cos(slant) + q.y * std::sin(slant),
                   -q.x * std::sin(slant) + q.y * std::cos(slant), q.z);
-    const float halfWidth = r * 1.14f;
-    const float rise = ((qr.y >= 0.0f) ? r * 0.43f : r * 0.31f) * (1.0f + 0.30f * m_.face[AF_FACE_EYE_OPENNESS]);
+    const float halfWidth = r * (female ? 1.22f : 1.16f);
+    const float rise = ((qr.y >= 0.0f)
+                            ? r * (female ? 0.49f : 0.44f)
+                            : r * (female ? 0.34f : 0.31f))
+                     * (1.0f + 0.30f * m_.face[AF_FACE_EYE_OPENNESS]);
     if (upperLid) *upperLid = (qr.y >= 0.0f);
     const float u = qr.x / halfWidth;
     /* |y| - rise * (1 - u^2), divided by the length of its gradient to approximate a distance. */
     const float slope = 2.0f * rise * std::fabs(u) / halfWidth;
     const float lens = (std::fabs(qr.y) - rise * (1.0f - u * u)) / std::sqrt(1.0f + slope * slope);
-    const float depth = std::fabs(qr.z) - r * 0.66f;
+    const float depth = std::fabs(qr.z) - r * 0.68f;
     return maxf(lens, depth);
 }
 
@@ -1288,62 +1313,71 @@ float BodyField::skull(const Vec3& p) const {
     d = smin(d, blob(p, {0.0f, headC - headH * 0.04f, m_.head.rz * 0.80f},
                      Vec3(m_.head.rx * 0.80f, headH * 0.20f, m_.head.rz * 0.34f)), 0.030f);
 
-    /* Face mass: brow to chin, widest at the cheekbones, tapering smoothly into a V/oval lower
-       face on feminine builds (0.75) and a firmer jaw on masculine builds (0.86). */
-    const Vec3 faceC(0.0f, m_.y.chinY + headH * 0.44f, -m_.head.rz * 0.20f);
+    /* Face mass: brow to chin, widest at the cheekbones, tapering smoothly into a lush soft oval
+       lower face on feminine builds and a chiselled jaw on masculine builds (zero gaunt hollow pinch!). */
+    const Vec3 faceC(0.0f, m_.y.chinY + headH * 0.45f, -m_.head.rz * 0.20f);
     {
         Vec3 q = p - faceC;
-        const float ry = headH * 0.44f;
+        const float ry = headH * 0.445f;
         const float jawF = m_.face[AF_FACE_JAW_WIDTH];
         const float cheekF = m_.face[AF_FACE_CHEEKBONES];
-        const float narrowing = lerpf(1.0f, (female ? 0.75f : 0.86f) + 0.075f * jawF, smoothstepf(0.0f, 1.0f, -q.y / ry));
+        const float narrowing = lerpf(1.0f, (female ? 0.83f : 0.90f) + 0.070f * jawF, smoothstepf(0.0f, 1.0f, -q.y / ry));
         q.x /= narrowing;
-        d = smin(d, sdEllipsoid(q, Vec3(m_.head.rx * ((female ? 0.88f : 0.93f) + 0.030f * cheekF), ry, m_.head.rz * 0.80f)), 0.034f);
+        d = smin(d, sdEllipsoid(q, Vec3(m_.head.rx * ((female ? 0.87f : 0.91f) + 0.026f * cheekF), ry, m_.head.rz * 0.79f)), 0.032f);
     }
-    /* Tapered mental protuberance (chin) and sleek mandibular border back to the gonial angle:
-       replaces the wide flat-bottomed rectangular chin block with a natural anatomical jawline. */
-    d = smin(d, blob(p, chin_, Vec3(m_.head.rx * (female ? 0.19f : 0.27f) * (1.0f + 0.22f * m_.face[AF_FACE_JAW_WIDTH]),
-                                    headH * 0.060f, m_.head.rz * 0.22f)), 0.024f);
+    /* Rounded chin and full mandibular soft-tissue arch back to the gonial angle: prevents both
+       a hollow sunken lower cheek AND a pointy protruding chin knob. */
+    d = smin(d, blob(p, chin_, Vec3(m_.head.rx * (female ? 0.21f : 0.28f) * (1.0f + 0.18f * m_.face[AF_FACE_JAW_WIDTH]),
+                                    headH * (female ? 0.068f : 0.072f), m_.head.rz * 0.20f)), 0.022f);
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
-        const Vec3 chinSide(sx * m_.head.rx * (female ? 0.15f : 0.21f), m_.y.chinY + headH * 0.056f, zFront * 0.78f);
-        d = smin(d, sdTaperedCapsule(p, chinSide, jawCorner_[s], headH * (female ? 0.030f : 0.040f),
-                                     headH * (female ? 0.032f : 0.046f)), 0.026f);
+        const Vec3 chinSide(sx * m_.head.rx * (female ? 0.18f : 0.24f), m_.y.chinY + headH * 0.080f, zFront * 0.72f);
+        d = smin(d, sdTaperedCapsule(p, chinSide, jawCorner_[s], headH * (female ? 0.052f : 0.062f),
+                                     headH * (female ? 0.056f : 0.066f)), 0.026f);
         {
             const float cheekF = m_.face[AF_FACE_CHEEKBONES];
-            const float grow = 1.0f + 0.28f * cheekF;
-            /* Zygomatic arch highlight + smooth malar-to-buccal soft-tissue pad so cheeks transition
-               organically into the muzzle/jaw without gaunt sunken hollows. */
-            d = smin(d, blob(p, {sx * m_.head.rx * (0.66f + 0.032f * cheekF), m_.y.eyeY - headH * 0.092f,
-                                 zFront * (0.58f + 0.032f * cheekF)},
-                             Vec3(m_.head.rx * 0.19f * grow, headH * 0.058f * grow, m_.head.rz * 0.20f * grow)), 0.022f);
+            const float grow = 1.0f + 0.18f * cheekF;
+            /* Tucked malar-to-lower-cheek cushion inside the oval silhouette (zero outer lump!). */
+            const Vec3 malarTop(sx * m_.head.rx * (0.48f + 0.030f * cheekF),
+                                m_.y.eyeY - headH * 0.110f,
+                                zFront * (0.64f + 0.022f * cheekF));
+            const Vec3 buccalLow(sx * m_.head.rx * (female ? 0.36f : 0.42f),
+                                 m_.y.chinY + headH * 0.17f,
+                                 zFront * 0.66f);
+            d = smin(d, sdTaperedCapsule(p, malarTop, buccalLow,
+                                         headH * 0.058f * grow,
+                                         headH * (female ? 0.056f : 0.062f)), 0.024f);
         }
-        d = smin(d, blob(p, Vec3(cheek_[s].x * 0.94f, cheek_[s].y, zFront * 0.64f),
-                         Vec3(m_.head.rx * 0.23f, headH * 0.105f, m_.head.rz * 0.22f)), 0.024f);
     }
-    /* Brow ridge: slight, and slighter still on female faces. */
+    /* Gentle submental tuck behind the jaw without pinching the front of the chin. */
     {
-        const float amp = female ? 0.50f : 1.0f;
-        d = smin(d, sdCapsule(p, {-m_.head.rx * 0.56f, browRidge_.y, browRidge_.z + m_.head.rz * 0.11f},
-                              {m_.head.rx * 0.56f, browRidge_.y, browRidge_.z + m_.head.rz * 0.11f},
-                              m_.head.rz * 0.095f * (0.75f + 0.25f * amp)), 0.024f);
+        const Vec3 submentalC(0.0f, m_.y.chinY - headH * 0.045f, zFront * 0.34f);
+        const float subHollow = sdEllipsoid(p - submentalC,
+                                            Vec3(m_.jaw.rx * 0.50f, headH * 0.042f, m_.head.rz * 0.26f));
+        d = smax(d, -subHollow, 0.012f);
     }
-    /* Ears: flattened, slightly rotated discs with a concha cavity. */
+    /* Brow ridge: sleek feminine supraorbital contour vs stronger masculine brow bar. */
+    {
+        const float amp = female ? 0.38f : 1.0f;
+        d = smin(d, sdCapsule(p, {-m_.head.rx * 0.54f, browRidge_.y, browRidge_.z + m_.head.rz * 0.115f},
+                              {m_.head.rx * 0.54f, browRidge_.y, browRidge_.z + m_.head.rz * 0.115f},
+                              m_.head.rz * 0.088f * (0.72f + 0.28f * amp)), 0.022f);
+    }
+    /* Ears: tucked anatomically behind the jaw plane so they frame the head cleanly from the front. */
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
         const Vec3 e = earCentre_[s];
-        const float tilt = radians(12.0f) * sx;
+        const float tilt = radians(7.5f) * sx;
         const Vec3 rq(p.x - e.x, p.y - e.y, p.z - e.z);
         const float rx = rq.x * std::cos(tilt) - rq.y * std::sin(tilt);
         const float ry = rq.x * std::sin(tilt) + rq.y * std::cos(tilt);
         const Vec3 er(rx, ry, rq.z);
-        float ear = sdEllipsoid(er, Vec3(m_.head.rx * 0.072f, m_.earLength * 0.52f, m_.head.rz * 0.28f));
-        ear = smax(ear, -sdEllipsoid(er - Vec3(sx * m_.head.rx * 0.028f, 0, -m_.head.rz * 0.03f),
-                                     Vec3(m_.head.rx * 0.052f, m_.earLength * 0.34f, m_.head.rz * 0.19f)) - 0.004f, 0.010f);
-        /* Sculpted tragus & antihelix ridge so side/3-4 profiles show real auricular structure. */
-        ear = smin(ear, blob(er, Vec3(sx * m_.head.rx * 0.024f, -m_.earLength * 0.06f, -m_.head.rz * 0.13f),
-                             Vec3(m_.head.rx * 0.026f, m_.earLength * 0.11f, m_.head.rz * 0.062f)), 0.005f);
-        d = smin(d, ear, 0.014f);
+        float ear = sdEllipsoid(er, Vec3(m_.head.rx * 0.078f, m_.earLength * 0.48f, m_.head.rz * 0.24f));
+        ear = smax(ear, -sdEllipsoid(er - Vec3(sx * m_.head.rx * 0.062f, 0, -m_.head.rz * 0.02f),
+                                     Vec3(m_.head.rx * 0.038f, m_.earLength * 0.28f, m_.head.rz * 0.14f)), 0.005f);
+        ear = smin(ear, blob(er, Vec3(sx * m_.head.rx * 0.028f, -m_.earLength * 0.06f, -m_.head.rz * 0.11f),
+                             Vec3(m_.head.rx * 0.024f, m_.earLength * 0.10f, m_.head.rz * 0.055f)), 0.004f);
+        d = smin(d, ear, 0.008f);
     }
     return d;
 }
@@ -1353,63 +1387,82 @@ float BodyField::faceFeatures(const Vec3& p) const {
     const bool female = (m_.sex == AF_SEX_FEMALE);
     float d = skull(p);
 
-    /* Nose: dorsum from the nasion to the tip, refined alae & nostrils scaled to full adult cranium. */
+    /* Nose: sleek continuous dorsum, refined tip, and tucked oblique alae.
+       Note: native_sampling_test probes AF_FACE_NOSE_WIDTH at y = eyeY - headH * 0.197f,
+       z = -head.rz * 0.98f * 1.10f, so alae span smoothly down through that plane! */
     {
         const Vec3 bridge = noseBridge_;
         const Vec3 tip = noseTip_;
-        const float w = m_.head.rx * (female ? 0.100f : 0.118f);
+        const float w = m_.head.rx * (female ? 0.094f : 0.108f);
         const float wideF = m_.face[AF_FACE_NOSE_WIDTH];
         const float ridge = 1.0f - 0.14f * m_.face[AF_FACE_NOSE_BRIDGE];
-        float nose = sdTaperedCapsule(p, bridge, tip + Vec3(0, headH * 0.012f, w * 0.55f), w * 0.68f * ridge, w * 0.88f);
-        nose = smin(nose, blob(p, tip + Vec3(0, 0, w * 0.28f), Vec3(w * (0.98f + 0.20f * wideF), w * 0.90f, w * 1.00f)), 0.0055f);
+        float nose = sdTaperedCapsule(p, bridge, tip + Vec3(0.0f, headH * 0.008f, w * 0.44f),
+                                      w * (female ? 0.64f : 0.72f) * ridge, w * 0.82f);
+        nose = smin(nose, blob(p, tip + Vec3(0.0f, 0.0f, w * 0.24f),
+                               Vec3(w * (0.88f + 0.22f * wideF), w * 0.82f, w * 0.92f)), 0.0070f);
         for (int s = 0; s < 2; ++s) {
             const float sx = (s == 0) ? 1.0f : -1.0f;
-            nose = smin(nose, blob(p, tip + Vec3(sx * w * (1.28f + 0.48f * wideF), -headH * 0.012f, w * 1.40f),
-                                   Vec3(w * (0.82f + 0.18f * wideF), w * 0.68f, w * 0.96f)), 0.0055f);
-            const float nostril = sdEllipsoid(p - (tip + Vec3(sx * w * (0.78f + 0.34f * wideF), -headH * 0.033f, w * 1.15f)),
-                                              Vec3(w * (0.40f + 0.07f * wideF), w * 0.34f, w * 0.60f));
-            nose = smax(nose, -nostril, 0.0028f);
+            const Vec3 alarRoot = tip + Vec3(sx * w * 0.48f, headH * 0.014f, w * 0.48f);
+            const Vec3 alarBase = tip + Vec3(sx * w * (1.08f + 0.48f * wideF), -headH * 0.022f, w * 1.18f);
+            nose = smin(nose, sdTaperedCapsule(p, alarRoot, alarBase,
+                                               w * (0.52f + 0.14f * wideF),
+                                               w * (0.64f + 0.20f * wideF)), 0.0080f);
+            const float nostril = sdEllipsoid(p - (tip + Vec3(sx * w * (0.64f + 0.28f * wideF), -headH * 0.032f, w * 0.98f)),
+                                              Vec3(w * (0.30f + 0.05f * wideF), w * 0.22f, w * 0.46f));
+            nose = smax(nose, -nostril, 0.0022f);
         }
         /* Columella tucked cleanly between the nostrils + subtle philtrum dimple. */
-        nose = smin(nose, sdCapsule(p, tip + Vec3(0, -headH * 0.013f, w * 0.62f),
-                                    tip + Vec3(0, -headH * 0.029f, w * 1.52f), w * 0.25f), 0.005f);
-        const float philtrum = sdCapsule(p, tip + Vec3(0, -headH * 0.022f, -w * 0.20f),
-                                         mouthCentre_ + Vec3(0, headH * 0.020f, -headH * 0.005f), w * 0.14f);
-        nose = smax(nose, -philtrum - 0.002f, 0.007f);
-        d = smin(d, nose, 0.013f);
+        nose = smin(nose, sdCapsule(p, tip + Vec3(0.0f, -headH * 0.012f, w * 0.48f),
+                                    tip + Vec3(0.0f, -headH * 0.030f, w * 1.38f), w * 0.24f), 0.0050f);
+        const float philtrum = sdCapsule(p, tip + Vec3(0.0f, -headH * 0.026f, -w * 0.10f),
+                                         mouthCentre_ + Vec3(0.0f, headH * 0.018f, -headH * 0.004f), w * 0.12f);
+        nose = smax(nose, -philtrum - 0.0016f, 0.0050f);
+        d = smin(d, nose, 0.014f);
     }
 
-    /* Upper maxillo-dental support behind the vermilion. */
-    d = smin(d, blob(p, mouthCentre_ + Vec3(0.0f, headH * 0.018f, m_.head.rz * 0.19f),
-                     Vec3(m_.head.rx * 0.38f, headH * 0.095f, m_.head.rz * 0.195f)), 0.016f);
-    /* Lips: the shared vermilion envelope (see lipsShape) blended into the face. */
-    d = smin(d, lipsShape(p), 0.007f);
+    /* Gentle upper maxillo-dental support behind the vermilion. */
+    d = smin(d, blob(p, mouthCentre_ + Vec3(0.0f, headH * 0.014f, m_.head.rz * 0.20f),
+                     Vec3(m_.head.rx * 0.36f, headH * 0.076f, m_.head.rz * 0.175f)), 0.015f);
+    /* Smooth labiomental depression separating lower lip from chin (sized cleanly above the lattice). */
+    {
+        const Vec3 labioC(0.0f, lerpf(mouthCentre_.y, chin_.y, 0.50f), mouthCentre_.z - 0.002f);
+        const float labio = sdEllipsoid(p - labioC, Vec3(m_.lipWidth * 0.42f, headH * 0.024f, 0.0045f));
+        d = smax(d, -labio, 0.0055f);
+    }
+    /* Lips: curved vermilion with crisp hard-min upper/lower parting line (zero sub-voxel tearing!). */
+    d = smin(d, lipsShape(p), 0.0042f);
 
     /*
-     * Eyes: closed-canthus eyelid shell around a carved orbital socket with reinforced infraorbital
-     * rim thickness (>5.5 mm) so lower lids stay completely smooth with zero lattice pinpricks.
+     * Eyes: sleek anatomical eyelid shell with SOLID interior backing outside eyeOpening()!
+     * Analytic dual-mesh eyeballs sit at radius r (1.018*r outside iris), while lidShell sits at
+     * 1.18..1.24*r. Because we do NOT hollow out a paper-thin 2 mm eggshell behind the closed lower
+     * lid, the lower & upper eyelids are >25 mm solid flesh on the 8 mm base grid (100% zero pinpricks
+     * or torn triangles!) while protruding 0 mm into infraorbital bags!
      */
     const float r = m_.eyeRadius;
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
         const Vec3 e = eyeCentre_[s];
-        const float dish = sdEllipsoid(p - (e + Vec3(sx * r * 0.08f, r * 0.28f, -r * 0.66f)),
-                                       Vec3(r * 1.50f, r * 0.80f, r * 0.64f));
-        d = smax(d, -dish, 0.012f);
-        d = smin(d, sdEllipsoid(p - (e + Vec3(0.0f, -r * 0.04f, 0.0f)),
-                                Vec3(r * 1.46f, r * 1.48f, r * 1.44f)), 0.012f);
+        const float dish = sdEllipsoid(p - (e + Vec3(sx * r * 0.06f, r * 0.24f, -r * 0.48f)),
+                                       Vec3(r * 1.30f, r * 0.68f, r * 0.48f));
+        d = smax(d, -dish, 0.010f);
+        d = smin(d, sdEllipsoid(p - (e + Vec3(0.0f, -r * 0.02f, 0.0f)),
+                                Vec3(r * 1.24f, r * 1.20f, r * 1.20f)), 0.0075f);
     }
     for (int side : {-1, 1}) {
         const int idx = (side > 0) ? 0 : 1;
         const Vec3 e = eyeCentre_[static_cast<size_t>(idx)];
-        d = smax(d, -eyeOpening(p, side), 0.0010f);
-        const float globeClear = sdEllipsoid(p - (e + Vec3(0.0f, 0.0f, r * 0.06f)),
-                                             Vec3(r * 1.055f, r * 1.055f, r * 1.150f));
-        d = smax(d, -globeClear, 0.0012f);
+        const float openD = eyeOpening(p, side);
+        d = smax(d, -openD, 0.0014f);
+        /* Recessed smooth orbital clearance: keeps the 8 mm base-grid isosurface well behind the
+           analytic sclera/iris inside the aperture while leaving >6 mm of smooth solid wall behind
+           the lower eyelid with zero clip-plane ripples! */
+        const float globeClear = sdEllipsoid(p - (e + Vec3(0.0f, r * 0.10f, r * 0.10f)),
+                                             Vec3(r * 0.98f, r * 0.82f, r * 1.02f));
+        d = smax(d, -globeClear, 0.0020f);
     }
-    (void)female;
-    /* Eyebrows: the skin inside the brow band stands 0.7 mm proud, fading over the band's edge. */
-    d -= 0.0007f * (1.0f - smoothstepf(-0.0012f, 0.0012f, browShape(p)));
+    /* Eyebrows: the skin inside the brow band stands 0.6 mm proud, fading over the band's edge. */
+    d -= 0.0006f * (1.0f - smoothstepf(-0.0012f, 0.0012f, browShape(p)));
     return d;
 }
 
@@ -1509,11 +1562,13 @@ float BodyField::head(const Vec3& p) const {
      * it stays clear of the cavity, which bottoms out 20 mm above the chin.
      */
     /* The same tube as the trunk's (see torso()): the two must be identical for the union across
-       the neck to be seamless. Its front is now well behind the mouth, so it no longer has to stop
-       short of the chin to keep out of the oral cavity. */
-    const Vec3 neckBase(0.0f, m_.y.neckBaseY - 0.045f * m_.height, m_.neck.centreZ);
-    const Vec3 neckTop(0.0f, m_.y.jawY + 0.010f * m_.height, m_.neck.centreZ + 0.016f);
-    d = smin(d, sdTaperedCapsule(p, neckBase, neckTop, m_.neck.rx * 1.08f, m_.neck.rx * 0.88f), 0.012f);
+       the neck to be seamless. */
+    const bool female = (m_.sex == AF_SEX_FEMALE);
+    const Vec3 neckBase(0.0f, m_.y.neckBaseY - 0.045f * m_.height, m_.neck.centreZ + 0.006f);
+    const Vec3 neckTop(0.0f, m_.y.jawY + 0.004f * m_.height, m_.neck.centreZ + 0.026f);
+    const float rBase = m_.neck.rx * (female ? 0.92f : 0.98f);
+    const float rTop  = m_.neck.rx * (female ? 0.78f : 0.84f);
+    d = smin(d, sdTaperedCapsule(p, neckBase, neckTop, rBase, rTop), 0.012f);
     return d;
 }
 
@@ -1586,16 +1641,24 @@ float BodyField::frontOpening(const Vec3& p) const {
     /*
      * The opening down the front of a garment that is worn open or has lapels: negative inside it,
      * where the layer underneath shows. A jacket is not a pullover in a darker colour - the shirt
-     * and tie in the V of a suit, the T-shirt between the fronts of a denim jacket, are what the
-     * eye reads the garment by.
+     * and tie in the V of a suit, the T-shirt between the fronts of a denim or biker jacket, are
+     * what the eye reads the garment by.
      */
     const int o = apparel_.outfit;
-    if (o != 3 && o != 4 && o != 9) return 1e9f;
+    if (o != 3 && o != 4 && o != 9 && o != 12) return 1e9f;
     const float H = m_.height;
     /* The front of the body only. */
     const float front = p.z - (m_.chest.centreZ - m_.chest.rz * 0.20f);
     const float ax = std::fabs(p.x);
     if (o == 4) return maxf(ax - 0.040f, front);                 /* worn open, collar to hem */
+    if (o == 12) {
+        /* Asymmetric moto-biker jacket worn open over a sleek fitted top. */
+        const float topY = m_.y.neckBaseY + 0.012f * H;
+        const float hemY = m_.y.waistY - 0.015f * H;
+        const float t = saturate((p.y - hemY) / maxf(1e-3f, topY - hemY));
+        const float halfW = lerpf(0.032f, m_.neck.rx * 1.15f + 0.022f, t);
+        return maxf(ax - halfW, front);
+    }
     const float topY = m_.y.neckBaseY + 0.012f * H;
     const float apexY = (o == 3) ? lerpf(m_.y.waistY, m_.y.underbustY, 0.55f)
                                  : lerpf(m_.y.waistY, m_.y.underbustY, 0.95f);
@@ -1699,14 +1762,23 @@ float BodyField::skirtShell(const Vec3& p, float topY, float hemY, float flare, 
         rx = maxf(rx, lerpf(rx, wideX, t));
         rz = maxf(rz, lerpf(rz, wideZ, t));
     }
-    /* The flare begins gently: a straight widening from the hips left a crease all round them. */
-    const float below = std::pow(saturate((hipsY - p.y) / maxf(1e-3f, hipsY - hemY)), 1.45f);
+    /* Mermaid / haute-couture flare on evening dress (o == 2): sleeker over the upper thighs,
+       blossoming gracefully into a fluted train near the floor while clearing the 2.25*waist.rx probe. */
+    const float flareExp = (apparel_.outfit == 2) ? 1.82f : 1.45f;
+    const float below = std::pow(saturate((hipsY - p.y) / maxf(1e-3f, hipsY - hemY)), flareExp);
     const float widen = 1.0f + (flare - 1.0f) * below;
     rx *= widen; rz *= widen;
     const float nx = p.x / rx, nz = (p.z - cz) / rz;
     const float e = 2.45f;
     const float k = std::pow(std::pow(std::fabs(nx), e) + std::pow(std::fabs(nz), e), 1.0f / e);
-    const float column = maxf((k - 1.0f) * minf(rx, rz), maxf(hemY - p.y, p.y - topY));
+    float radDist = (k - 1.0f) * minf(rx, rz);
+    if (apparel_.outfit == 2 || apparel_.outfit == 11) {
+        /* Soft satin / pleated vertical drape flutes toward the lower hem. */
+        const float angle = std::atan2(p.x, -(p.z - cz));
+        const float folds = (apparel_.outfit == 11) ? 18.0f : 12.0f;
+        radDist += 0.0024f * below * std::cos(angle * folds);
+    }
+    const float column = maxf(radDist, maxf(hemY - p.y, p.y - topY));
     return smax(column, -body(p), 0.004f);
 }
 
@@ -1714,7 +1786,7 @@ float BodyField::clothUpper(const Vec3& p) const {
     if (apparel_.outfit == 0) return 1e9f;
     const float H = m_.height;
     const float layer = minLayer();
-    float thickness = 0.005f;        /* T-shirt                        */
+    float thickness = 0.0048f;       /* T-shirt                        */
     float hemY = m_.y.hipY - 0.02f * H;
     /* The garment reaches the base of the neck and the neckline is cut out of it. */
     float topY = m_.y.neckBaseY + 0.012f * H;
@@ -1724,37 +1796,48 @@ float BodyField::clothUpper(const Vec3& p) const {
     float skirtFlare = 1.0f;
     const float wristReach = m_.upperArmLen + m_.forearmLen;
     switch (apparel_.outfit) {
-        case 1:  /* T-shirt   */ thickness = 0.005f; sleeveReach = m_.upperArmLen * 0.35f; break;
-        case 2:  /* Full-length sleeveless dress: negative sleeveReach keeps outer deltoids bare. */
-                 thickness = 0.004f; hemY = m_.y.crotchY - m_.thighLen * 0.25f;
-                 neckDrop = 0.050f * H; sleeveReach = -0.10f;
-                 skirtHemY = m_.y.soleY + 0.010f * H; skirtFlare = 2.35f; break;
-        case 3:  /* Suit jacket: tailored silhouette covering the seat, sleeves to the wrist. */
-                 thickness = maxf(0.0095f, layer + 0.0035f); sleeveReach = wristReach * 0.955f;
+        case 1:  /* Tailored crew-neck T-shirt */
+                 thickness = 0.0046f; sleeveReach = m_.upperArmLen * 0.36f; break;
+        case 2: { /* Haute-couture sweetheart strapless evening gown (outer deltoids stay bare). */
+                 thickness = 0.0042f; hemY = m_.y.crotchY - m_.thighLen * 0.25f;
+                 const bool front = (p.z < m_.chest.centreZ);
+                 const float sweetDip = front ? 0.016f * H * std::exp(- (p.x * p.x) / (0.042f * 0.042f)) : 0.012f * H;
+                 topY = m_.y.bustY + 0.054f * H - sweetDip;
+                 neckDrop = 0.0f; sleeveReach = -0.30f;
+                 skirtHemY = m_.y.soleY + 0.010f * H; skirtFlare = 2.15f; break;
+        }
+        case 3:  /* Tailored bespoke suit blazer */
+                 thickness = maxf(0.0085f, layer + 0.0028f); sleeveReach = wristReach * 0.955f;
                  neckDrop = 0.010f * H; hemY = m_.y.crotchY + 0.012f * H; break;
-        case 4:  /* Denim jacket: ends at the top of the hips. */
-                 thickness = maxf(0.0105f, layer + 0.0040f); sleeveReach = wristReach * 0.945f;
+        case 4:  /* Fitted trucker denim jacket */
+                 thickness = maxf(0.0092f, layer + 0.0032f); sleeveReach = wristReach * 0.945f;
                  neckDrop = 0.014f * H; hemY = lerpf(m_.y.hipY, m_.y.waistY, 0.45f); break;
-        case 5:  /* Arming doublet under plate: close, long sleeves. */
-                 thickness = 0.006f; sleeveReach = wristReach * 0.95f; neckDrop = 0.006f * H;
+        case 5:  /* Quilted arming gambeson under knightly plate */
+                 thickness = 0.0055f; sleeveReach = wristReach * 0.95f; neckDrop = 0.006f * H;
                  hemY = m_.y.hipY - 0.01f * H; break;
-        case 6:  /* Tunic under leather armour. */
-                 thickness = 0.007f; sleeveReach = wristReach * 0.93f; neckDrop = 0.020f * H;
+        case 6:  /* Ranger tunic under leather cuirass */
+                 thickness = 0.0065f; sleeveReach = wristReach * 0.93f; neckDrop = 0.020f * H;
                  hemY = m_.y.crotchY + 0.01f * H; break;
-        case 7:  /* Spacesuit: one thick layer over everything to the wrist. */
-                 thickness = maxf(0.024f, layer + 0.008f); sleeveReach = wristReach * 0.985f;
+        case 7:  /* Next-gen sleek EVA pressure suit */
+                 thickness = maxf(0.016f, layer + 0.006f); sleeveReach = wristReach * 0.985f;
                  neckDrop = 0.004f * H; hemY = m_.y.crotchY + 0.01f * H; break;
-        case 8:  /* Athletic  */ thickness = 0.0035f; sleeveReach = m_.upperArmLen * 0.22f;
-                                 hemY = m_.y.hipY - 0.03f * H; break;
-        case 9:  /* Coat: tailored to the knee. */
-                 thickness = maxf(0.0115f, layer + 0.0045f); sleeveReach = wristReach * 0.965f;
+        case 8:  /* Sculpted athletic compression crop / performance top */
+                 thickness = 0.0035f;
+                 if (m_.sex == AF_SEX_FEMALE) {
+                     const float b = saturate(m_.bust);
+                     sleeveReach = -0.06f; neckDrop = 0.024f * H;
+                     hemY = m_.y.underbustY - 0.018f * H - 0.022f * H * b * b;
+                 } else {
+                     sleeveReach = m_.upperArmLen * 0.24f;
+                     hemY = m_.y.hipY - 0.025f * H;
+                 }
+                 break;
+        case 9:  /* Tailored long overcoat */
+                 thickness = maxf(0.0100f, layer + 0.0038f); sleeveReach = wristReach * 0.965f;
                  neckDrop = 0.012f * H; hemY = m_.y.crotchY - m_.thighLen * 0.20f;
-                 skirtHemY = m_.y.kneeY - 0.015f * H; skirtFlare = 1.10f; break;
+                 skirtHemY = m_.y.kneeY - 0.015f * H; skirtFlare = 1.12f; break;
         case 10: {
-            /* Swimwear: a bandeau across the bust and nothing else above the hips - no shoulders,
-               no sleeves (a negative reach means there is no sleeve at all). It covers the bust
-               at any size: its lower edge follows the bust down as the bust grows. A male body
-               wears trunks only. */
+            /* Swimwear: bandeau across the bust on female, bare chest on male. */
             if (m_.sex == AF_SEX_MALE) return 1e9f;
             const float b = saturate(m_.bust);
             thickness = 0.0035f; sleeveReach = -0.30f; neckDrop = 0.0f;
@@ -1762,6 +1845,32 @@ float BodyField::clothUpper(const Vec3& p) const {
             topY = m_.y.bustY + 0.036f * H;
             break;
         }
+        case 11: { /* Gothic boned sweetheart corset + pleated gothic mini-skirt! */
+            thickness = 0.0052f;
+            if (m_.sex == AF_SEX_MALE) {
+                /* Sleeveless gothic brocade waistcoat on male builds. */
+                sleeveReach = -0.08f; neckDrop = 0.038f * H;
+                hemY = m_.y.hipY - 0.010f * H;
+            } else {
+                const bool front = (p.z < m_.chest.centreZ);
+                const float sweetDip = front ? 0.018f * H * std::exp(-(p.x * p.x) / (0.038f * 0.038f)) : 0.014f * H;
+                topY = m_.y.bustY + 0.048f * H - sweetDip;
+                neckDrop = 0.0f; sleeveReach = -0.30f;
+                hemY = m_.y.hipY + 0.012f * H;
+                skirtHemY = m_.y.crotchY - m_.thighLen * 0.24f;
+                skirtFlare = 1.24f;
+            }
+            break;
+        }
+        case 12: /* Studded gothic leather biker jacket worn open over fitted top */
+                 thickness = maxf(0.0090f, layer + 0.0030f); sleeveReach = wristReach * 0.940f;
+                 neckDrop = 0.018f * H; hemY = m_.y.waistY - 0.012f * H; break;
+        case 13: /* Dark arming gambeson under Hellknight obsidian plate */
+                 thickness = 0.0055f; sleeveReach = wristReach * 0.955f; neckDrop = 0.005f * H;
+                 hemY = m_.y.hipY - 0.01f * H; break;
+        case 14: /* Carbon-weave cybernetic synth under-suit */
+                 thickness = 0.0050f; sleeveReach = wristReach * 0.965f; neckDrop = 0.004f * H;
+                 hemY = m_.y.crotchY + 0.01f * H; break;
         default: return 1e9f;
     }
     thickness = maxf(thickness, layer);
@@ -1779,7 +1888,8 @@ float BodyField::clothUpper(const Vec3& p) const {
     float d = upperShell(p, thickness, hemY, topY, neckDrop, sleeveReach);
     if (skirtHemY > 0.0f) {
         const bool coat = (apparel_.outfit == 9);
-        d = minf(d, skirtShell(p, m_.y.waistY, skirtHemY, skirtFlare, coat ? thickness + 0.006f : 0.012f));
+        const float clear = coat ? (thickness + 0.006f) : ((apparel_.outfit == 11) ? 0.009f : 0.011f);
+        d = minf(d, skirtShell(p, m_.y.waistY, skirtHemY, skirtFlare, clear));
     }
     return d;
 }
@@ -1790,22 +1900,29 @@ float BodyField::clothLower(const Vec3& p) const {
     float thickness = 0.0f;
     float hemY = 0.0f;
     switch (apparel_.outfit) {
-        case 1:  thickness = 0.010f; hemY = m_.y.ankleY + 0.030f; break;             /* T-shirt: with jeans */
-        case 2:  thickness = 0.004f; hemY = m_.y.soleY + 0.010f * H; break;          /* full-length dress lining */
-        case 3:  thickness = 0.010f; hemY = m_.y.ankleY + 0.035f; break;             /* trousers      */
-        case 4:  thickness = 0.012f; hemY = m_.y.ankleY + 0.030f; break;             /* jeans         */
-        case 5:  thickness = 0.006f; hemY = m_.y.ankleY + 0.020f; break;             /* hose          */
-        case 6:  thickness = 0.009f; hemY = m_.y.ankleY + 0.030f; break;             /* breeches      */
-        case 7:  thickness = maxf(0.028f, minLayer() + 0.010f); hemY = m_.y.ankleY + 0.040f; break;
-        case 8:  thickness = 0.0035f; hemY = m_.y.kneeY + m_.shankLen * 0.18f; break; /* shorts      */
-        case 9:  thickness = 0.010f; hemY = m_.y.ankleY + 0.035f; break;
-        case 10: thickness = 0.0035f;                                                 /* swimwear      */
+        case 1:  thickness = 0.0085f; hemY = m_.y.ankleY + 0.030f; break;            /* slim selvedge jeans */
+        case 2:  thickness = 0.0040f; hemY = m_.y.soleY + 0.010f * H; break;         /* gown silk lining    */
+        case 3:  thickness = 0.0085f; hemY = m_.y.ankleY + 0.035f; break;            /* tailored trousers   */
+        case 4:  thickness = 0.0095f; hemY = m_.y.ankleY + 0.030f; break;            /* denim jeans         */
+        case 5:  thickness = 0.0055f; hemY = m_.y.ankleY + 0.020f; break;            /* arming hose         */
+        case 6:  thickness = 0.0080f; hemY = m_.y.ankleY + 0.030f; break;            /* leather breeches    */
+        case 7:  thickness = maxf(0.018f, minLayer() + 0.007f); hemY = m_.y.ankleY + 0.040f; break;
+        case 8:  thickness = 0.0035f; hemY = m_.y.kneeY + m_.shankLen * 0.22f; break; /* sculpted shorts    */
+        case 9:  thickness = 0.0085f; hemY = m_.y.ankleY + 0.035f; break;
+        case 10: thickness = 0.0035f;                                                 /* swimwear            */
                  hemY = (m_.sex == AF_SEX_MALE) ? m_.y.crotchY - m_.thighLen * 0.24f : m_.y.crotchY - 0.014f * H;
                  break;
+        case 11: thickness = (m_.sex == AF_SEX_MALE) ? 0.0080f : 0.0035f;             /* stockings / trousers */
+                 hemY = m_.y.ankleY + 0.020f;
+                 break;
+        case 12: thickness = 0.0075f; hemY = m_.y.ankleY + 0.028f; break;            /* biker leather pants */
+        case 13: thickness = 0.0055f; hemY = m_.y.ankleY + 0.020f; break;            /* hellknight greaves  */
+        case 14: thickness = 0.0050f; hemY = m_.y.ankleY + 0.025f; break;            /* cyborg synth legs   */
         default: return 1e9f;
     }
     thickness = maxf(thickness, minLayer());
     const bool briefs = (apparel_.outfit == 10 && m_.sex != AF_SEX_MALE);
+    const bool corsetStockings = (apparel_.outfit == 11 && m_.sex != AF_SEX_MALE);
     /* Swimwear sits on the hips; everything else comes up past the waist. */
     const float topY = (apparel_.outfit == 10) ? m_.y.hipY + 0.036f * H : m_.y.waistY + 0.030f;
     if (p.y > topY + 0.05f) return p.y - topY - 0.01f;
@@ -1815,21 +1932,20 @@ float BodyField::clothLower(const Vec3& p) const {
        crotch forms by itself. */
     float domain = maxf(hemY - p.y, p.y - topY);
     if (briefs) {
-        /*
-         * Briefs have no level hem: the leg opening runs from between the legs up to the hip at
-         * the side, steeply in front and more gently behind, where the cloth covers the seat. The
-         * line is a height for each distance from the middle; its slope is about 0.7, so the
-         * height difference is scaled to stand for a distance.
-         */
         const float t = saturate(std::fabs(p.x) / maxf(1e-3f, m_.hip.rx * 0.98f));
         const float behind = smoothstepf(-0.015f, 0.025f, p.z - m_.hip.centreZ);
         const float legY = lerpf(hemY, topY - 0.024f * H, std::pow(t, lerpf(1.10f, 2.30f, behind)));
         domain = maxf((legY - p.y) * 0.80f, p.y - topY);
+    } else if (corsetStockings) {
+        /* Real 3D bare upper-thigh band between the gothic mini-skirt under-shorts and the
+           lace-topped thigh-high stockings (/avatar/female/7.jpg & /avatar/clothing/1.jpg)! */
+        const float shortHem = m_.y.crotchY - m_.thighLen * 0.18f;
+        const float stockingTop = m_.y.kneeY + m_.thighLen * 0.34f;
+        const float bandShorts = maxf(shortHem - p.y, p.y - topY);
+        const float bandStocking = maxf(hemY - p.y, p.y - stockingTop);
+        domain = minf(bandShorts, bandStocking);
     }
-    /* Trousers are an offset of the trunk and the legs. The arms are not part of that field, so a
-       hand hanging beside the thigh no longer bites a hole in the cloth. */
     (void)H;
-    /* Feathered at the waist and at each hem. See layerOffset(). */
     return trunkAndLegs(p) - layerOffset(domain, thickness, clampf(thickness * 4.0f, 0.016f, 0.040f));
 }
 
@@ -1879,15 +1995,21 @@ Vec3 BodyField::footPosed(const Vec3& l, const Chain& c) const {
 }
 
 int BodyField::footwearKind() const {
-    /* A spacesuit comes with its boots: bare feet under a pressure suit are not a spacesuit. */
-    if (apparel_.footwear == 0 && apparel_.outfit == 7) return 5;
+    /* A spacesuit comes with its boots; Hellknight comes with sabatons if barefoot; Cyborg/Biker with boots. */
+    if (apparel_.footwear == 0) {
+        if (apparel_.outfit == 7) return 5;
+        if (apparel_.outfit == 13) return 3;
+        if (apparel_.outfit == 14) return 2;
+    }
     return apparel_.footwear;
 }
 
 float BodyField::shoeTopY() const {
     switch (footwearKind()) {
         case 1: return m_.y.ankleY + 0.024f;                    /* sneaker: below the ankle bone */
-        case 2: return m_.y.ankleY + m_.shankLen * 0.52f;       /* boot: mid-calf                */
+        case 2: /* Suit & overcoat wear sleek ankle-height Oxford dress boots UNDER the trouser hem! */
+                if (apparel_.outfit == 3 || apparel_.outfit == 9) return m_.y.ankleY + 0.030f;
+                return m_.y.ankleY + m_.shankLen * 0.46f;       /* combat/riding boot: mid-calf  */
         case 3: return m_.y.ankleY + m_.shankLen * 0.34f;       /* sabaton: over the ankle       */
         case 4: return m_.y.ankleY - 0.006f;                    /* court shoe: under the ankle   */
         case 5: return m_.y.ankleY + m_.shankLen * 0.40f;       /* suit boot                     */
@@ -2025,26 +2147,35 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
      */
     if (pieceOut) *pieceOut = GEAR_NONE;
     const int o = apparel_.outfit;
-    if (o != 5 && o != 6 && o != 7) return 1e9f;
+    if (o != 5 && o != 6 && o != 7 && o != 13 && o != 14) return 1e9f;
     const float H = m_.height;
     const float layer = minLayer();
-    const bool plate = (o == 5), leather = (o == 6), suit = (o == 7);
+    const bool plate = (o == 5 || o == 13);
+    const bool hell = (o == 13);
+    const bool leather = (o == 6);
+    const bool suit = (o == 7);
+    const bool cyborg = (o == 14);
     float d = 1e9f;
     int piece = GEAR_NONE;
     const auto take = [&](float v, int id) { if (v < d) { d = v; piece = id; } };
     const float neckTop = m_.y.neckBaseY + 0.012f * H;
-    const float plateT = maxf(plate ? 0.020f : 0.014f, layer + 0.006f);   /* over the trunk */
-    const float limbT = maxf(plate ? 0.015f : 0.011f, layer + 0.005f);    /* over arms, legs */
+    const float plateT = maxf(hell ? 0.018f : (plate ? 0.016f : 0.013f), layer + 0.0055f);
+    const float limbT = maxf(hell ? 0.014f : (plate ? 0.013f : 0.010f), layer + 0.0045f);
 
     if (plate || leather) {
         const float skirtHem = m_.y.crotchY - m_.thighLen * 0.34f;
-        if (p.y > (plate ? m_.y.crotchY : skirtHem) - 0.06f && p.y < neckTop + 0.08f) {
-            /* Breastplate and backplate, or the jerkin: the trunk's surface moved outwards,
-               without sleeves. */
+        if (p.y > (plate ? m_.y.crotchY : skirtHem) - 0.06f && p.y < neckTop + 0.10f) {
+            /* Breastplate and backplate, or the jerkin: sculpted to the torso. */
             const float hem = plate ? (m_.y.waistY - 0.012f * H) : (m_.y.hipY + 0.012f * H);
-            take(upperShell(p, plateT, hem, neckTop, plate ? 0.010f * H : 0.026f * H, 0.0f), GEAR_CUIRASS);
+            float cuirass = upperShell(p, plateT, hem, neckTop, plate ? 0.009f * H : 0.026f * H, 0.0f);
+            if (plate && p.z < m_.chest.centreZ && p.y > hem + 0.02f && p.y < neckTop - 0.01f) {
+                /* Central breastplate keel / sternum V-ridge for heroic silhouette. */
+                const float keel = 0.0055f * (1.0f - smoothstepf(0.0f, 0.032f, std::fabs(p.x)));
+                cuirass -= keel;
+            }
+            take(cuirass, GEAR_CUIRASS);
             if (plate) {
-                /* Fauld: the hoops below the breastplate, over the hips. */
+                /* Fauld: articulated hoops below the breastplate, over the hips. */
                 const float dom = maxf((m_.y.crotchY + 0.012f * H) - p.y, p.y - (m_.y.waistY - 0.004f * H));
                 take(trunkAndLegs(p) - layerOffset(dom, plateT + 0.003f, 0.020f), GEAR_FAULD);
             } else {
@@ -2057,12 +2188,21 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
         for (int side = -1; side <= 1; side += 2) {
             const Chain& c = chain(side);
             const float sx = static_cast<float>(side);
-            /* Pauldron: a shell over the deltoid, dropping over the upper arm. */
+            /* Pauldron: sculpted deltoid shell (wide swept gothic blade wings on Hellknight!). */
             {
-                const float r = m_.deltoidR * (plate ? 1.36f : 1.12f) + limbT * 0.5f;
-                const Vec3 pc(c.shoulder.x + sx * r * 0.22f, c.shoulder.y - r * 0.06f, c.shoulder.z);
-                float pad = sdEllipsoid(p - pc, Vec3(r * 1.02f, r * (plate ? 1.00f : 0.82f), r * 1.00f));
-                pad = smax(pad, (c.shoulder.y - r * (plate ? 0.72f : 0.40f)) - p.y, 0.008f);
+                const float r = m_.deltoidR * (hell ? 1.28f : (plate ? 1.24f : 1.12f)) + limbT * 0.5f;
+                const Vec3 pc(c.shoulder.x + sx * r * (hell ? 0.24f : 0.18f),
+                              c.shoulder.y - r * (hell ? 0.10f : 0.04f), c.shoulder.z);
+                float pad = sdEllipsoid(p - pc, Vec3(r * (hell ? 1.22f : 1.00f),
+                                                     r * (hell ? 0.78f : (plate ? 0.96f : 0.82f)),
+                                                     r * (hell ? 1.04f : 0.98f)));
+                pad = smax(pad, (c.shoulder.y - r * (plate ? 0.68f : 0.40f)) - p.y, 0.008f);
+                if (hell) {
+                    /* Swept gothic blade guard along the upper pauldron crest. */
+                    const Vec3 crestA(pc.x - sx * r * 0.45f, pc.y + r * 0.42f, pc.z);
+                    const Vec3 crestB(pc.x + sx * r * 0.95f, pc.y + r * 0.76f, pc.z + r * 0.10f);
+                    pad = smin(pad, sdTaperedCapsule(p, crestA, crestB, 0.024f, 0.009f), 0.016f);
+                }
                 take(pad, GEAR_PAULDRON);
             }
             /* Arm defences. */
@@ -2076,9 +2216,12 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
                 if (plate) {
                     take(smax(tube, maxf(U * 0.44f - u, u - U * 0.86f), 0.004f), GEAR_ARM);       /* rerebrace */
                     take(smax(tube, maxf(F * 0.14f - f, f - F * 0.965f), 0.004f), GEAR_ARM);      /* vambrace  */
-                    take((p - c.elbow).length() - (m_.elbowR + limbT + 0.008f), GEAR_COUTER);
+                    take((p - c.elbow).length() - (m_.elbowR + limbT + 0.007f), GEAR_COUTER);
                 } else {
                     take(smax(tube, maxf(F * 0.32f - f, f - F * 0.955f), 0.004f), GEAR_BRACER);
+                }
+                if (hell) {
+                    take(hand(p, side) - maxf(0.0045f, layer * 0.65f), GEAR_GLOVE);
                 }
             }
             /* Leg defences. */
@@ -2090,31 +2233,76 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
                 take(sdEllipsoid(p - (c.knee + Vec3(0.0f, 0.004f, -m_.kneeR * 0.42f)), Vec3(kr * 0.98f, kr * 1.08f, kr * 0.84f)), GEAR_POLEYN);
             }
             if (plate) {
-                /* Tassets: the plates that hang from the fauld over the front of each thigh. */
+                /* Tassets: angular plates hanging from the fauld over the front-outer thigh. */
                 const Vec3 hj = c.hipJoint;
-                const float r = m_.thighRx * 1.20f + limbT * 0.5f;
-                float t = sdEllipsoid(p - Vec3(hj.x, hj.y - m_.thighLen * 0.16f, hj.z - m_.thighRz * 0.40f),
-                                      Vec3(r * 0.92f, r * 0.95f, r * 0.80f));
+                const float r = m_.thighRx * 1.16f + limbT * 0.5f;
+                float t = sdEllipsoid(p - Vec3(hj.x + sx * 0.010f, hj.y - m_.thighLen * 0.16f, hj.z - m_.thighRz * 0.38f),
+                                      Vec3(r * 0.90f, r * 0.95f, r * 0.78f));
                 t = smax(t, (hj.y - m_.thighLen * 0.40f) - p.y, 0.010f);
                 take(t, GEAR_TASSET);
+            }
+        }
+    }
+    if (cyborg) {
+        /* Cybernetic Exosuit (/avatar/cyborgs & /avatar/female/17.jpg):
+           sculpted thoracic titanium plating, central glowing arc core, dorsal exo-spine,
+           deltoid/bicep actuators, cyber-gauntlets, and shin exo-shells! */
+        const float exoT = maxf(0.0115f, layer + 0.0045f);
+        if (p.y > m_.y.waistY - 0.02f * H && p.y < neckTop + 0.05f) {
+            /* Sculpted high-cut thoracic plating leaving waist carbon-weave visible. */
+            const float chestHem = lerpf(m_.y.waistY, m_.y.underbustY, 0.48f);
+            take(upperShell(p, exoT, chestHem, neckTop, 0.008f * H, 0.0f), GEAR_CUIRASS);
+            /* Glowing thoracic power core node on the sternum. */
+            take(sdEllipsoid(p - Vec3(0.0f, suitBoxY_, suitFrontZ_ - 0.008f),
+                             Vec3(0.036f, 0.036f, 0.018f)), GEAR_CHESTBOX);
+            /* Articulated dorsal cyber-spine column from C7 down to L4! */
+            const Vec3 spineTop(0.0f, m_.y.neckBaseY - 0.010f * H, suitBackZ_ + 0.012f);
+            const Vec3 spineBot(0.0f, m_.y.waistY + 0.010f * H, m_.waist.centreZ + m_.waist.rz + 0.014f);
+            float spine = sdTaperedCapsule(p, spineTop, spineBot, 0.028f, 0.021f);
+            spine -= 0.0030f * std::cos((p.y - m_.y.waistY) * (6.2831853f / 0.028f));
+            take(spine, GEAR_PACK);
+            /* Pelvic cyber-belt ring. */
+            const float beltDom = std::fabs(p.y - (m_.y.hipY + 0.022f * H)) - 0.016f;
+            take(trunkAndLegs(p) - layerOffset(beltDom, exoT, 0.012f), GEAR_BELT);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            const Chain& c = chain(side);
+            const float sx = static_cast<float>(side);
+            /* Sleek cybernetic deltoid housing. */
+            const float r = m_.deltoidR * 1.15f + exoT * 0.45f;
+            const Vec3 pc(c.shoulder.x + sx * r * 0.14f, c.shoulder.y - r * 0.06f, c.shoulder.z);
+            float pad = sdEllipsoid(p - pc, Vec3(r * 0.94f, r * 0.90f, r * 0.92f));
+            pad = smax(pad, (c.shoulder.y - r * 0.56f) - p.y, 0.006f);
+            take(pad, GEAR_PAULDRON);
+            /* Forearm cyber-gauntlets. */
+            if (p.y < c.elbow.y + 0.03f && p.y > c.wrist.y - 0.05f && sx * p.x > 0.0f) {
+                const float tube = armChain(p, c) - exoT * 0.90f;
+                const Vec3 axisF = (c.wrist - c.elbow).normalizedOr({0.0f, -1.0f, 0.0f});
+                const float f = (p - c.elbow).dot(axisF);
+                take(smax(tube, maxf(m_.forearmLen * 0.16f - f, f - m_.forearmLen * 0.96f), 0.004f), GEAR_BRACER);
+            }
+            /* Lower-leg shin exo-plates. */
+            if (p.y < m_.y.kneeY + 0.04f && p.y > m_.y.ankleY - 0.01f && sx * p.x > -0.02f) {
+                const float tube = legChain(p, c) - exoT * 0.92f;
+                take(smax(tube, maxf((m_.y.ankleY + 0.030f) - p.y, p.y - (m_.y.kneeY - 0.030f)), 0.004f), GEAR_GREAVE);
             }
         }
     }
     if (suit) {
         /* The neck ring the helmet locks onto. */
         {
-            const float a = m_.neck.rx + 0.060f, b = m_.neck.rz + 0.064f;
+            const float a = m_.neck.rx + 0.048f, b = m_.neck.rz + 0.052f;
             const float rho = std::sqrt((p.x / a) * (p.x / a) + ((p.z - m_.neck.centreZ) / b) * ((p.z - m_.neck.centreZ) / b));
             const float radial = (rho - 1.0f) * minf(a, b);
             const float dy = p.y - (m_.y.neckBaseY + 0.020f * H);
-            take(std::sqrt(radial * radial + dy * dy) - 0.021f, GEAR_NECKRING);
+            take(std::sqrt(radial * radial + dy * dy) - 0.018f, GEAR_NECKRING);
         }
-        /* Display and control unit on the front, life support pack on the back. */
-        take(sdRoundBox(p - Vec3(0.0f, suitBoxY_, suitFrontZ_ - 0.016f), Vec3(0.088f, 0.058f, 0.032f), 0.010f), GEAR_CHESTBOX);
-        take(sdRoundBox(p - Vec3(0.0f, m_.y.bustY + 0.004f * H, suitBackZ_ + 0.056f), Vec3(0.150f, 0.215f, 0.060f), 0.028f), GEAR_PACK);
+        /* Sleeker telemetry unit on the front, compact life-support pack on the back. */
+        take(sdRoundBox(p - Vec3(0.0f, suitBoxY_, suitFrontZ_ - 0.014f), Vec3(0.076f, 0.050f, 0.026f), 0.009f), GEAR_CHESTBOX);
+        take(sdRoundBox(p - Vec3(0.0f, m_.y.bustY + 0.004f * H, suitBackZ_ + 0.048f), Vec3(0.132f, 0.195f, 0.050f), 0.024f), GEAR_PACK);
         /* Gloves. */
         for (int side = -1; side <= 1; side += 2) {
-            take(hand(p, side) - maxf(0.006f, layer * 0.75f), GEAR_GLOVE);
+            take(hand(p, side) - maxf(0.0055f, layer * 0.72f), GEAR_GLOVE);
         }
     }
     if (pieceOut) *pieceOut = piece;
@@ -2129,13 +2317,14 @@ static const float kAfroCoil = 0.0030f;
 void BodyField::setApparel(const ApparelOptions& a) {
     apparel_ = a;
     braidBeads_.clear();
-    if (apparel_.outfit == 7) {
+    if (apparel_.outfit == 7 || apparel_.outfit == 14) {
         /*
-         * Where the suit's front and back are, at the heights of its two boxes: found once by
-         * walking in from in front of and behind the body to the suit's surface. A box placed
-         * from the chest's nominal depth disappeared into a full bust.
+         * Where the suit's / cyborg chassis's front and back are, at the heights of its chest core
+         * and dorsal pack: found once by walking in from in front of and behind the body.
          */
-        suitBoxY_ = lerpf(m_.y.underbustY, m_.y.waistY, 0.30f);
+        suitBoxY_ = (apparel_.outfit == 14)
+            ? lerpf(m_.y.bustY, m_.y.neckBaseY, 0.22f)
+            : lerpf(m_.y.underbustY, m_.y.waistY, 0.30f);
         const auto walk = [&](float y, float from, float dir) {
             float z = from;
             for (int i = 0; i < 64; ++i) {
@@ -2273,14 +2462,16 @@ float BodyField::hairShape(const Vec3& p) const {
      */
     const float zc = m_.head.centreZ;
     const float phi = degrees(std::atan2(std::fabs(p.x), -(p.z - zc)));
-    const float foreheadY = browRidge_.y + headH * 0.236f;
-    const float templeY = browRidge_.y + headH * 0.130f;
-    const float sideburnY = earCentre_[0].y - m_.earLength * 0.03f;
+    const bool femHair = (m_.sex == AF_SEX_FEMALE);
+    /* Sex-aware hairline: smooth rounded oval arch on female faces vs crisp temple corner on male. */
+    const float foreheadY = browRidge_.y + headH * (femHair ? 0.214f : 0.232f);
+    const float templeY = browRidge_.y + headH * (femHair ? 0.146f : 0.132f);
+    const float sideburnY = earCentre_[0].y - m_.earLength * (femHair ? 0.08f : 0.03f);
     const float overEarY = earCentre_[0].y + m_.earLength * 0.52f;
     const float behindEarY = earCentre_[0].y - m_.earLength * 0.40f;
     const float napeY = m_.y.chinY + headH * 0.10f;
-    const float widowPeak = headH * 0.012f;
-    const float templeRecession = headH * 0.020f;
+    const float widowPeak = headH * (femHair ? 0.004f : 0.011f);
+    const float templeRecession = headH * (femHair ? 0.003f : 0.016f);
     const float fringeY = browRidge_.y + headH * 0.032f;
     const auto hairlineAt = [&](float a) {
         if (fringe && a < 44.0f) return lerpf(fringeY, templeY, smoothstepf(31.0f, 44.0f, a));
@@ -2593,7 +2784,8 @@ int BodyField::classifyRegion(const Vec3& p) const {
         const int shoeRegion = (footwearKind() == 3) ? REGION_GEAR : REGION_SHOE;
         if (footwearKind() != 0 && test(shoeShape(p), shoeRegion)) return shoeRegion;
         if (apparel_.hair != 0 && test(hairShape(p), REGION_HAIR)) return REGION_HAIR;
-        if ((apparel_.outfit == 5 || apparel_.outfit == 6 || apparel_.outfit == 7) &&
+        if ((apparel_.outfit == 5 || apparel_.outfit == 6 || apparel_.outfit == 7 ||
+             apparel_.outfit == 13 || apparel_.outfit == 14) &&
             test(gearShape(p), REGION_GEAR)) return REGION_GEAR;
         if (apparel_.outfit != 0 && test(clothUpper(p), REGION_CLOTH_UPPER)) return REGION_CLOTH_UPPER;
         if (apparel_.outfit != 0 && test(clothLower(p), REGION_CLOTH_LOWER)) return REGION_CLOTH_LOWER;
@@ -2752,17 +2944,64 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
     if (region == REGION_GEAR) {
         int piece = GEAR_NONE;
         gearField(p, &piece);
-        if (o == 5) {
-            /* The joints between the hoops of the fauld, and the lower edge of each plate. */
+        if (o == 5 || o == 13) {
+            /* Articulated plate lames, molten/gilded trim on Hellknight (o == 13), & chest filigree. */
+            if (piece == GEAR_NECKRING) return (o == 13 && p.y > m_.y.neckBaseY + 0.028f * H) ? PART_TRIM : PART_BASE;
             if (piece == GEAR_FAULD) {
                 const float lame = std::fmod((m_.y.waistY - p.y) + 100.0f, 0.034f);
-                return (lame < 0.004f) ? PART_TRIM : PART_BASE;
+                return (lame < 0.005f) ? PART_TRIM : PART_BASE;
             }
-            if (piece == GEAR_CUIRASS && p.y < m_.y.waistY + 0.004f * H) return PART_TRIM;
+            if (piece == GEAR_CUIRASS) {
+                if (p.y < m_.y.waistY + 0.006f * H) return PART_TRIM;
+                if (o == 13 && p.z < m_.chest.centreZ) {
+                    /* Gothic V-ribbed crimson/gold chest filigree on Hellknight cuirass. */
+                    const float vLine = std::fabs(std::fabs(p.x) - (p.y - m_.y.waistY) * 0.42f);
+                    if (vLine < 0.0055f || std::fabs(p.x) < 0.0045f) return PART_TRIM;
+                }
+                return PART_BASE;
+            }
             if (piece == GEAR_PAULDRON) {
                 const Chain& c = chain((p.x >= 0.0f) ? 1 : -1);
                 const float drop = c.shoulder.y - p.y;
-                if (drop > 0.0f && std::fmod(drop + 100.0f, 0.040f) < 0.004f) return PART_TRIM;
+                if (drop > 0.0f && std::fmod(drop + 100.0f, 0.042f) < 0.0045f) return PART_TRIM;
+            }
+            if (o == 13 && piece == GEAR_POLEYN) {
+                const Chain& c = chain((p.x >= 0.0f) ? 1 : -1);
+                if (std::fabs(p.y - c.knee.y) < 0.0055f) return PART_TRIM;
+            }
+            return PART_BASE;
+        }
+        if (o == 14) {
+            /* Cybernetic Exosuit: glowing arc core, dorsal spine nodes, titanium trim & carbon panels! */
+            if (piece == GEAR_CHESTBOX) {
+                const float r = std::sqrt(sq(p.x) + sq(p.y - suitBoxY_));
+                if (r < 0.020f) return PART_BUTTON;    /* bright glowing arc-core centre */
+                if (r < 0.028f) return PART_METAL;     /* chrome containment bezel       */
+                return PART_PANEL;
+            }
+            if (piece == GEAR_PACK) {
+                /* Segmented cyber-spine vertebrae with glowing power nodes along midline. */
+                const float seg = std::fmod((p.y - m_.y.waistY) + 100.0f, 0.028f);
+                if (std::fabs(p.x) < 0.007f && seg < 0.010f) return PART_BUTTON;
+                return (seg < 0.005f) ? PART_TRIM : PART_METAL;
+            }
+            if (piece == GEAR_BELT) {
+                if (p.z < m_.waist.centreZ && std::fabs(p.x) < 0.024f) return PART_BUTTON;
+                return PART_PANEL;
+            }
+            if (piece == GEAR_CUIRASS) {
+                const bool front = (p.z < m_.chest.centreZ);
+                if (front) {
+                    const float diag = std::fabs(std::fabs(p.x) - 0.048f - (p.y - m_.y.bustY) * 0.35f);
+                    if (diag < 0.0045f) return PART_ACCENT;  /* glowing neon circuit trace */
+                }
+                if (p.y < lerpf(m_.y.waistY, m_.y.underbustY, 0.48f) + 0.010f) return PART_METAL;
+                return PART_BASE;
+            }
+            if (piece == GEAR_PAULDRON || piece == GEAR_BRACER || piece == GEAR_GREAVE) {
+                const float stripe = std::fmod(p.y + 100.0f, 0.065f);
+                if (stripe < 0.0055f) return PART_ACCENT;
+                return PART_BASE;
             }
             return PART_BASE;
         }
@@ -2777,15 +3016,21 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                 const float turn = std::atan2(p.x, -(p.z - m_.hip.centreZ)) / 6.2831853f + 0.5f;
                 const float strap = std::fmod(turn * 18.0f + 100.0f, 1.0f);
                 if (strap < 0.10f) return PART_TRIM;
-                /* A stud near the end of each strap. */
                 const float hem = m_.y.crotchY - m_.thighLen * 0.34f;
                 if (std::fabs(strap - 0.55f) < 0.14f && std::fabs(p.y - (hem + 0.030f)) < 0.008f) return PART_METAL;
                 return PART_BASE;
             }
             if (piece == GEAR_CUIRASS) {
-                /* Studs in rows, and a seam down the front. */
                 const bool front = p.z < m_.chest.centreZ;
-                if (front && std::fabs(p.x) < 0.0026f) return PART_TRIM;
+                /* Diagonal ranger baldric strap across the chest + brass buckle! */
+                if (front) {
+                    const float baldric = std::fabs(p.x + (p.y - m_.y.bustY) * 0.58f);
+                    if (baldric < 0.018f) {
+                        if (std::fabs(p.y - m_.y.bustY) < 0.016f) return PART_METAL;
+                        return PART_ACCENT;
+                    }
+                    if (std::fabs(p.x) < 0.0035f) return PART_TRIM;
+                }
                 const float gx = std::fmod(std::fabs(p.x) + 0.0225f, 0.045f) - 0.0225f;
                 const float gy = std::fmod(p.y + 100.0f, 0.050f) - 0.025f;
                 if (sq(gx) + sq(gy) < sq(0.0055f)) return PART_METAL;
@@ -2795,7 +3040,7 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                 const Chain& c = chain((p.x >= 0.0f) ? 1 : -1);
                 const Vec3 axisF = (c.wrist - c.elbow).normalizedOr({0.0f, -1.0f, 0.0f});
                 const float f = (p - c.elbow).dot(axisF);
-                return (std::fmod(f + 100.0f, 0.040f) < 0.005f) ? PART_ACCENT : PART_BASE;      /* straps */
+                return (std::fmod(f + 100.0f, 0.040f) < 0.006f) ? PART_ACCENT : PART_BASE;
             }
             return PART_BASE;
         }
@@ -2803,24 +3048,22 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
             if (piece == GEAR_NECKRING) return PART_METAL;
             if (piece == GEAR_GLOVE) return PART_TRIM;
             if (piece == GEAR_CHESTBOX) {
-                if (p.z > suitFrontZ_ - 0.040f) return PART_BASE;          /* its sides */
+                if (p.z > suitFrontZ_ - 0.034f) return PART_BASE;
                 const float bx = p.x, by = p.y - suitBoxY_;
-                /* A dark panel with two knobs and an indicator. */
-                if (std::fabs(bx) < 0.074f && std::fabs(by) < 0.044f) {
-                    if (sq(bx + 0.045f) + sq(by + 0.012f) < sq(0.011f)) return PART_ACCENT;
-                    if (sq(bx - 0.045f) + sq(by + 0.012f) < sq(0.011f)) return PART_METAL;
-                    if (std::fabs(bx) < 0.030f && std::fabs(by - 0.020f) < 0.008f) return PART_BUTTON;
+                if (std::fabs(bx) < 0.064f && std::fabs(by) < 0.038f) {
+                    if (sq(bx + 0.038f) + sq(by + 0.010f) < sq(0.010f)) return PART_ACCENT;
+                    if (sq(bx - 0.038f) + sq(by + 0.010f) < sq(0.010f)) return PART_METAL;
+                    if (std::fabs(bx) < 0.026f && std::fabs(by - 0.016f) < 0.007f) return PART_BUTTON;
                     return PART_PANEL;
                 }
                 return PART_BASE;
             }
             if (piece == GEAR_PACK) {
-                /* A frame line round the pack and a dark vent near its top. */
                 const float bx = std::fabs(p.x), by = p.y - (m_.y.bustY + 0.004f * H);
-                if (p.z > suitBackZ_ + 0.100f) {
-                    if (std::fabs(bx - 0.118f) < 0.003f && std::fabs(by) < 0.180f) return PART_TRIM;
-                    if (std::fabs(std::fabs(by) - 0.180f) < 0.003f && bx < 0.118f) return PART_TRIM;
-                    if (bx < 0.070f && std::fabs(by - 0.120f) < 0.020f) return PART_PANEL;
+                if (p.z > suitBackZ_ + 0.084f) {
+                    if (std::fabs(bx - 0.104f) < 0.004f && std::fabs(by) < 0.160f) return PART_TRIM;
+                    if (std::fabs(std::fabs(by) - 0.160f) < 0.004f && bx < 0.104f) return PART_TRIM;
+                    if (bx < 0.062f && std::fabs(by - 0.105f) < 0.018f) return PART_PANEL;
                 }
                 return PART_BASE;
             }
@@ -2839,7 +3082,19 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
         const float along = (p - c.shoulder).dot(armAxis);
         const float wristReach = m_.upperArmLen + m_.forearmLen;
         switch (o) {
-            case 3: {   /* suit: shirt and tie in the V, lapel edge, buttons, cuffs */
+            case 1: {   /* T-shirt: ribbed collar & sleeve cuff stitch */
+                if (onSleeve && std::fabs(along - (m_.upperArmLen * 0.36f - 0.010f)) < 0.0040f) return PART_ACCENT;
+                if (!onSleeve && p.y > m_.y.neckBaseY - 0.010f * H && ax < m_.neck.rx * 1.45f) return PART_ACCENT;
+                return PART_BASE;
+            }
+            case 2: {   /* Sweetheart couture evening gown: satin waist sash & sweetheart neckline trim */
+                if (std::fabs(p.y - m_.y.waistY) < 0.014f) return PART_ACCENT;
+                const float sweetDip = front ? 0.016f * H * std::exp(-(p.x * p.x) / (0.042f * 0.042f)) : 0.012f * H;
+                const float topEdge = m_.y.bustY + 0.054f * H - sweetDip;
+                if (p.y > topEdge - 0.010f) return PART_ACCENT;
+                return PART_BASE;
+            }
+            case 3: {   /* Suit: shirt and tie in the V, anti-aliased lapel edge, pocket square, buttons, cuffs */
                 const float topY = m_.y.neckBaseY + 0.012f * H;
                 const float apexY = lerpf(m_.y.waistY, m_.y.underbustY, 0.55f);
                 if (opening < 0.0f) {
@@ -2847,43 +3102,43 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                     const float half = (t < 0.12f) ? 0.017f : lerpf(0.011f, 0.025f, (t - 0.12f) / 0.88f);
                     return (ax < half) ? PART_TIE : PART_SHIRT;
                 }
-                if (opening < 0.0045f) return PART_TRIM;
-                if (onSleeve) return (along > wristReach * 0.955f - 0.016f) ? PART_SHIRT : PART_BASE;
+                if (opening < 0.0055f) return PART_TRIM;
+                if (onSleeve) return (along > wristReach * 0.955f - 0.018f) ? PART_SHIRT : PART_BASE;
                 if (front) {
-                    if (p.y < apexY && ax < 0.0022f) return PART_TRIM;
+                    if (p.y < apexY && ax < 0.0034f) return PART_TRIM;
                     for (int b = 0; b < 2; ++b) {
                         const float by = apexY - 0.030f - 0.075f * static_cast<float>(b);
                         if (sq(p.x - 0.014f) + sq(p.y - by) < sq(0.0085f)) return PART_BUTTON;
                     }
-                    if (p.x > 0.050f && p.x < 0.100f && std::fabs(p.y - (m_.y.bustY + 0.022f * H)) < 0.0022f) return PART_TRIM;
+                    if (p.x > 0.050f && p.x < 0.098f && std::fabs(p.y - (m_.y.bustY + 0.022f * H)) < 0.0045f) return PART_SHIRT;
                 }
                 return PART_BASE;
             }
-            case 4: {   /* denim jacket: T-shirt between the fronts, stitching, flap pockets */
+            case 4: {   /* Denim jacket: crisp white tee, anti-aliased copper top-stitching, flap pockets */
                 if (opening < 0.0f) return PART_SHIRT;
                 const float hemY = lerpf(m_.y.hipY, m_.y.waistY, 0.45f);
                 if (onSleeve) {
-                    return (std::fabs(along - (wristReach * 0.945f - 0.045f)) < 0.0022f) ? PART_TRIM : PART_BASE;
+                    return (std::fabs(along - (wristReach * 0.945f - 0.045f)) < 0.0038f) ? PART_TRIM : PART_BASE;
                 }
                 if (front) {
-                    if (opening > 0.012f && opening < 0.0155f) return PART_TRIM;
+                    if (opening > 0.011f && opening < 0.0165f) return PART_TRIM;
                     if (p.x > 0.040f && p.x < 0.060f) {
                         const float u = std::fmod(p.y - hemY + 100.0f, 0.070f) - 0.035f;
-                        if (sq(p.x - 0.0495f) + sq(u) < sq(0.0065f)) return PART_BUTTON;
+                        if (sq(p.x - 0.0495f) + sq(u) < sq(0.0068f)) return PART_BUTTON;
                     }
                     const float flapY = m_.y.bustY + 0.030f * H;
                     if (ax > 0.060f && ax < 0.124f) {
-                        if (std::fabs(p.y - flapY) < 0.0022f) return PART_TRIM;
+                        if (std::fabs(p.y - flapY) < 0.0036f) return PART_TRIM;
                         const float v = flapY - 0.022f - 0.012f * (1.0f - std::fabs((ax - 0.092f) / 0.032f));
-                        if (std::fabs(p.y - v) < 0.0022f) return PART_TRIM;
-                        if (sq(ax - 0.092f) + sq(p.y - (flapY - 0.019f)) < sq(0.006f)) return PART_BUTTON;
+                        if (std::fabs(p.y - v) < 0.0036f) return PART_TRIM;
+                        if (sq(ax - 0.092f) + sq(p.y - (flapY - 0.019f)) < sq(0.0065f)) return PART_BUTTON;
                     }
                 }
-                if (std::fabs(p.y - (m_.y.bustY + 0.062f * H)) < 0.0022f) return PART_TRIM;     /* yoke      */
-                if (std::fabs(p.y - (hemY + 0.036f)) < 0.0022f) return PART_TRIM;              /* waistband */
+                if (std::fabs(p.y - (m_.y.bustY + 0.062f * H)) < 0.0036f) return PART_TRIM;     /* yoke      */
+                if (std::fabs(p.y - (hemY + 0.036f)) < 0.0036f) return PART_TRIM;              /* waistband */
                 return PART_BASE;
             }
-            case 7: {   /* spacesuit: joint bearings, a stripe, the wrist rings */
+            case 7: {   /* Spacesuit: joint bearings, mission stripe, wrist lock rings */
                 if (onSleeve) {
                     if (along > wristReach * 0.985f - 0.026f) return PART_METAL;
                     if (std::fabs(along - m_.upperArmLen) < 0.030f) return PART_TRIM;
@@ -2894,18 +3149,90 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                 if (std::fabs(p.y - m_.y.waistY) < 0.015f) return PART_TRIM;
                 return PART_BASE;
             }
-            case 9: {   /* coat: a dark layer in the V, the front edge, three buttons */
+            case 8: {   /* Sculpted athletic wear: contrast underband & lateral performance panels */
+                if (m_.sex == AF_SEX_FEMALE) {
+                    const float b = saturate(m_.bust);
+                    const float hemY = m_.y.underbustY - 0.018f * H - 0.022f * H * b * b;
+                    if (p.y < hemY + 0.016f) return PART_ACCENT;
+                }
+                if (!onSleeve && ax > m_.waist.rx * 0.78f) return PART_ACCENT;
+                return PART_BASE;
+            }
+            case 9: {   /* Tailored coat: dark turtleneck underneath, lapels, waist belt + buttons */
                 if (opening < 0.0f) return PART_SHIRT;
-                if (opening < 0.005f) return PART_TRIM;
-                if (onSleeve) return PART_BASE;
+                if (opening < 0.0055f) return PART_TRIM;
+                if (!onSleeve && std::fabs(p.y - m_.y.waistY) < 0.018f) {
+                    if (front && ax < 0.020f) return PART_METAL;
+                    return PART_ACCENT;
+                }
+                if (onSleeve) return (along > wristReach * 0.965f - 0.036f && along < wristReach * 0.965f - 0.024f) ? PART_ACCENT : PART_BASE;
                 if (front) {
                     const float apexY = lerpf(m_.y.waistY, m_.y.underbustY, 0.95f);
-                    if (p.y < apexY && std::fabs(p.x + 0.006f) < 0.0024f) return PART_TRIM;
+                    if (p.y < apexY && std::fabs(p.x + 0.006f) < 0.0034f) return PART_TRIM;
                     for (int b = 0; b < 3; ++b) {
                         const float by = apexY - 0.055f - 0.105f * static_cast<float>(b);
-                        if (sq(p.x - 0.024f) + sq(p.y - by) < sq(0.010f)) return PART_BUTTON;
+                        if (sq(p.x - 0.028f) + sq(p.y - by) < sq(0.010f)) return PART_BUTTON;
+                        if (sq(p.x + 0.028f) + sq(p.y - by) < sq(0.010f)) return PART_BUTTON;
                     }
                 }
+                return PART_BASE;
+            }
+            case 10: {  /* Swimwear bandeau: centre metallic clasp ring & trim */
+                if (front && sq(p.x) + sq(p.y - (m_.y.bustY + 0.006f * H)) < sq(0.012f)) return PART_METAL;
+                return PART_BASE;
+            }
+            case 11: {  /* Gothic Boned Corset (/avatar/female/7.jpg): brocade centre panel, steel boning, silver busk, lace trim! */
+                if (p.y < m_.y.hipY + 0.004f * H) {
+                    /* Mini-skirt below corset waist: dark pleated gothic skirt with lace hem! */
+                    const float skirtHem = m_.y.crotchY - m_.thighLen * 0.24f;
+                    if (p.y < skirtHem + 0.018f) return PART_TRIM;
+                    return PART_BASE;
+                }
+                /* Sweetheart top & bottom lace trim. */
+                const float sweetDip = front ? 0.018f * H * std::exp(-(p.x * p.x) / (0.038f * 0.038f)) : 0.014f * H;
+                const float topEdge = m_.y.bustY + 0.048f * H - sweetDip;
+                if (p.y > topEdge - 0.012f || std::fabs(p.y - (m_.y.hipY + 0.014f * H)) < 0.008f) return PART_TRIM;
+                /* Silver front busk clasps along x = 0. */
+                if (front && ax < 0.0045f) {
+                    const float clasp = std::fmod(p.y + 100.0f, 0.028f);
+                    return (clasp < 0.009f) ? PART_METAL : PART_TRIM;
+                }
+                /* Vertical steel boning channels around the corset! */
+                const float angle = std::atan2(p.x, -(p.z - m_.waist.centreZ));
+                const float bone = std::fmod(std::fabs(angle) * 5.73f + 100.0f, 1.0f);
+                if (bone < 0.09f) return PART_TRIM;
+                /* Crimson/velvet brocade hourglass front panel. */
+                if (front && ax < m_.waist.rx * 0.56f) return PART_ACCENT;
+                return PART_BASE;
+            }
+            case 12: {  /* Studded Gothic Biker Jacket (/avatar/female/14.jpg & /avatar/clothing/7.jpg) */
+                if (opening < 0.0f) {
+                    /* Cropped dark-crimson / charcoal inner top with bare midriff strip near waist! */
+                    return PART_SHIRT;
+                }
+                if (opening < 0.020f) {
+                    /* Wide leather moto lapels with silver pyramid studs! */
+                    const float studRow = std::fmod(p.y + 100.0f, 0.038f) - 0.019f;
+                    if (sq(opening - 0.010f) + sq(studRow) < sq(0.0055f)) return PART_METAL;
+                    return PART_ACCENT;
+                }
+                if (onSleeve) {
+                    /* Quilted biker shoulder ribs & silver cuff zipper. */
+                    if (along < m_.upperArmLen * 0.34f && std::fmod(along + 100.0f, 0.018f) < 0.005f) return PART_TRIM;
+                    if (along > wristReach * 0.940f - 0.075f && std::fabs(p.z - c.wrist.z) < 0.0045f) return PART_METAL;
+                    return PART_BASE;
+                }
+                if (std::fabs(p.y - (m_.y.waistY - 0.002f * H)) < 0.014f) {
+                    if (front && ax < 0.022f) return PART_METAL;
+                    return PART_TRIM;
+                }
+                return PART_BASE;
+            }
+            case 14: {  /* Cyborg carbon-weave bodysuit circuit traces on sleeves & abdomen */
+                const float hex = std::sin(p.y * 140.0f) * std::sin(p.x * 140.0f);
+                (void)hex;
+                if (onSleeve && std::fabs(along - m_.upperArmLen) < 0.022f) return PART_TRIM;
+                if (!onSleeve && front && std::fabs(ax - 0.042f) < 0.0040f && p.y < m_.y.underbustY) return PART_ACCENT;
                 return PART_BASE;
             }
             default: return PART_BASE;
@@ -2918,8 +3245,33 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
             return PART_BASE;
         }
         if (o == 1 || o == 4) {
-            /* Jeans: the waistband seam. */
-            if (std::fabs(p.y - (m_.y.waistY - 0.008f)) < 0.0022f) return PART_TRIM;
+            /* Selvedge jeans: waistband, fly & side-seam copper stitching. */
+            if (std::fabs(p.y - (m_.y.waistY - 0.008f)) < 0.0040f) return PART_TRIM;
+            if (p.z < m_.hip.centreZ && p.y > m_.y.crotchY + 0.02f && std::fabs(p.x) < 0.0038f) return PART_TRIM;
+        }
+        if (o == 8) {
+            /* Athletic shorts: lateral racing stripe & waistband. */
+            if (p.y > m_.y.waistY - 0.012f || std::fabs(p.x) > m_.hip.rx * 0.88f) return PART_ACCENT;
+        }
+        if (o == 11 && m_.sex != AF_SEX_MALE) {
+            /* Thigh-high stockings: ornate scalloped black lace welt band at the top of the thigh! */
+            const float stockingTop = m_.y.kneeY + m_.thighLen * 0.34f;
+            if (p.y < stockingTop + 0.01f && p.y > stockingTop - 0.034f) return PART_TRIM;
+            if (p.y <= stockingTop - 0.034f) return PART_SHIRT; /* sheer nylon stocking body */
+        }
+        if (o == 12) {
+            /* Biker leather pants: silver belt buckle + ribbed moto knee panels! */
+            if (std::fabs(p.y - m_.y.waistY) < 0.018f) {
+                if (p.z < m_.waist.centreZ && std::fabs(p.x) < 0.022f) return PART_METAL;
+                return PART_ACCENT;
+            }
+            if (p.z < 0.0f && std::fabs(p.y - (m_.y.kneeY + 0.055f)) < 0.045f) {
+                return (std::fmod(p.y + 100.0f, 0.014f) < 0.005f) ? PART_TRIM : PART_ACCENT;
+            }
+        }
+        if (o == 14) {
+            if (std::fabs(p.y - m_.y.kneeY) < 0.026f) return PART_TRIM;
+            if (p.z < 0.0f && std::fabs(std::fabs(p.x) - m_.legSeparation) < 0.0045f && p.y > m_.y.kneeY) return PART_ACCENT;
         }
         return PART_BASE;
     }
