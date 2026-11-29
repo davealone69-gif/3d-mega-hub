@@ -185,15 +185,22 @@ struct CosmeticFx {
     int scars = 0;       /* 0..6 pale dermal brow/cheek/chin/nose scar lines               */
     int makeup = 0;      /* 0..6 smoky liner, metallic accent eyeshadow & lip stain        */
     int facePaint = 0;   /* 0..6 cyber/tactical cheek & nose-bridge warpaint stripes       */
-    int tattoo = 0;      /* 0..6 neck/collarbone/arm geometric dark cyber-ink patterns     */
+    int tattoo = 0;      /* 0..7 neck/collarbone/arm/dragon-back/skull-back/doll-stitches  */
     int pierce = 0;      /* 0..4 metallic ear helix/lobe cuffs & brow/nostril studs        */
     int skinDetail = 0;  /* 0=default, 1=freckles, 2=dewy glass, 3=synth porcelain         */
     int facialHair = 0;  /* 0=none, 1=light stubble, 2=heavy stubble, 3=goatee, 4=beard    */
     int brows = 0;       /* 0=natural, 1=sharp, 2=cyber slit, 3=bold                       */
+    int hosiery = 0;     /* 0=auto, 1=fine net, 2=wide rebel net, 3=garter net, 4=bodystocking, 5=sheer lace, 6=striped */
+    int headgear = 0;    /* 0=none, 1=horns, 2=roman, 3=knight, 4=bunny, 5=nurse, 6=crown, 7=visor, 8=elf ears */
+    int tailWings = 0;   /* 0=none, 1=devil tail, 2=bunny tail, 3=demon wings              */
+    int hairDipMode = 0; /* 0=none, 1=tip dip-dye, 2=Harley split blue-left / dip-right    */
+    bool hasHosieryTint = false;
+    Vec3 hosieryTint{0.011f, 0.010f, 0.015f};
+    Vec3 hairDip{0.82f, 0.024f, 0.14f};
     Vec3 accent{0.34f, 0.08f, 0.78f}; /* linear-sRGB neon accent (#9D4EDD default)         */
 
     bool anyActive() const {
-        return (cyber | scars | makeup | facePaint | tattoo | pierce | skinDetail | facialHair | brows) != 0;
+        return (cyber | scars | makeup | facePaint | tattoo | pierce | skinDetail | facialHair | brows | hosiery) != 0;
     }
 };
 
@@ -202,6 +209,21 @@ inline int hexNibble(char c) {
     if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
     if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
     return 0;
+}
+
+inline bool parseHexRgbLinear(const char* p, Vec3* out) {
+    for (int i = 0; i < 6; ++i) {
+        const char c = p[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
+    const int r8 = (hexNibble(p[0]) << 4) | hexNibble(p[1]);
+    const int g8 = (hexNibble(p[2]) << 4) | hexNibble(p[3]);
+    const int b8 = (hexNibble(p[4]) << 4) | hexNibble(p[5]);
+    auto srgbToLin = [](int v) {
+        return std::pow(clampf(static_cast<float>(v) / 255.0f, 0.0f, 1.0f), 2.2f);
+    };
+    *out = Vec3(srgbToLin(r8), srgbToLin(g8), srgbToLin(b8));
+    return true;
 }
 
 inline CosmeticFx parseCosmeticFx(const char* prompt) {
@@ -216,16 +238,15 @@ inline CosmeticFx parseCosmeticFx(const char* prompt) {
             const char k0 = p[0], k1 = p[1];
             p += 2;
             if (k0 == 'a' && k1 == 'c') {
-                if (std::strlen(p) >= 6) {
-                    const int r8 = (hexNibble(p[0]) << 4) | hexNibble(p[1]);
-                    const int g8 = (hexNibble(p[2]) << 4) | hexNibble(p[3]);
-                    const int b8 = (hexNibble(p[4]) << 4) | hexNibble(p[5]);
-                    auto srgbToLin = [](int v) {
-                        return std::pow(clampf(static_cast<float>(v) / 255.0f, 0.0f, 1.0f), 2.2f);
-                    };
-                    fx.accent = Vec3(srgbToLin(r8), srgbToLin(g8), srgbToLin(b8));
-                    p += 6;
-                }
+                if (parseHexRgbLinear(p, &fx.accent)) p += 6;
+                continue;
+            }
+            if (k0 == 'h' && k1 == 'c') {
+                if (parseHexRgbLinear(p, &fx.hosieryTint)) { fx.hasHosieryTint = true; p += 6; }
+                continue;
+            }
+            if (k0 == 'h' && k1 == 'd') {
+                if (parseHexRgbLinear(p, &fx.hairDip)) p += 6;
                 continue;
             }
             int val = 0;
@@ -237,11 +258,15 @@ inline CosmeticFx parseCosmeticFx(const char* prompt) {
             else if (k0 == 's' && k1 == 'c') fx.scars = mini(6, val);
             else if (k0 == 'm' && k1 == 'k') fx.makeup = mini(6, val);
             else if (k0 == 'f' && k1 == 'p') fx.facePaint = mini(6, val);
-            else if (k0 == 't' && k1 == 't') fx.tattoo = mini(6, val);
+            else if (k0 == 't' && k1 == 't') fx.tattoo = mini(7, val);
             else if (k0 == 'p' && k1 == 'r') fx.pierce = mini(4, val);
             else if (k0 == 's' && k1 == 'd') fx.skinDetail = mini(3, val);
             else if (k0 == 'f' && k1 == 'h') fx.facialHair = mini(4, val);
             else if (k0 == 'b' && k1 == 'w') fx.brows = mini(3, val);
+            else if (k0 == 'h' && k1 == 's') fx.hosiery = mini(6, val);
+            else if (k0 == 'h' && k1 == 'g') fx.headgear = mini(8, val);
+            else if (k0 == 't' && k1 == 'l') fx.tailWings = mini(3, val);
+            else if (k0 == 'h' && k1 == 'm') fx.hairDipMode = mini(2, val);
         } else {
             break;
         }
@@ -276,6 +301,66 @@ struct MaterialContext {
     int footwear = 0;             /* BodyField::footwearKind()                               */
     CosmeticFx fx{};
 };
+
+/** Physically-based 3D woven hosiery & fishnet shader (usable on BOTH bare `REGION_SKIN`
+    mix-and-match layers AND `REGION_CLOTH_LOWER` / `REGION_CLOTH_UPPER` stocking sub-parts):
+    - style 1 / 3: Fine 13.5 mm twisted nylon diamond fishnet with raised knot cross-overs,
+      cylindrical yarn highlights, and dark contact AO shadow on the skin beneath each thread!
+    - style 2 / 4: Bold 24.5 mm rebel punk crisscross diamond net with thick 2.6 mm braided cords!
+    - style 5: Sheer 15-denier silk nylon with view-angle Fresnel sheen!
+    - style 6: Gothic 28 mm alternating matte-velvet & sheer/accent horizontal stripes! */
+inline float sqf(float x) { return x * x; }
+
+inline void applyWovenHosiery3D(int style, const Vec3& p, const Vec3& normal,
+                                const Vec3& baseSkin, const Vec3& netCol,
+                                Vec3* ioAlbedo, float* ioRough, float* ioMetal,
+                                float* ioScatter, float* ioOcc, Vec3* ioRelief) {
+    if (style == 5) {
+        const float sheenView = saturate(std::fabs(normal.z));
+        *ioAlbedo = ioAlbedo->lerp(netCol, lerpf(0.82f, 0.54f, sheenView));
+        *ioRough = 0.23f;
+        *ioScatter *= 0.45f;
+        return;
+    }
+    if (style == 6) {
+        const float wave = std::sin(p.y * (6.2831853f / 0.028f));
+        const float stripe = smoothstepf(-0.18f, 0.18f, wave);
+        const Vec3 altCol = baseSkin.lerp(netCol * 2.2f + Vec3(0.03f, 0.01f, 0.02f), 0.72f);
+        *ioAlbedo = altCol.lerp(netCol, stripe);
+        *ioRough = lerpf(0.28f, 0.44f, stripe);
+        *ioScatter *= 0.15f;
+        ioRelief->y += std::cos(p.y * (6.2831853f / 0.028f)) * 0.18f;
+        return;
+    }
+    const bool wideRebel = (style == 2 || style == 4);
+    const float pitch = wideRebel ? 0.0245f : 0.0135f;
+    const float rCore = wideRebel ? 0.068f : 0.062f;
+    const float rEdge = wideRebel ? 0.165f : 0.160f;
+    const float coordA = (p.x + p.z * 0.76f + p.y * 0.96f) / pitch;
+    const float coordB = (p.x + p.z * 0.76f - p.y * 0.96f) / pitch;
+    const float fracA = coordA - std::floor(coordA + 0.5f);
+    const float fracB = coordB - std::floor(coordB + 0.5f);
+    const float distA = std::fabs(fracA);
+    const float distB = std::fabs(fracB);
+    const float tA = 1.0f - smoothstepf(rCore, rEdge, distA);
+    const float tB = 1.0f - smoothstepf(rCore, rEdge, distB);
+    const float thread = maxf(tA, tB);
+    const float knot = tA * tB; /* raised 3D twisted knot where diagonal yarns cross! */
+    /* Contact AO shadow cast by the raised yarn onto the open diamond skin cell! */
+    const float shadowHalo = maxf(1.0f - smoothstepf(rEdge * 0.85f, rEdge * 2.05f, distA),
+                                  1.0f - smoothstepf(rEdge * 0.85f, rEdge * 2.05f, distB)) * (1.0f - thread);
+    const float veil = wideRebel ? 0.03f : 0.10f;
+    Vec3 shadedSkin = (*ioAlbedo) * (1.0f - 0.24f * shadowHalo);
+    /* Subtle cylindrical specular ridge down the crest of each twisted nylon cord + knot bump */
+    const Vec3 yarnLit = netCol * (0.86f + 0.34f * thread + 0.28f * knot) + Vec3(0.018f, 0.018f, 0.024f) * knot;
+    *ioAlbedo = shadedSkin.lerp(yarnLit, clampf(veil + (0.98f - veil) * thread, 0.0f, 0.99f));
+    *ioRough = lerpf(*ioRough, wideRebel ? 0.24f : 0.20f, thread);
+    *ioMetal = maxf(*ioMetal, 0.06f * knot);
+    *ioScatter *= (1.0f - 0.88f * thread);
+    *ioOcc *= (1.0f - 0.22f * shadowHalo);
+    if (distA < rEdge * 1.15f) ioRelief->x += (fracA / rEdge) * (wideRebel ? 0.95f : 0.78f);
+    if (distB < rEdge * 1.15f) ioRelief->y += (fracB / rEdge) * (wideRebel ? 0.95f : 0.78f);
+}
 
 void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out) {
     const BodyMetrics& m = *ctx.m;
@@ -903,30 +988,32 @@ void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
                 }
             }
 
-            /* 6) Tattoos: collarbone, sleeve mandala, & ornate Gothic Cathedral Back/Sternum Filigree (/avatar/female/6.jpg)! */
-            if (fx.tattoo > 0 && p.y < m.y.chinY + 0.008f && p.y > m.y.hipY - 0.06f) {
+            /* 6) Tattoos: collarbone, sleeve mandala, Gothic filigree, Dragon back, Skull back & Doll stitches! */
+            if (fx.tattoo > 0) {
                 const float ax = std::fabs(p.x);
                 const float geoA = std::sin(p.y * 155.0f + ax * 120.0f);
                 const float geoB = std::cos(p.z * 140.0f - p.y * 95.0f);
                 const float sleevePattern = saturate((geoA * geoB - 0.24f) * 6.0f);
                 float ink = 0.0f;
 
-                /* Collarbone / lateral neck botanical ink (all levels >= 1) */
-                const float neckZone = mask3(p, Vec3(-m.neck.rx * 0.85f, m.y.neckBaseY + 0.035f, m.neck.centreZ),
-                                             Vec3(0.055f, 0.055f, 0.055f));
-                ink = maxf(ink, sleevePattern * neckZone);
+                if (fx.tattoo <= 4 && p.y < m.y.chinY + 0.008f && p.y > m.y.hipY - 0.06f) {
+                    /* Collarbone / lateral neck botanical ink (levels 1..4) */
+                    const float neckZone = mask3(p, Vec3(-m.neck.rx * 0.85f, m.y.neckBaseY + 0.035f, m.neck.centreZ),
+                                                 Vec3(0.055f, 0.055f, 0.055f));
+                    ink = maxf(ink, sleevePattern * neckZone);
 
-                /* Sleeve mandala & sacred-geometry bands (levels 2, 4, 5, 6) */
-                if (fx.tattoo == 2 || fx.tattoo >= 4) {
-                    for (int s2 = 0; s2 < 2; ++s2) {
-                        const Chain& c = ctx.chains[s2];
-                        const float armZone = 1.0f - smoothstepf(0.045f, 0.075f, segDist3(p, c.shoulder, c.wrist));
-                        ink = maxf(ink, sleevePattern * armZone);
+                    /* Sleeve mandala & sacred-geometry bands (levels 2 & 4) */
+                    if (fx.tattoo == 2 || fx.tattoo == 4) {
+                        for (int s2 = 0; s2 < 2; ++s2) {
+                            const Chain& c = ctx.chains[s2];
+                            const float armZone = 1.0f - smoothstepf(0.045f, 0.075f, segDist3(p, c.shoulder, c.wrist));
+                            ink = maxf(ink, sleevePattern * armZone);
+                        }
                     }
                 }
 
-                /* Ornate Gothic Cathedral Spine, Scapula & Sternum Filigree (levels >= 3, matching /avatar/female/6.jpg!) */
-                if (fx.tattoo >= 3) {
+                /* Ornate Gothic Cathedral Spine, Scapula & Sternum Filigree (levels 3 & 4, matching /avatar/female/6.jpg!) */
+                if ((fx.tattoo == 3 || fx.tattoo == 4) && p.y < m.y.chinY + 0.008f && p.y > m.y.hipY - 0.06f) {
                     if (p.z > 0.01f && p.y > m.y.waistY - 0.02f && p.y < m.y.neckBaseY + 0.01f) {
                         const float backMidY = lerpf(m.y.waistY, m.y.neckBaseY, 0.58f);
                         const float dy = p.y - backMidY;
@@ -955,9 +1042,208 @@ void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
                             ink = maxf(ink, maxf(chandelier, centerDrop) * (1.0f - smoothstepf(stWidth * 0.7f, stWidth, ax)));
                         }
                     }
+                } else if (fx.tattoo == 5) {
+                    /* Style 5: Full Eastern Dragon Back Piece (spanning nape -> shoulder blades -> lumbar/hip!) */
+                    if (p.z > 0.01f && p.y > m.y.hipY - 0.03f && p.y < m.y.neckBaseY + 0.02f) {
+                        const float spanH = maxf(0.20f, m.y.neckBaseY - m.y.hipY);
+                        const float ty = saturate((p.y - m.y.hipY) / spanH);
+                        /* Sinuous S-curve dragon body coiling down the spine! */
+                        const float coilX = 0.058f * std::sin(ty * 9.8f + 0.45f) * std::sin(ty * 3.14159f);
+                        const float bodyR = lerpf(0.014f, 0.030f, std::sin(ty * 3.14159f));
+                        const float dSpine = std::fabs(p.x - coilX);
+                        if (dSpine < bodyR * 1.45f) {
+                            const float scales = 0.5f + 0.5f * std::sin((p.x - coilX) * 420.0f) * std::cos(p.y * 380.0f);
+                            const float outline = std::exp(-sqf((dSpine - bodyR * 0.85f) / 0.0038f));
+                            const float dorsalFin = (std::fmod(p.y + 100.0f, 0.018f) < 0.005f) ? std::exp(-sqf((dSpine - bodyR * 1.15f) / 0.004f)) : 0.0f;
+                            const float fill = (dSpine < bodyR * 0.85f) ? saturate((scales - 0.25f) * 2.2f) * 0.82f : 0.0f;
+                            ink = maxf(ink, maxf(maxf(outline, dorsalFin), fill));
+                        }
+                        /* Sweeping dragon claws & wind-cloud whorls across the shoulder blades & ribs! */
+                        if (ax < 0.145f) {
+                            const float cloud = std::sin(p.x * 95.0f + std::sin(p.y * 65.0f) * 1.8f) * std::cos(p.y * 82.0f);
+                            const float cloudMask = saturate((cloud - 0.52f) * 4.5f) *
+                                                    (1.0f - smoothstepf(0.09f, 0.145f, ax)) * std::sin(ty * 3.14159f);
+                            ink = maxf(ink, cloudMask * 0.85f);
+                        }
+                    }
+                } else if (fx.tattoo == 6) {
+                    /* Style 6: Gothic Anatomical Skull Back Emblem + Full Botanical Rose Arm Sleeves! */
+                    if (p.z > 0.015f && p.y > m.y.waistY && p.y < m.y.neckBaseY) {
+                        const float cy = lerpf(m.y.waistY, m.y.neckBaseY, 0.62f);
+                        const float dx = ax, dy = p.y - cy;
+                        /* Cranium dome + cheekbones + jaw */
+                        const float cranium = sqf(dx / 0.068f) + sqf((dy - 0.022f) / 0.072f);
+                        const float jaw = sqf(dx / 0.042f) + sqf((dy + 0.055f) / 0.038f);
+                        const float skullShape = minf(cranium, jaw);
+                        if (skullShape < 1.15f) {
+                            /* Dark hollow eye sockets & nasal piriform cavity! */
+                            const float eyeHole = sqf((dx - 0.026f) / 0.018f) + sqf((dy - 0.008f) / 0.016f);
+                            const float noseHole = sqf(dx / 0.011f) + sqf((dy + 0.020f) / 0.015f);
+                            const float teeth = (std::fabs(dy + 0.056f) < 0.010f && dx < 0.030f)
+                                ? saturate(std::sin(p.x * 620.0f) * 2.0f) : 0.0f;
+                            const float rim = std::exp(-sqf((skullShape - 0.92f) / 0.12f));
+                            float sInk = maxf(rim * 0.95f, (eyeHole < 1.0f || noseHole < 1.0f) ? 0.95f : 0.28f * fbm(n, p * 90.0f, 2));
+                            sInk = maxf(sInk, teeth * 0.85f);
+                            ink = maxf(ink, sInk);
+                        } else if (skullShape < 2.4f) {
+                            /* Radiating gothic rose & thorn filigree halo around the skull! */
+                            const float rose = std::sin(dx * 210.0f) * std::cos(dy * 210.0f);
+                            ink = maxf(ink, saturate((rose - 0.28f) * 4.2f) * (1.0f - smoothstepf(1.2f, 2.4f, skullShape)));
+                        }
+                    }
+                    /* Full-arm dark botanical rose sleeves on both arms! */
+                    for (int side = 0; side < 2; ++side) {
+                        const Chain& c = ctx.chains[side];
+                        const Vec3 axisArm = (c.wrist - c.shoulder).normalizedOr(Vec3(0.0f, -1.0f, 0.0f));
+                        const float along = (p - c.shoulder).dot(axisArm);
+                        const float reach = (c.wrist - c.shoulder).length();
+                        const float dArm = segDist3(p, c.shoulder, c.wrist);
+                        if (along > 0.01f && along < reach * 0.92f && dArm < m.upperArmR * 1.45f) {
+                            const float around = std::atan2(p.z - c.shoulder.z, p.x - c.shoulder.x);
+                            const float petals = std::sin(around * 6.0f + std::sin(along * 48.0f) * 1.6f) * std::cos(along * 135.0f);
+                            const float vine = std::fabs(std::sin(around * 3.0f + along * 52.0f));
+                            const float cuffFade = smoothstepf(0.01f, 0.04f, along) * (1.0f - smoothstepf(reach * 0.84f, reach * 0.92f, along));
+                            ink = maxf(ink, saturate(maxf((petals - 0.12f) * 3.4f, (0.16f - vine) * 6.0f)) * cuffFade);
+                        }
+                    }
+                } else if (fx.tattoo == 7) {
+                    /* Style 7: Stitched Gothic Porcelain Doll Body Seams (cross-hatched sutures on cheek, neck, arms & thighs!) */
+                    float seamDist = 1.0f;
+                    /* Neck choker suture */
+                    if (p.y > m.y.neckBaseY && p.y < m.y.chinY) {
+                        seamDist = minf(seamDist, std::fabs(p.y - lerpf(m.y.neckBaseY, m.y.chinY, 0.42f)));
+                    }
+                    /* Left cheek & mouth corner smile stitch */
+                    if (face && p.x < -0.012f) {
+                        seamDist = minf(seamDist, std::fabs((p.y - m.mouthY) - (-p.x - m.mouthWidth * 0.45f) * 0.52f));
+                    }
+                    /* Asymmetric elbow/forearm & mid-thigh patchwork doll sutures */
+                    seamDist = minf(seamDist, std::fabs(p.y - (m.y.kneeY + m.thighLen * 0.52f)));
+                    seamDist = minf(seamDist, std::fabs(p.y - (m.y.kneeY - m.shankLen * 0.24f)));
+                    for (int side = 0; side < 2; ++side) {
+                        const Chain& c = ctx.chains[side];
+                        const Vec3 axisArm = (c.wrist - c.shoulder).normalizedOr(Vec3(0.0f, -1.0f, 0.0f));
+                        const float along = (p - c.shoulder).dot(axisArm);
+                        if (segDist3(p, c.shoulder, c.wrist) < m.upperArmR * 1.4f) {
+                            seamDist = minf(seamDist, std::fabs(along - m.upperArmLen * 0.58f));
+                            seamDist = minf(seamDist, std::fabs(along - (m.upperArmLen + m.forearmLen * 0.46f)));
+                        }
+                    }
+                    if (seamDist < 0.0085f) {
+                        const float mainCut = 1.0f - smoothstepf(0.0009f, 0.0022f, seamDist);
+                        const float tickPhase = std::fabs(std::sin((p.x + p.y + p.z) * (3.14159f / 0.011f)));
+                        const float crossTick = (1.0f - smoothstepf(0.0f, 0.16f, tickPhase)) *
+                                                (1.0f - smoothstepf(0.0055f, 0.0082f, seamDist));
+                        ink = maxf(ink, maxf(mainCut * 0.92f, crossTick * 0.88f));
+                        out->occlusion *= (1.0f - 0.30f * mainCut);
+                        out->reliefGradient.y += (seamDist < 0.003f ? -0.45f : 0.0f);
+                    }
                 }
                 if (ink > 0.01f) {
-                    out->albedo = out->albedo.lerp(Vec3(0.020f, 0.026f, 0.036f), saturate(ink) * 0.84f);
+                    const Vec3 inkCol = (fx.tattoo == 7) ? Vec3(0.018f, 0.012f, 0.016f) : Vec3(0.020f, 0.026f, 0.036f);
+                    out->albedo = out->albedo.lerp(inkCol, saturate(ink) * 0.86f);
+                }
+            }
+
+            /* 6b) Standalone Mix-and-Match Hosiery / Fishnets Layer (`fx.hosiery = 1..6`)!
+               Applies seamlessly over exposed legs/hips/torso/arms on ANY outfit (including 18+ Nude)! */
+            const float H = m.height;
+            const float scale = H / 1.72f;
+            if (fx.hosiery > 0 && !face && p.y < m.y.neckBaseY - 0.008f * H) {
+                const Vec3 netCol = fx.hasHosieryTint ? fx.hosieryTint : Vec3(0.011f, 0.010f, 0.015f);
+                const float ankleFadeY = m.y.ankleY + 0.012f;
+                if (fx.hosiery == 4) {
+                    /* Style 4: Full-Body Rebel Fishnet Bodystocking (neck-to-ankle + arms-to-wrist, leaving hands & feet bare!) */
+                    bool onHand = false;
+                    bool onWristBand = false;
+                    for (int side = 0; side < 2; ++side) {
+                        const Chain& c = ctx.chains[side];
+                        const Vec3 axisArm = (c.wrist - c.shoulder).normalizedOr(Vec3(0.0f, -1.0f, 0.0f));
+                        const float along = (p - c.shoulder).dot(axisArm);
+                        const float reach = (c.wrist - c.shoulder).length();
+                        if (segDist3(p, c.shoulder, c.wrist) < m.upperArmR * 1.6f) {
+                            if (along > reach - 0.010f) onHand = true;
+                            else if (along > reach - 0.026f) onWristBand = true;
+                        }
+                    }
+                    if (!onHand && p.y > ankleFadeY) {
+                        const bool neckBand = (p.y > m.y.neckBaseY - 0.024f * H);
+                        const bool ankleBand = (p.y < ankleFadeY + 0.018f);
+                        if (neckBand || ankleBand || onWristBand) {
+                            out->albedo = netCol;
+                            out->roughness = 0.24f;
+                            out->scatterRadius = 0.0f;
+                        } else {
+                            applyWovenHosiery3D(4, p, s.normal, ctx.skinAlbedo, netCol,
+                                                &out->albedo, &out->roughness, &out->metallic,
+                                                &out->scatterRadius, &out->occlusion, &out->reliefGradient);
+                        }
+                    }
+                } else if (fx.hosiery == 3) {
+                    /* Style 3: Thigh-High Garter Fishnets (high-waist satin belt + silver clips + scalloped lace welt + diamond net!) */
+                    const float beltY = m.y.hipY + 0.024f * H;
+                    const float stockingTop = m.y.kneeY + m.thighLen * 0.38f;
+                    if (std::fabs(p.y - beltY) < 0.016f * scale) {
+                        out->albedo = netCol;
+                        out->roughness = 0.22f;
+                        out->scatterRadius = 0.0f;
+                    } else if (p.y > stockingTop && p.y < beltY) {
+                        const float strapX = m.legSeparation * 1.02f;
+                        const float dxStrap = std::fabs(std::fabs(p.x) - strapX);
+                        if (dxStrap < 0.0085f * scale && std::fabs(p.z) > 0.020f) {
+                            if (p.y < stockingTop + 0.018f && dxStrap < 0.0070f * scale) {
+                                out->albedo = Vec3(0.72f, 0.74f, 0.79f);
+                                out->roughness = 0.16f;
+                                out->metallic = 0.88f;
+                                out->scatterRadius = 0.0f;
+                            } else {
+                                out->albedo = netCol;
+                                out->roughness = 0.24f;
+                                out->scatterRadius = 0.0f;
+                            }
+                        }
+                    } else if (p.y <= stockingTop && p.y > ankleFadeY * 0.35f) {
+                        if (p.y > stockingTop - 0.036f) {
+                            /* Scalloped floral Chantilly lace stay-up welt! */
+                            const float scroll = 0.5f + 0.5f * std::sin((p.x + p.z) * 165.0f) * std::cos(p.y * 165.0f);
+                            out->albedo = out->albedo.lerp(netCol, clampf(0.68f + 0.30f * scroll, 0.65f, 0.98f));
+                            out->roughness = 0.36f;
+                            out->scatterRadius *= 0.20f;
+                        } else {
+                            applyWovenHosiery3D(1, p, s.normal, ctx.skinAlbedo, netCol,
+                                                &out->albedo, &out->roughness, &out->metallic,
+                                                &out->scatterRadius, &out->occlusion, &out->reliefGradient);
+                        }
+                    }
+                } else if (fx.hosiery == 5 || fx.hosiery == 6) {
+                    /* Style 5 (Sheer Lace-Top) & Style 6 (Striped Goth) thigh-high stockings! */
+                    const float stockingTop = m.y.kneeY + m.thighLen * 0.38f;
+                    if (p.y <= stockingTop && p.y > ankleFadeY * 0.35f) {
+                        if (p.y > stockingTop - 0.034f) {
+                            const float scroll = 0.5f + 0.5f * std::sin((p.x + p.z) * 165.0f) * std::cos(p.y * 165.0f);
+                            out->albedo = out->albedo.lerp(netCol, (fx.hosiery == 5) ? clampf(0.66f + 0.32f * scroll, 0.64f, 0.98f) : 0.96f);
+                            out->roughness = 0.34f;
+                            out->scatterRadius *= 0.18f;
+                        } else {
+                            applyWovenHosiery3D(fx.hosiery, p, s.normal, ctx.skinAlbedo, netCol,
+                                                &out->albedo, &out->roughness, &out->metallic,
+                                                &out->scatterRadius, &out->occlusion, &out->reliefGradient);
+                        }
+                    }
+                } else {
+                    /* Style 1 (Fine Diamond Fishnet Tights) & Style 2 (Wide Rebel Net Tights): waist-to-toe pantyhose! */
+                    const float waistBandY = m.y.waistY - 0.010f * H;
+                    if (p.y <= waistBandY && p.y > ankleFadeY * 0.35f) {
+                        if (p.y > waistBandY - 0.022f) {
+                            out->albedo = netCol;
+                            out->roughness = 0.26f;
+                            out->scatterRadius = 0.0f;
+                        } else {
+                            applyWovenHosiery3D(fx.hosiery, p, s.normal, ctx.skinAlbedo, netCol,
+                                                &out->albedo, &out->roughness, &out->metallic,
+                                                &out->scatterRadius, &out->occlusion, &out->reliefGradient);
+                        }
+                    }
                 }
             }
 
@@ -1236,28 +1522,36 @@ void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOu
         extraSlopeV += -std::sin(u) * std::sin(v) * 0.14f;
     };
 
-    /* Helper 2: Bold 21 mm woven 45-degree diamond fishnet mesh over smoky-sheer skinAlbedo! */
-    const auto evalDiamondFishnet = [&](const Vec3& netCol) {
-        const float pitch = 0.021f;
-        const float coordA = (s.position.x + s.position.z * 0.72f + s.position.y) / pitch;
-        const float coordB = (s.position.x + s.position.z * 0.72f - s.position.y) / pitch;
-        const float distA = std::fabs(coordA - std::floor(coordA + 0.5f));
-        const float distB = std::fabs(coordB - std::floor(coordB + 0.5f));
-        const float thread = maxf(1.0f - smoothstepf(0.065f, 0.175f, distA),
-                                  1.0f - smoothstepf(0.065f, 0.175f, distB));
-        tone = (ctx.skinAlbedo * 0.86f).lerp(netCol, clampf(0.18f + 0.80f * thread, 0.0f, 0.98f));
-        roughness = lerpf(0.35f, 0.28f, thread);
-        weave = 0.04f;
-        skinSubsurface = (1.0f - thread) * 0.85f;
-        extraSlopeU += (distA < 0.18f ? (coordA - std::floor(coordA + 0.5f)) * 0.65f : 0.0f);
-        extraSlopeV += (distB < 0.18f ? (coordB - std::floor(coordB + 0.5f)) * 0.65f : 0.0f);
+    /* Helper 2: Upgraded 3D woven diamond fishnet / custom hosiery over warm living skinAlbedo! */
+    const auto evalDiamondFishnet = [&](const Vec3& defaultNetCol, int defaultStyle) {
+        const int hStyle = (ctx.fx.hosiery > 0) ? ctx.fx.hosiery : defaultStyle;
+        const Vec3 netCol = ctx.fx.hasHosieryTint ? ctx.fx.hosieryTint : defaultNetCol;
+        Vec3 hAlb = ctx.skinAlbedo;
+        float hRough = 0.36f, hMet = 0.0f, hScat = 0.88f, hOcc = 1.0f;
+        Vec3 hRel(0, 0, 0);
+        applyWovenHosiery3D(hStyle, s.position, s.normal, ctx.skinAlbedo, netCol,
+                            &hAlb, &hRough, &hMet, &hScat, &hOcc, &hRel);
+        tone = hAlb;
+        roughness = hRough;
+        metallic = maxf(metallic, hMet);
+        weave = 0.03f;
+        skinSubsurface = hScat;
+        extraSlopeU += hRel.x;
+        extraSlopeV += hRel.y;
     };
 
-    /* Fabric-specific base sheen: smooth satin/elastane/leather skip the heavy denim twill ridges! */
+    /* Fabric-specific base sheen: smooth satin/elastane/leather/latex skip the heavy denim twill ridges! */
     bool wovenTwillFabric = true;
-    if (o == AF_OUTFIT_DRESS) { roughness = 0.28f; weave = 0.08f; wovenTwillFabric = false; }
-    else if (o == AF_OUTFIT_CORSET) { roughness = upper ? 0.28f : 0.32f; weave = 0.08f; wovenTwillFabric = false; }
-    else if (o == AF_OUTFIT_BIKER_GOTH || o == AF_OUTFIT_FISHNET_GOTH) { roughness = 0.26f; weave = 0.06f; wovenTwillFabric = false; }
+    if (o == AF_OUTFIT_DRESS || o == AF_OUTFIT_SILK_GODDESS) { roughness = 0.24f; weave = 0.06f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_CORSET || o == AF_OUTFIT_DEVIL_SUCCUBUS || o == AF_OUTFIT_GOTHIC_DOLL) {
+        roughness = upper ? 0.26f : 0.30f; weave = 0.08f; wovenTwillFabric = false;
+    }
+    else if (o == AF_OUTFIT_BIKER_GOTH || o == AF_OUTFIT_FISHNET_GOTH || o == AF_OUTFIT_BODY_HARNESS) {
+        roughness = 0.24f; weave = 0.05f; wovenTwillFabric = false;
+    }
+    else if (o == AF_OUTFIT_HARLEY_JESTER) { roughness = 0.16f; weave = 0.04f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_BUNNY_CLUB) { roughness = 0.16f; weave = 0.04f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_LATEX_NURSE) { roughness = 0.11f; weave = 0.0f; wovenTwillFabric = false; }
     else if (o == AF_OUTFIT_LACE_LINGERIE) { roughness = 0.28f; weave = 0.06f; wovenTwillFabric = false; }
     else if (o == AF_OUTFIT_CYBORG) { roughness = 0.28f; weave = 0.16f; metallic = 0.22f; wovenTwillFabric = false; }
     else if (o == AF_OUTFIT_SWIMWEAR) { roughness = 0.28f; weave = 0.06f; wovenTwillFabric = false; }
@@ -1269,20 +1563,36 @@ void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOu
     if (part != PART_BASE) {
         switch (part) {
             case PART_SHIRT:
-                if ((o == AF_OUTFIT_CORSET || o == AF_OUTFIT_LACE_LINGERIE) && !upper) {
+                if ((o == AF_OUTFIT_CORSET || o == AF_OUTFIT_LACE_LINGERIE || o == AF_OUTFIT_BUNNY_CLUB) && !upper) {
                     const float stockingTop = ctx.m->y.kneeY + ctx.m->thighLen * ((o == AF_OUTFIT_LACE_LINGERIE) ? 0.36f : 0.34f);
                     if (o == AF_OUTFIT_LACE_LINGERIE && s.position.y > stockingTop + 0.02f) {
                         evalChantillyLace(ctx.clothGiven ? tone * 0.55f : Vec3(0.010f, 0.008f, 0.014f), 0.66f);
+                    } else if (ctx.fx.hosiery > 0) {
+                        evalDiamondFishnet(Vec3(0.012f, 0.011f, 0.016f), ctx.fx.hosiery);
                     } else {
-                        /* Sheer 15-denier black nylon thigh-high stocking with anisotropic sheen over skinAlbedo! */
+                        /* Sheer 15-denier black nylon stocking with anisotropic sheen over skinAlbedo! */
                         const float sheenView = saturate(std::fabs(s.normal.z));
-                        tone = ctx.skinAlbedo.lerp(Vec3(0.014f, 0.013f, 0.018f), lerpf(0.84f, 0.62f, sheenView));
-                        roughness = 0.26f; weave = 0.05f; skinSubsurface = 0.35f;
+                        tone = ctx.skinAlbedo.lerp(Vec3(0.014f, 0.013f, 0.018f), lerpf(0.80f, 0.54f, sheenView));
+                        roughness = 0.24f; weave = 0.04f; skinSubsurface = 0.42f;
                     }
                 } else if (o == AF_OUTFIT_LACE_LINGERIE && upper) {
                     evalChantillyLace(ctx.clothGiven ? tone * 0.55f : Vec3(0.010f, 0.008f, 0.014f), 0.64f);
-                } else if (o == AF_OUTFIT_FISHNET_GOTH || (o == AF_OUTFIT_BIKER_GOTH && !upper)) {
-                    evalDiamondFishnet(Vec3(0.012f, 0.012f, 0.016f));
+                } else if (o == AF_OUTFIT_FISHNET_GOTH) {
+                    evalDiamondFishnet(Vec3(0.011f, 0.010f, 0.015f), 2); /* Bold wide rebel diamond net! */
+                } else if ((o == AF_OUTFIT_BIKER_GOTH || o == AF_OUTFIT_HARLEY_JESTER || o == AF_OUTFIT_DEVIL_SUCCUBUS) && !upper) {
+                    evalDiamondFishnet(Vec3(0.011f, 0.010f, 0.015f), 1); /* Crisp fine diamond fishnets! */
+                } else if (o == AF_OUTFIT_GOTHIC_DOLL && !upper) {
+                    evalDiamondFishnet(Vec3(0.012f, 0.010f, 0.018f), 6); /* Striped Victorian goth stockings! */
+                } else if (o == AF_OUTFIT_LATEX_NURSE && !upper) {
+                    if (ctx.fx.hosiery > 0) {
+                        evalDiamondFishnet(Vec3(0.78f, 0.78f, 0.80f), ctx.fx.hosiery);
+                    } else {
+                        const float sheenView = saturate(std::fabs(s.normal.z));
+                        tone = ctx.skinAlbedo.lerp(Vec3(0.82f, 0.82f, 0.84f), lerpf(0.84f, 0.62f, sheenView));
+                        roughness = 0.18f; weave = 0.02f; skinSubsurface = 0.30f;
+                    }
+                } else if (o == AF_OUTFIT_LATEX_NURSE && upper) {
+                    tone = Vec3(0.88f, 0.88f, 0.90f); roughness = 0.14f; weave = 0.0f; /* white cross on hip badge */
                 } else if (o == AF_OUTFIT_BIKER_GOTH && upper) {
                     /* Ribbed crimson-black inner crop bustier! */
                     const float rib = 0.5f + 0.5f * std::sin(s.position.x * 420.0f);
@@ -1312,7 +1622,7 @@ void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOu
                 weave = 0.0f; roughness = 0.24f; metallic = (o == AF_OUTFIT_JEANS_JACKET) ? 0.68f : 0.12f;
                 break;
             case PART_LACE:
-                tone = Vec3(0.82f, 0.82f, 0.79f); roughness = 0.78f; weave = 0.6f;
+                tone = Vec3(0.84f, 0.83f, 0.81f); roughness = (o == AF_OUTFIT_GOTHIC_DOLL) ? 0.58f : 0.78f; weave = 0.5f;
                 break;
             case PART_TRIM:
                 if (o == AF_OUTFIT_JEANS_JACKET || o == AF_OUTFIT_TSHIRT) {
@@ -1323,7 +1633,8 @@ void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOu
                     const float acc = 0.5f + 0.5f * std::sin(s.position.y * 440.0f);
                     tone = Vec3(0.18f, 0.19f, 0.22f) * (0.80f + 0.35f * acc);
                     roughness = 0.52f; extraSlopeV += std::cos(s.position.y * 440.0f) * 0.45f;
-                } else if (o == AF_OUTFIT_CORSET || o == AF_OUTFIT_LACE_LINGERIE || o == AF_OUTFIT_DRESS) {
+                } else if (o == AF_OUTFIT_CORSET || o == AF_OUTFIT_LACE_LINGERIE || o == AF_OUTFIT_DRESS ||
+                           o == AF_OUTFIT_DEVIL_SUCCUBUS || o == AF_OUTFIT_GOTHIC_DOLL) {
                     /* Scalloped smoky-black floral Chantilly lace trim! */
                     const Vec3 laceCol = (o == AF_OUTFIT_DRESS && !ctx.clothGiven)
                         ? Vec3(0.06f, 0.008f, 0.014f)
@@ -1342,7 +1653,25 @@ void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOu
                 break;
             case PART_ACCENT:
                 if (o == AF_OUTFIT_SPACESUIT) tone = Vec3(0.55f, 0.030f, 0.026f);
-                else if (o == AF_OUTFIT_TSHIRT && !upper) { tone = Vec3(0.032f, 0.020f, 0.014f); roughness = 0.28f; weave = 0.0f; }
+                else if (o == AF_OUTFIT_HARLEY_JESTER) {
+                    /* Signature harlequin vivid crimson patent leather half & diamond appliques! */
+                    tone = ctx.clothGiven ? (tone * 1.45f + Vec3(0.32f, 0.01f, 0.02f)) : Vec3(0.46f, 0.016f, 0.028f);
+                    roughness = 0.15f; weave = 0.02f;
+                } else if (o == AF_OUTFIT_DEVIL_SUCCUBUS) {
+                    /* Blood-crimson silk damask succubus corset & tiered miniskirt! */
+                    const float damask = std::sin(s.position.x * 230.0f) * std::cos(s.position.y * 210.0f);
+                    tone = (ctx.clothGiven ? tone : Vec3(0.38f, 0.014f, 0.026f)) * (0.86f + 0.28f * saturate(damask + 0.5f));
+                    roughness = 0.22f; weave = 0.06f;
+                } else if (o == AF_OUTFIT_GOTHIC_DOLL) {
+                    /* Charcoal-slate Victorian patchwork apron panel! */
+                    tone = Vec3(0.085f, 0.078f, 0.098f); roughness = 0.46f; weave = 0.28f;
+                } else if (o == AF_OUTFIT_BUNNY_CLUB) {
+                    /* Sleek satin princess-seam piping on the velvet bunny bodice! */
+                    tone = tone * 1.35f + Vec3(0.012f, 0.010f, 0.018f); roughness = 0.10f; weave = 0.0f;
+                } else if (o == AF_OUTFIT_LATEX_NURSE) {
+                    /* Mirror-gloss crimson latex piping, stay-up welt & medical cross emblem! */
+                    tone = Vec3(0.52f, 0.016f, 0.026f); roughness = 0.10f; weave = 0.0f;
+                } else if (o == AF_OUTFIT_TSHIRT && !upper) { tone = Vec3(0.032f, 0.020f, 0.014f); roughness = 0.28f; weave = 0.0f; }
                 else if (o == AF_OUTFIT_JEANS_JACKET && !upper) { tone = Vec3(0.045f, 0.024f, 0.014f); roughness = 0.28f; weave = 0.0f; }
                 else if ((o == AF_OUTFIT_SUIT || o == AF_OUTFIT_COAT) && !upper) { tone = Vec3(0.018f, 0.016f, 0.018f); roughness = 0.22f; weave = 0.0f; }
                 else if (o == AF_OUTFIT_SUIT && upper) { tone = tone * 0.72f; roughness = 0.20f; weave = 0.15f; }
@@ -1377,16 +1706,45 @@ void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOu
                 }
                 break;
             case PART_METAL:
-                tone = (o == AF_OUTFIT_JEANS_JACKET) ? Vec3(0.62f, 0.36f, 0.14f) : Vec3(0.68f, 0.70f, 0.75f);
-                weave = 0.0f; roughness = 0.16f; metallic = 0.86f;
+                if (o == AF_OUTFIT_SILK_GODDESS || o == AF_OUTFIT_ROMAN_CENTURION || o == AF_OUTFIT_BUNNY_CLUB) {
+                    tone = Vec3(0.76f, 0.56f, 0.18f); /* 24k gold goddess body-chains, Roman sleeve trim & bunny hip buttons! */
+                } else if (o == AF_OUTFIT_JEANS_JACKET) {
+                    tone = Vec3(0.62f, 0.36f, 0.14f);
+                } else {
+                    tone = Vec3(0.70f, 0.72f, 0.77f);
+                }
+                weave = 0.0f; roughness = 0.15f; metallic = 0.88f;
                 break;
             default: break;
         }
     }
 
-    /* Outfit-specific base fabric micro-patterns (pinstripe, denim fades, quilting, carbon-hex)! */
+    /* Outfit-specific base fabric micro-patterns (pinstripe, denim fades, quilting, silk drape, carbon-hex)! */
     if (part == PART_BASE) {
-        if (o == AF_OUTFIT_SUIT) {
+        if (o == AF_OUTFIT_HARLEY_JESTER) {
+            /* Jet-black high-gloss patent leather half (paired against PART_ACCENT crimson half)! */
+            tone = Vec3(0.014f, 0.014f, 0.019f);
+            roughness = 0.15f;
+        } else if (o == AF_OUTFIT_DEVIL_SUCCUBUS) {
+            /* Obsidian velvet boning channels on the crimson corset! */
+            tone = Vec3(0.014f, 0.010f, 0.018f);
+            roughness = 0.38f;
+        } else if (o == AF_OUTFIT_SILK_GODDESS) {
+            /* Translucent gossamer silk pareo with soft vertical gathered folds & living skin warmth beneath! */
+            const float gather = 0.5f + 0.5f * std::sin((s.position.x * 165.0f) + std::sin(s.position.y * 28.0f) * 1.4f);
+            const float sheenView = saturate(std::fabs(s.normal.z));
+            const Vec3 silkCol = tone * (0.88f + 0.22f * gather);
+            tone = ctx.skinAlbedo.lerp(silkCol, lerpf(0.88f, 0.68f, sheenView));
+            roughness = 0.20f;
+            skinSubsurface = 0.38f;
+            extraSlopeU += std::cos(s.position.x * 165.0f) * 0.18f;
+        } else if (o == AF_OUTFIT_TRENCH_ARMOR) {
+            /* Heavy quilted WWI/dieselpunk ballistic gambeson field wool! */
+            const float qY = std::fabs(std::sin(s.position.y * 120.0f));
+            tone = tone * (0.82f + 0.26f * smoothstepf(0.0f, 0.28f, qY));
+            roughness = 0.68f;
+            extraSlopeV += (1.0f - smoothstepf(0.0f, 0.24f, qY)) * 0.32f;
+        } else if (o == AF_OUTFIT_SUIT) {
             const float pin = std::exp(-std::pow(std::sin(s.position.x * (3.14159f / 0.014f)), 2.0f) * 38.0f);
             tone = tone.lerp(Vec3(0.16f, 0.18f, 0.24f), pin * 0.32f);
             if (!upper && s.position.z < 0.0f) {
@@ -1508,15 +1866,31 @@ void evaluateShoe(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
                 base = Vec3(0.46f, 0.48f, 0.54f); rough = 0.28f;
             } else if (ctx.outfit == AF_OUTFIT_SUIT || ctx.outfit == AF_OUTFIT_COAT) {
                 base = Vec3(0.014f, 0.014f, 0.018f); rough = 0.20f;
+            } else if (ctx.outfit == AF_OUTFIT_HARLEY_JESTER) {
+                /* Asymmetric Harley Quinn jester boots: crimson left (-X), obsidian right (+X)! */
+                base = (s.position.x < 0.0f) ? Vec3(0.42f, 0.015f, 0.026f) : Vec3(0.015f, 0.015f, 0.020f);
+                rough = 0.18f;
             } else if (ctx.outfit == AF_OUTFIT_BIKER_GOTH || ctx.outfit == AF_OUTFIT_CYBORG ||
                        ctx.outfit == AF_OUTFIT_CORSET || ctx.outfit == AF_OUTFIT_HELLKNIGHT ||
-                       ctx.outfit == AF_OUTFIT_LACE_LINGERIE || ctx.outfit == AF_OUTFIT_FISHNET_GOTH) {
-                base = Vec3(0.016f, 0.016f, 0.022f); rough = 0.24f;
+                       ctx.outfit == AF_OUTFIT_LACE_LINGERIE || ctx.outfit == AF_OUTFIT_FISHNET_GOTH ||
+                       ctx.outfit == AF_OUTFIT_DEVIL_SUCCUBUS || ctx.outfit == AF_OUTFIT_GOTHIC_DOLL ||
+                       ctx.outfit == AF_OUTFIT_BODY_HARNESS) {
+                base = Vec3(0.016f, 0.016f, 0.022f); rough = 0.22f;
+            } else if (ctx.outfit == AF_OUTFIT_TRENCH_ARMOR) {
+                base = Vec3(0.038f, 0.026f, 0.018f); rough = 0.44f;
             } else {
                 base = Vec3(0.068f, 0.034f, 0.016f); rough = 0.40f;
             }
             break;
-        case 4: base = Vec3(0.012f, 0.012f, 0.015f); rough = 0.12f; break;
+        case 4:
+            if (ctx.outfit == AF_OUTFIT_LATEX_NURSE) {
+                base = Vec3(0.84f, 0.84f, 0.86f); rough = 0.10f; /* mirror-gloss white nurse stilettos! */
+            } else if (ctx.outfit == AF_OUTFIT_SILK_GODDESS) {
+                base = Vec3(0.72f, 0.54f, 0.20f); rough = 0.18f; /* gilded gold goddess heels! */
+            } else {
+                base = Vec3(0.012f, 0.012f, 0.015f); rough = 0.12f;
+            }
+            break;
         case 5: base = Vec3(0.68f, 0.68f, 0.66f); rough = 0.66f; leather = false; break;
         default: break;
     }
@@ -1549,6 +1923,215 @@ void evaluateShoe(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
 
 void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out) {
     const int part = ctx.field ? ctx.field->apparelPart(s.position, REGION_GEAR) : PART_BASE;
+    const bool aboveShoulders = ctx.m && (s.position.y > ctx.m->y.chinY + 0.015f);
+    const bool behindPelvis = ctx.m && (s.position.z > ctx.m->hip.centreZ + ctx.m->hip.rz * 0.55f);
+
+    /* --- 1. Standalone 3D Headgear / Horns / Ears / Tails / Demon Wings --- */
+    if (part == PART_SHIRT && (ctx.fx.headgear == 1 || ctx.fx.tailWings == 1)) {
+        /* Curved Demon / Succubus Horns (above crown) & Spade-Tipped Devil Tail (behind pelvis):
+           ridged dark obsidian keratin warming to smouldering blood-crimson toward the tip! */
+        const float ring = 0.5f + 0.5f * std::sin((s.position.y + s.position.z) * 280.0f);
+        const float tipGrad = aboveShoulders
+            ? smoothstepf(ctx.m->y.crownY - 0.02f, ctx.m->y.crownY + 0.12f, s.position.y)
+            : smoothstepf(0.06f, 0.30f, s.position.z - ctx.m->hip.centreZ);
+        out->albedo = Vec3(0.020f, 0.014f, 0.018f).lerp(Vec3(0.44f, 0.020f, 0.028f), tipGrad * 0.85f) *
+                      (0.84f + 0.28f * ring);
+        out->roughness = lerpf(0.32f, 0.18f, tipGrad);
+        out->metallic = 0.06f;
+        out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+        out->reliefGradient = Vec3(0.0f, std::cos((s.position.y + s.position.z) * 280.0f) * 0.35f, 0.0f);
+        return;
+    }
+    if (ctx.fx.tailWings == 2 && behindPelvis && part == PART_LACE) {
+        /* Fluffy snow-white velvet bunny cottontail! */
+        const float fluff = fbm(ctx.noise, s.position * 260.0f, 3);
+        out->albedo = Vec3(0.88f, 0.87f, 0.89f) * (0.88f + 0.20f * fluff);
+        out->roughness = 0.86f;
+        out->metallic = 0.0f;
+        out->occlusion = saturate(0.58f + 0.42f * fluff);
+        out->reliefGradient = Vec3((fluff - 0.5f) * 1.4f, (fluff - 0.5f) * 1.4f, 0.0f);
+        return;
+    }
+    if (ctx.fx.tailWings == 3 && s.position.z > ctx.m->chest.centreZ + 0.04f &&
+        s.position.y > ctx.m->y.waistY - 0.06f && std::fabs(s.position.x) > 0.03f) {
+        /* Sculpted Bat / Succubus Demon Wings: dark obsidian wing-strut bones + crimson-veined membrane! */
+        const float vein = saturate(fbm(ctx.noise, s.position * 52.0f, 3) * 1.3f);
+        if (part == PART_TRIM) {
+            out->albedo = Vec3(0.022f, 0.018f, 0.026f);
+            out->roughness = 0.28f; out->metallic = 0.12f;
+        } else {
+            out->albedo = Vec3(0.045f, 0.012f, 0.020f).lerp(Vec3(0.34f, 0.018f, 0.030f), vein * 0.72f);
+            out->roughness = 0.36f; out->metallic = 0.0f;
+            out->thickness = 0.012f; out->scatterRadius = 0.016f;
+        }
+        out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+        return;
+    }
+    if (aboveShoulders && ctx.fx.headgear >= 2) {
+        if (ctx.fx.headgear == 2) {
+            /* Imperial Roman Galea Helmet + Crimson Horsehair Crista Crest! */
+            if (part == PART_ACCENT) {
+                const float hair = 0.5f + 0.5f * std::sin((s.position.z * 320.0f) + s.position.y * 80.0f);
+                out->albedo = Vec3(0.46f, 0.018f, 0.022f) * (0.78f + 0.38f * hair);
+                out->roughness = 0.62f; out->metallic = 0.0f;
+                out->reliefGradient = Vec3(0.0f, std::cos(s.position.z * 320.0f) * 0.45f, 0.0f);
+                return;
+            }
+            if (part == PART_METAL) {
+                out->albedo = Vec3(0.76f, 0.54f, 0.18f);
+                out->roughness = 0.18f; out->metallic = 0.88f;
+                return;
+            }
+            evaluateSteel(ctx, s, out, false);
+            return;
+        }
+        if (ctx.fx.headgear == 3) {
+            /* Gothic Visored Knight Great-Helm! */
+            if (part == PART_PANEL) { out->albedo = Vec3(0.008f, 0.008f, 0.010f); out->roughness = 0.85f; out->metallic = 0.0f; return; }
+            if (part == PART_METAL) { out->albedo = Vec3(0.72f, 0.52f, 0.18f); out->roughness = 0.20f; out->metallic = 0.86f; return; }
+            evaluateSteel(ctx, s, out, false);
+            return;
+        }
+        if (ctx.fx.headgear == 4) {
+            /* Plush Velvet Club Bunny Ears with Pale-Blush Pink Satin Inner Ear! */
+            if (part == PART_TOECAP) {
+                out->albedo = Vec3(0.68f, 0.32f, 0.38f);
+                out->roughness = 0.24f; out->metallic = 0.0f;
+            } else {
+                out->albedo = Vec3(0.014f, 0.012f, 0.020f);
+                out->roughness = 0.22f; out->metallic = 0.0f;
+            }
+            out->occlusion = saturate(0.58f + 0.42f * s.curvature);
+            return;
+        }
+        if (ctx.fx.headgear == 5) {
+            /* Gloss White Latex Nurse Cap with Vivid Crimson Medical Cross! */
+            out->albedo = (part == PART_ACCENT) ? Vec3(0.54f, 0.016f, 0.026f) : Vec3(0.86f, 0.86f, 0.88f);
+            out->roughness = 0.12f; out->metallic = 0.0f;
+            out->occlusion = saturate(0.60f + 0.40f * s.curvature);
+            return;
+        }
+        if (ctx.fx.headgear == 6) {
+            /* Gothic Spiked Rose Crown / Tiara: crimson velvet roses + blackened silver spikes! */
+            if (part == PART_ACCENT) {
+                const float petal = 0.5f + 0.5f * std::sin(s.position.x * 420.0f) * std::cos(s.position.y * 420.0f);
+                out->albedo = Vec3(0.38f, 0.012f, 0.028f) * (0.78f + 0.38f * petal);
+                out->roughness = 0.34f; out->metallic = 0.0f;
+            } else {
+                out->albedo = Vec3(0.28f, 0.30f, 0.35f);
+                out->roughness = 0.16f; out->metallic = 0.90f;
+            }
+            out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+            return;
+        }
+        if (ctx.fx.headgear == 7) {
+            /* Cyberpunk Neon Tactical Visor! */
+            if (part == PART_BUTTON) {
+                out->albedo = (ctx.fx.accent * 2.8f + Vec3(0.18f, 0.45f, 0.72f)).minv(Vec3(1.0f, 1.0f, 1.0f));
+                out->roughness = 0.05f; out->metallic = 0.0f; out->occlusion = 1.0f;
+            } else {
+                out->albedo = Vec3(0.18f, 0.20f, 0.25f);
+                out->roughness = 0.20f; out->metallic = 0.84f;
+            }
+            return;
+        }
+    }
+
+    /* --- 2. New Outfit-Specific Gear Materials (17, 18, 19, 20, 22, 24, 26) --- */
+    if (ctx.outfit == AF_OUTFIT_ROMAN_CENTURION) {
+        const float hammer = fbm(ctx.noise, s.position * 36.0f, 3);
+        if (part == PART_STEEL) { evaluateSteel(ctx, s, out, false); return; }
+        if (part == PART_ACCENT) {
+            /* Espresso oiled leather pteruges straps & cingulum belt! */
+            const float grain = fbm(ctx.noise, s.position * 180.0f, 2);
+            out->albedo = Vec3(0.085f, 0.032f, 0.016f) * (0.90f + 0.20f * grain);
+            out->roughness = 0.42f; out->metallic = 0.0f;
+            out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+            return;
+        }
+        /* Burnished Imperial gold-bronze lorica musculata cuirass, medallions, bracers & greaves! */
+        const Vec3 bronze = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.68f, 0.46f, 0.15f);
+        out->albedo = bronze * (0.90f + 0.20f * hammer);
+        out->roughness = 0.21f; out->metallic = 0.88f;
+        out->occlusion = saturate(0.54f + 0.46f * s.curvature);
+        out->reliefGradient = Vec3((hammer - 0.5f) * 0.22f, 0.0f, 0.0f);
+        return;
+    }
+    if (ctx.outfit == AF_OUTFIT_VIKING_FUR) {
+        if (part == PART_PANEL) {
+            /* Lush frost-tipped Nordic timber-wolf fur mantle & waist pelt! */
+            const float strand = fbm(ctx.noise, Vec3(s.position.x * 260.0f, s.position.y * 85.0f, s.position.z * 260.0f), 3);
+            const float guardHair = smoothstepf(0.42f, 0.86f, strand);
+            out->albedo = Vec3(0.038f, 0.032f, 0.028f).lerp(Vec3(0.34f, 0.31f, 0.27f), guardHair);
+            out->roughness = 0.84f; out->metallic = 0.0f;
+            out->occlusion = saturate(0.44f + 0.56f * strand);
+            out->reliefGradient = Vec3((strand - 0.5f) * 2.4f, (guardHair - 0.5f) * 1.5f, 0.0f);
+            return;
+        }
+        if (part == PART_METAL) {
+            /* Antique Nordic knotwork bronze boss & studs! */
+            out->albedo = Vec3(0.58f, 0.42f, 0.16f);
+            out->roughness = 0.26f; out->metallic = 0.82f;
+            return;
+        }
+        const float grain = fbm(ctx.noise, s.position * 170.0f, 3);
+        const Vec3 leather = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.115f, 0.056f, 0.026f);
+        out->albedo = leather * (0.88f + 0.24f * grain);
+        out->roughness = 0.44f; out->metallic = 0.0f;
+        out->occlusion = saturate(0.52f + 0.48f * s.curvature);
+        out->reliefGradient = Vec3((grain - 0.5f) * 0.28f, 0.0f, 0.0f);
+        return;
+    }
+    if (ctx.outfit == AF_OUTFIT_TRENCH_ARMOR) {
+        /* Heavy WWI / Dieselpunk rolled-iron Sappenpanzer ballistic plate! */
+        if (part == PART_ACCENT) {
+            out->albedo = Vec3(0.095f, 0.048f, 0.022f);
+            out->roughness = 0.46f; out->metallic = 0.0f;
+            return;
+        }
+        if (part == PART_TRIM) { evaluateSteel(ctx, s, out, true); return; }
+        if (part == PART_METAL) {
+            out->albedo = Vec3(0.46f, 0.47f, 0.50f);
+            out->roughness = 0.24f; out->metallic = 0.88f;
+            return;
+        }
+        const float hammer = fbm(ctx.noise, s.position * 42.0f, 3);
+        const Vec3 gunmetal = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.14f, 0.15f, 0.16f);
+        out->albedo = gunmetal * (0.88f + 0.24f * hammer);
+        out->roughness = 0.34f; out->metallic = 0.80f;
+        out->occlusion = saturate(0.50f + 0.50f * s.curvature);
+        out->reliefGradient = Vec3((hammer - 0.5f) * 0.45f, 0.0f, 0.0f);
+        return;
+    }
+    if (ctx.outfit == AF_OUTFIT_BUNNY_CLUB) {
+        /* Crisp snow-white French tuxedo wing collar & wrist cuffs + jet-black satin bow-tie + gold cufflinks! */
+        if (part == PART_SOLE) { out->albedo = Vec3(0.88f, 0.88f, 0.89f); out->roughness = 0.34f; out->metallic = 0.0f; return; }
+        if (part == PART_METAL) { out->albedo = Vec3(0.76f, 0.56f, 0.18f); out->roughness = 0.14f; out->metallic = 0.90f; return; }
+        out->albedo = Vec3(0.014f, 0.012f, 0.018f); out->roughness = 0.18f; out->metallic = 0.0f;
+        return;
+    }
+    if (ctx.outfit == AF_OUTFIT_HARLEY_JESTER || ctx.outfit == AF_OUTFIT_DEVIL_SUCCUBUS || ctx.outfit == AF_OUTFIT_BODY_HARNESS) {
+        if (part == PART_BUTTON) {
+            /* Crimson ruby cabochon at succubus throat choker! */
+            out->albedo = Vec3(0.62f, 0.015f, 0.032f); out->roughness = 0.06f; out->metallic = 0.10f; return;
+        }
+        if (part == PART_METAL) {
+            /* Mirror-polished silver O-rings, pyramid studs & buckles! */
+            out->albedo = (ctx.outfit == AF_OUTFIT_HARLEY_JESTER && s.position.y > ctx.m->y.shoulderY)
+                ? Vec3(0.76f, 0.58f, 0.18f) : Vec3(0.74f, 0.76f, 0.81f);
+            out->roughness = 0.14f; out->metallic = 0.90f;
+            return;
+        }
+        if (part == PART_ACCENT) {
+            out->albedo = Vec3(0.46f, 0.016f, 0.028f); out->roughness = 0.18f; out->metallic = 0.0f;
+            return;
+        }
+        const float grain = fbm(ctx.noise, s.position * 190.0f, 2);
+        out->albedo = (ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.016f, 0.015f, 0.022f)) * (0.92f + 0.16f * grain);
+        out->roughness = 0.24f; out->metallic = 0.0f;
+        out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+        return;
+    }
     if (ctx.outfit == AF_OUTFIT_HELLKNIGHT) {
         /* Sleek blackened forged obsidian-iron plate with incandescent molten-magma rune fissures (/avatar/armor)! */
         const float hammer = fbm(ctx.noise, s.position * 26.0f, 3, 2.0f, 0.5f);
@@ -1785,6 +2368,23 @@ void evaluateSurface(const MaterialContext& ctx, const SurfaceSample& s, Surface
                 out->roughness = 0.66f;
                 out->anisotropyHint = 0.3f;
             }
+            /* Two-Tone Ombre Dip-Dye (`hm1`) & Harley Split Blue-Left / Dip-Right (`hm2`) on 3D scalp/pigtail hair! */
+            if (s.region == REGION_HAIR && ctx.fx.hairDipMode > 0) {
+                const float headH = ctx.m->y.crownY - ctx.m->y.chinY;
+                const float yFade = smoothstepf(ctx.m->y.crownY - headH * 0.32f, ctx.m->y.crownY - headH * 0.85f,
+                                                ctx.m->y.crownY - (ctx.m->y.crownY - s.position.y));
+                /* Note: lower s.position.y or wider |x| on pigtails increases dip-dye blend! */
+                const float dropT = smoothstepf(ctx.m->y.crownY - headH * 0.34f, ctx.m->y.chinY - headH * 0.12f,
+                                                (ctx.m->y.crownY * 2.0f) - s.position.y - ctx.m->y.crownY);
+                const float tailOut = smoothstepf(ctx.m->head.rx * 0.92f, ctx.m->head.rx * 1.48f, std::fabs(s.position.x));
+                const float dipAmt = saturate(maxf(1.0f - smoothstepf(ctx.m->y.chinY - 0.04f, ctx.m->y.crownY - headH * 0.36f, s.position.y),
+                                                   tailOut * 0.88f));
+                (void)yFade; (void)dropT;
+                const Vec3 dipTarget = (ctx.fx.hairDipMode == 2 && s.position.x < 0.0f)
+                    ? Vec3(0.024f, 0.18f, 0.82f) /* Harley left electric-blue dip! */
+                    : ctx.fx.hairDip;            /* Harley right hot-crimson-pink or custom ombre dip! */
+                out->albedo = out->albedo.lerp(dipTarget * (0.76f + 0.44f * strand), dipAmt * 0.90f);
+            }
             break;
         }
         default:                              evaluateSkin(ctx, s, out); break;
@@ -1843,7 +2443,12 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
             if (o == AF_OUTFIT_DRESS || o == AF_OUTFIT_SUIT || o == AF_OUTFIT_SPACESUIT || o == AF_OUTFIT_ATHLETIC ||
                 o == AF_OUTFIT_SWIMWEAR || o == AF_OUTFIT_CORSET || o == AF_OUTFIT_BIKER_GOTH ||
                 o == AF_OUTFIT_HELLKNIGHT || o == AF_OUTFIT_CYBORG ||
-                o == AF_OUTFIT_LACE_LINGERIE || o == AF_OUTFIT_FISHNET_GOTH) {
+                o == AF_OUTFIT_LACE_LINGERIE || o == AF_OUTFIT_FISHNET_GOTH ||
+                o == AF_OUTFIT_HARLEY_JESTER || o == AF_OUTFIT_DEVIL_SUCCUBUS ||
+                o == AF_OUTFIT_ROMAN_CENTURION || o == AF_OUTFIT_VIKING_FUR ||
+                o == AF_OUTFIT_GOTHIC_DOLL || o == AF_OUTFIT_BUNNY_CLUB ||
+                o == AF_OUTFIT_LATEX_NURSE || o == AF_OUTFIT_TRENCH_ARMOR ||
+                o == AF_OUTFIT_SILK_GODDESS || o == AF_OUTFIT_BODY_HARNESS) {
                 ctx.tone[REGION_CLOTH_LOWER] = c;
             }
         }
@@ -1870,6 +2475,16 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
                 case AF_OUTFIT_CYBORG:        up = Vec3(0.028f, 0.032f, 0.044f); lo = up; break;                           /* carbon-weave synth suit    */
                 case AF_OUTFIT_LACE_LINGERIE: up = Vec3(0.018f, 0.012f, 0.020f); lo = up; break;                           /* sheer Chantilly lace & crimson satin */
                 case AF_OUTFIT_FISHNET_GOTH:  up = Vec3(0.016f, 0.016f, 0.022f); lo = up; break;                           /* patent leather & diamond fishnet */
+                case AF_OUTFIT_HARLEY_JESTER: up = Vec3(0.015f, 0.015f, 0.020f); lo = up; break;                           /* crimson/black split harlequin leather */
+                case AF_OUTFIT_DEVIL_SUCCUBUS:up = Vec3(0.380f, 0.014f, 0.028f); lo = Vec3(0.016f, 0.012f, 0.020f); break; /* blood-crimson & obsidian succubus */
+                case AF_OUTFIT_ROMAN_CENTURION:up= Vec3(0.360f, 0.020f, 0.022f); lo = up; break;                           /* Imperial crimson tunica    */
+                case AF_OUTFIT_VIKING_FUR:    up = Vec3(0.045f, 0.036f, 0.028f); lo = Vec3(0.034f, 0.028f, 0.022f); break; /* Nordic wolf-pelt & umber   */
+                case AF_OUTFIT_GOTHIC_DOLL:   up = Vec3(0.036f, 0.016f, 0.048f); lo = Vec3(0.018f, 0.014f, 0.022f); break; /* Victorian dark-plum & lace */
+                case AF_OUTFIT_BUNNY_CLUB:    up = Vec3(0.014f, 0.012f, 0.020f); lo = up; break;                           /* velvet club bunny bodysuit */
+                case AF_OUTFIT_LATEX_NURSE:   up = Vec3(0.840f, 0.840f, 0.860f); lo = up; break;                           /* mirror-gloss white & red   */
+                case AF_OUTFIT_TRENCH_ARMOR:  up = Vec3(0.072f, 0.080f, 0.056f); lo = Vec3(0.055f, 0.060f, 0.044f); break; /* ballistic olive field wool */
+                case AF_OUTFIT_SILK_GODDESS:  up = Vec3(0.680f, 0.560f, 0.480f); lo = up; break;                           /* pearl-champagne silk pareo */
+                case AF_OUTFIT_BODY_HARNESS:  up = Vec3(0.016f, 0.015f, 0.020f); lo = up; break;                           /* obsidian leather harness   */
                 default: break;
             }
         } else if (spec.outfit == AF_OUTFIT_COAT) {
@@ -1987,7 +2602,18 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
                         const float rootToTip = lerpf(0.70f, 1.12f, smoothstepf(0.05f, 0.88f, cardV));
                         const float strandTintVar = 0.5f + 0.5f * std::sin(uFlow * (17.0f + 3.0f * static_cast<float>(variant)) * 6.2831853f + vPhase * 3.7f);
                         const float strandValue = clampf(rootToTip * (0.72f + 0.42f * fibreHeight) * (0.90f + 0.22f * strandTintVar), 0.30f, 1.18f);
-                        const Vec3 hairTint = (variant == 4) ? ctx.tone[REGION_LASH] : ctx.tone[REGION_HAIR_CARD];
+                        Vec3 hairTint = (variant == 4) ? ctx.tone[REGION_LASH] : ctx.tone[REGION_HAIR_CARD];
+                        if (variant != 4 && ctx.fx.hairDipMode > 0) {
+                            /* Ombre dip-dye (`hm1`) or Harley Split Blue-Left (variant 1) / Crimson-Right (variant 2) (`hm2`)! */
+                            if (ctx.fx.hairDipMode == 1) {
+                                const float dipBlend = smoothstepf(0.28f, 0.78f, cardV);
+                                hairTint = hairTint.lerp(ctx.fx.hairDip, dipBlend * 0.92f);
+                            } else if (ctx.fx.hairDipMode == 2 && (variant == 1 || variant == 2)) {
+                                const float dipBlend = smoothstepf(0.04f, 0.36f, cardV);
+                                const Vec3 splitCol = (variant == 1) ? Vec3(0.024f, 0.18f, 0.82f) : ctx.fx.hairDip;
+                                hairTint = hairTint.lerp(splitCol, dipBlend * 0.95f);
+                            }
+                        }
                         const Vec3 albedoLinear(hairTint.x * strandValue * (1.0f + 0.04f * strandTintVar),
                                                 hairTint.y * strandValue * (0.985f + 0.02f * strandTintVar),
                                                 hairTint.z * strandValue * (0.955f - 0.02f * strandTintVar));

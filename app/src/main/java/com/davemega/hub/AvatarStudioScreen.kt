@@ -882,9 +882,10 @@ fun AvatarStudioScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Show Undercut + studio silhouette cards first, alongside HSV wheel!
+                                // Show Undercut + Twin Pigtails + studio silhouette cards first!
                                 val ordered = remember {
-                                    listOf(HairStyle.UNDERCUT) + CreatorLabels.hairOrder.filter { it != HairStyle.UNDERCUT }
+                                    listOf(HairStyle.UNDERCUT, HairStyle.PIGTAILS) +
+                                        CreatorLabels.hairOrder.filter { it != HairStyle.UNDERCUT && it != HairStyle.PIGTAILS }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     ordered.forEach { style ->
@@ -904,7 +905,8 @@ fun AvatarStudioScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 val portraitOrder = remember {
-                                    listOf(HairStyle.UNDERCUT) + CreatorLabels.hairOrder.filter { it != HairStyle.UNDERCUT }
+                                    listOf(HairStyle.UNDERCUT, HairStyle.PIGTAILS) +
+                                        CreatorLabels.hairOrder.filter { it != HairStyle.UNDERCUT && it != HairStyle.PIGTAILS }
                                 }
                                 portraitOrder.forEach { style ->
                                     PictureCard(
@@ -955,6 +957,47 @@ fun AvatarStudioScreen(
                         ) { idx ->
                             updateAppearance(appearance.copy(hairColour = idx, customHairHex = null))
                         }
+                        Text("DIP-DYE & HARLEY SPLIT DYE", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CreatorLabels.hairDipOptions.forEachIndexed { idx, label ->
+                                CreatorChip(label, selected = appearance.hairDipMode == idx, enabled = controlsEnabled) {
+                                    val defaultDip = appearance.customHairDipHex ?: "DC2626"
+                                    updateAppearance(
+                                        appearance.copy(
+                                            hairDipMode = idx,
+                                            customHairDipHex = if (idx > 0) defaultDip else appearance.customHairDipHex
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        if (appearance.hairDipMode > 0) {
+                            val dipPresets = listOf(
+                                "Crimson" to "DC2626",
+                                "Royal Blue" to "2563EB",
+                                "Hot Pink" to "EC4899",
+                                "Cyber Cyan" to "00E5FF",
+                                "Neon Violet" to "9333EA",
+                                "Platinum" to "F8FAFC"
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                dipPresets.forEach { (label, hex) ->
+                                    CreatorChip(
+                                        label,
+                                        selected = appearance.customHairDipHex.equals(hex, ignoreCase = true),
+                                        enabled = controlsEnabled
+                                    ) {
+                                        updateAppearance(appearance.copy(customHairDipHex = hex))
+                                    }
+                                }
+                            }
+                        }
                     }
                     HairDeckSubTab.FACIAL_HAIR -> {
                         val styles = listOf("Clean Shaven", "Light Stubble", "Heavy Stubble", "Sculpted Goatee", "Full Beard")
@@ -986,7 +1029,10 @@ fun AvatarStudioScreen(
             }
             CreatorCategory.BODY -> BodyPanel(appearance, controlsEnabled) { updateAppearance(it) }
             CreatorCategory.CLOTHING -> {
-                OutfitPanel(appearance, controlsEnabled) { updateAppearance(it.copy(customClothHex = null)) }
+                OutfitPanel(appearance, controlsEnabled) { next ->
+                    val resetCloth = next.outfit != appearance.outfit || next.clothColour != appearance.clothColour
+                    updateAppearance(if (resetCloth) next.copy(customClothHex = null) else next)
+                }
                 if (appearance.outfit != Outfit.NONE) {
                     Text("CUSTOM OUTFIT TINT", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                     StudioHsvColorWheel(
@@ -1053,8 +1099,17 @@ fun AvatarStudioScreen(
                 DetailsAddOnsRow(appearance, palette, controlsEnabled) { updateAppearance(it) }
             }
             CreatorCategory.TATTOOS -> {
-                Text("INK, NECK CIRCUITRY & FACE PAINT", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                val tattooLabels = listOf("None", "Minimal Neck", "Cyber Collar", "Full Throat Matrix", "Blackout Sigil")
+                Text("INK, BACK TATTOOS, DOLL STITCHES & FACE PAINT", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                val tattooLabels = listOf(
+                    "None",
+                    "Minimal Neck",
+                    "Cyber Collar",
+                    "Full Throat Matrix",
+                    "Blackout Sigil",
+                    "Dragon Back Ink",
+                    "Skull & Rose Sleeves",
+                    "Stitched Doll Seams"
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

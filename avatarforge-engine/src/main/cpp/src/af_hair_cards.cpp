@@ -838,6 +838,49 @@ HairCardReport appendProceduralHairCards(const BodyField& field, float floorShif
             break;
         }
 
+        case 15: { /* PIGTAILS: cascading arched twin pigtail strand sheets emerging from side-crown ties */
+            for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+                const float sx = (sideIdx == 0) ? 1.0f : -1.0f;
+                const Vec3 tie(sx * m.head.rx * 1.12f, m.y.crownY - headH * 0.12f, m.head.centreZ + m.head.rz * 0.18f);
+                /* Cascading twin pigtail ribbons (variant 2 on +X right, variant 1 on -X left for dip-dye!). */
+                constexpr int kTailCards = 12;
+                for (int i = 0; i < kTailCards; ++i) {
+                    const uint32_t h = static_cast<uint32_t>(sideIdx * 401 + i * 73 + 907);
+                    const float angle = (static_cast<float>(i) / static_cast<float>(kTailCards)) * kTwoPi;
+                    const float radial = 0.018f + 0.008f * hash01(h + 3);
+                    const float len = headH * (1.22f + 0.28f * hash01(h));
+                    constexpr int kSegs = 9;
+                    std::vector<Vec3> spine;
+                    std::vector<Vec3> outs;
+                    spine.reserve(kSegs + 1);
+                    outs.reserve(kSegs + 1);
+                    const Vec3 rNorm = Vec3(sx * (0.65f + 0.35f * std::fabs(std::cos(angle))),
+                                            std::sin(angle) * 0.25f,
+                                            0.25f + 0.45f * std::sin(angle)).normalizedOr(Vec3(sx, 0.0f, 0.2f));
+                    for (int s = 0; s <= kSegs; ++s) {
+                        const float t = static_cast<float>(s) / static_cast<float>(kSegs);
+                        const float archOut = sx * (0.068f * std::sin(t * kPi * 0.72f) + 0.036f * t);
+                        const float wave = std::sin(t * kTwoPi * 1.25f + angle) * 0.007f * t;
+                        Vec3 p = tie + Vec3(archOut + rNorm.x * radial + wave,
+                                            std::sin(t * kPi * 0.52f) * 0.022f - t * len,
+                                            0.018f * t + rNorm.z * radial);
+                        p = pushClearOfBody(field, p, 0.006f);
+                        spine.push_back(p);
+                        outs.push_back((rNorm + Vec3(sx * 0.4f, 0.15f * (1.0f - t), 0.3f)).normalizedOr(Vec3(sx, 0.0f, 1.0f)));
+                    }
+                    RibbonParams rp{};
+                    rp.rootWidth = m.head.rx * 0.16f;
+                    rp.midWidth  = m.head.rx * 0.25f;
+                    rp.tipWidth  = m.head.rx * 0.05f;
+                    rp.thickness = 0.0016f;
+                    rp.archHeight = 0.0030f;
+                    rp.variant = (sx > 0.0f) ? 2 : 1;
+                    appendWatertightRibbon(mesh, spine, outs, rp, floorShiftY, &report);
+                }
+            }
+            break;
+        }
+
         default:
             break;
     }

@@ -148,6 +148,7 @@ object PresetThumbnails {
         HairStyle.CURLY -> R.drawable.preset_hair_curly
         HairStyle.BOX_BRAIDS -> R.drawable.preset_hair_box_braids
         HairStyle.UNDERCUT -> R.drawable.preset_hair_undercut
+        HairStyle.PIGTAILS -> R.drawable.preset_hair_pigtails
     }
 
     @DrawableRes
@@ -207,6 +208,16 @@ object PresetThumbnails {
         Outfit.CYBORG -> R.drawable.preset_outfit_cyborg
         Outfit.LACE_LINGERIE -> R.drawable.preset_outfit_lace_lingerie
         Outfit.FISHNET_GOTH -> R.drawable.preset_outfit_fishnet_goth
+        Outfit.HARLEY_JESTER -> R.drawable.preset_outfit_harley_jester
+        Outfit.DEVIL_SUCCUBUS -> R.drawable.preset_outfit_devil_succubus
+        Outfit.ROMAN_CENTURION -> R.drawable.preset_outfit_roman_centurion
+        Outfit.VIKING_FUR -> R.drawable.preset_outfit_viking_fur
+        Outfit.GOTHIC_DOLL -> R.drawable.preset_outfit_gothic_doll
+        Outfit.BUNNY_CLUB -> R.drawable.preset_outfit_bunny_club
+        Outfit.LATEX_NURSE -> R.drawable.preset_outfit_latex_nurse
+        Outfit.TRENCH_ARMOR -> R.drawable.preset_outfit_trench_armor
+        Outfit.SILK_GODDESS -> R.drawable.preset_outfit_silk_goddess
+        Outfit.BODY_HARNESS -> R.drawable.preset_outfit_body_harness
     }
 
     @DrawableRes
@@ -237,13 +248,14 @@ object CreatorLabels {
         HairStyle.CURLY -> "Curly"
         HairStyle.BOX_BRAIDS -> "Braids"
         HairStyle.UNDERCUT -> "Undercut"
+        HairStyle.PIGTAILS -> "Twin pigtails"
     }
 
     /** The styles in the order the creator lists them: the eight of the owner's reference first. */
     val hairOrder: List<HairStyle> = listOf(
         HairStyle.LONG, HairStyle.BANGS, HairStyle.BOX_BRAIDS, HairStyle.CURLY,
         HairStyle.BUN, HairStyle.PONYTAIL, HairStyle.BOB, HairStyle.NONE,
-        HairStyle.UNDERCUT, HairStyle.MEDIUM, HairStyle.SHORT, HairStyle.BUZZ,
+        HairStyle.PIGTAILS, HairStyle.UNDERCUT, HairStyle.MEDIUM, HairStyle.SHORT, HairStyle.BUZZ,
         HairStyle.BRAIDS, HairStyle.AFRO, HairStyle.MOHAWK
     )
 
@@ -275,7 +287,60 @@ object CreatorLabels {
         Outfit.CYBORG -> "Cyborg synth"
         Outfit.LACE_LINGERIE -> "Lace lingerie"
         Outfit.FISHNET_GOTH -> "Fishnet goth"
+        Outfit.HARLEY_JESTER -> "Harley jester"
+        Outfit.DEVIL_SUCCUBUS -> "Succubus"
+        Outfit.ROMAN_CENTURION -> "Roman lorica"
+        Outfit.VIKING_FUR -> "Viking fur"
+        Outfit.GOTHIC_DOLL -> "Gothic doll"
+        Outfit.BUNNY_CLUB -> "Bunny club"
+        Outfit.LATEX_NURSE -> "Latex nurse"
+        Outfit.TRENCH_ARMOR -> "Trench knight"
+        Outfit.SILK_GODDESS -> "Silk pareo"
+        Outfit.BODY_HARNESS -> "Body harness"
     }
+
+    val hosieryOptions: List<String> = listOf(
+        "No Hosiery",
+        "Fine Diamond Net",
+        "Wide Rebel Net",
+        "Garter Fishnets",
+        "Fishnet Bodystocking",
+        "Sheer Lace Stockings",
+        "Striped Goth"
+    )
+
+    val hosierySwatches: List<Pair<String, String?>> = listOf(
+        "Obsidian" to null,
+        "Crimson" to "B91C1C",
+        "Snow White" to "F8FAFC",
+        "Neon Violet" to "9333EA",
+        "Hot Pink" to "EC4899"
+    )
+
+    val headgearOptions: List<String> = listOf(
+        "None",
+        "Devil Horns",
+        "Roman Galea",
+        "Visor Helm",
+        "Bunny Ears",
+        "Nurse Cap",
+        "Rose Crown",
+        "Cyber Visor",
+        "Pointed Elf Ears"
+    )
+
+    val tailOptions: List<String> = listOf(
+        "None",
+        "Devil Spade Tail",
+        "Bunny Tail",
+        "Demon Bat Wings"
+    )
+
+    val hairDipOptions: List<String> = listOf(
+        "Solid Dye",
+        "Ombre Tips",
+        "Split Two-Tone"
+    )
 
     fun footwear(footwear: Footwear): String = when (footwear) {
         Footwear.NONE -> "Barefoot"
@@ -918,11 +983,32 @@ fun OutfitPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (App
         PanelCaption("Clothing colour. \"Auto\" keeps each outfit's own colours.")
         SwatchRow(AppearanceCatalogue.clothColours, selection.clothColour, enabled) { onChange(selection.copy(clothColour = it)) }
     } else {
-        PanelCaption("Unclothed 18+ anatomical base active. Tap any outfit above to dress the avatar.")
+        PanelCaption("Unclothed 18+ anatomical base active. You can still layer Fishnets or Stockings below, or tap any outfit above.")
+    }
+
+    PanelTitle("Hosiery & Fishnets (Mix & Match)")
+    ScrollRow {
+        CreatorLabels.hosieryOptions.forEachIndexed { idx, label ->
+            CreatorChip(label, selected = selection.hosieryStyle == idx, enabled = enabled) {
+                onChange(selection.copy(hosieryStyle = idx))
+            }
+        }
+    }
+    if (selection.hosieryStyle > 0) {
+        PanelCaption("Hosiery yarn tint")
+        ScrollRow {
+            CreatorLabels.hosierySwatches.forEach { (label, hex) ->
+                val active = (hex == null && selection.customHosieryHex == null) ||
+                    (hex != null && selection.customHosieryHex.equals(hex, ignoreCase = true))
+                CreatorChip(label, selected = active, enabled = enabled) {
+                    onChange(selection.copy(customHosieryHex = hex))
+                }
+            }
+        }
     }
 }
 
-/** Shoes: the five kinds of footwear as pictures. */
+/** Shoes & 3D Gear: footwear cards plus sculpted 3D Headgear / Elf Ears and Tails / Wings. */
 @Composable
 fun ShoesPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (AppearanceSelection) -> Unit) {
     PanelTitle("Shoes")
@@ -936,6 +1022,22 @@ fun ShoesPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (Appe
                 width = 110.dp,
                 imageHeight = 84.dp
             ) { onChange(selection.copy(footwear = footwear)) }
+        }
+    }
+    PanelTitle("3D Headgear & Elf Ears")
+    ScrollRow {
+        CreatorLabels.headgearOptions.forEachIndexed { idx, label ->
+            CreatorChip(label, selected = selection.headgear == idx, enabled = enabled) {
+                onChange(selection.copy(headgear = idx))
+            }
+        }
+    }
+    PanelTitle("3D Tails & Demon Wings")
+    ScrollRow {
+        CreatorLabels.tailOptions.forEachIndexed { idx, label ->
+            CreatorChip(label, selected = selection.tailStyle == idx, enabled = enabled) {
+                onChange(selection.copy(tailStyle = idx))
+            }
         }
     }
 }

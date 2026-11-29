@@ -97,7 +97,8 @@ typedef enum af_hair_style {
     AF_HAIR_BANGS = 11,        /* shoulder length with a fringe across the forehead         */
     AF_HAIR_CURLY = 12,        /* a full mass of curls to the shoulders                     */
     AF_HAIR_BOX_BRAIDS = 13,   /* many long braids from the scalp                           */
-    AF_HAIR_UNDERCUT = 14      /* shaved undercut side with swept asymmetric crown locks    */
+    AF_HAIR_UNDERCUT = 14,     /* shaved undercut side with swept asymmetric crown locks    */
+    AF_HAIR_PIGTAILS = 15      /* high twin side-crown scrunchies & cascading pigtails      */
 } af_hair_style;
 
 /* Indices into af_spec.face. Each value is an offset from the engine's default face, -1..+1,
@@ -131,8 +132,18 @@ typedef enum af_outfit {
     AF_OUTFIT_BIKER_GOTH = 12, /* studded leather biker jacket + fitted top + leather trousers      */
     AF_OUTFIT_HELLKNIGHT = 13, /* dark obsidian plate cuirass + spiked pauldrons + crimson trim     */
     AF_OUTFIT_CYBORG = 14,     /* cybernetic titanium-carbon exosuit + glowing thoracic core        */
-    AF_OUTFIT_LACE_LINGERIE = 15, /* sheer floral Chantilly lace bodysuit + garters & stockings     */
-    AF_OUTFIT_FISHNET_GOTH = 16   /* cross-halter leather top + diamond fishnet sleeves & hosiery   */
+    AF_OUTFIT_LACE_LINGERIE = 15,   /* sheer floral Chantilly lace bodysuit + garters & stockings     */
+    AF_OUTFIT_FISHNET_GOTH = 16,    /* cross-halter leather top + diamond fishnet sleeves & hosiery   */
+    AF_OUTFIT_HARLEY_JESTER = 17,   /* split crimson/obsidian harlequin bustier, shorts & gauntlets   */
+    AF_OUTFIT_DEVIL_SUCCUBUS = 18,  /* crimson-and-black laced sweetheart corset + ruffled miniskirt  */
+    AF_OUTFIT_ROMAN_CENTURION = 19, /* Imperial Roman lorica segmentata / bronze cuirass + pteruges   */
+    AF_OUTFIT_VIKING_FUR = 20,      /* Nordic wolf-fur shoulder mantle + cross-strapped leather kilt  */
+    AF_OUTFIT_GOTHIC_DOLL = 21,     /* Victorian stitched gothic corset dress + puffed lace sleeves   */
+    AF_OUTFIT_BUNNY_CLUB = 22,      /* high-cut velvet sweetheart bunny bodysuit + cuffs & bow collar */
+    AF_OUTFIT_LATEX_NURSE = 23,     /* high-gloss collared crop top + medical-cross pleated miniskirt */
+    AF_OUTFIT_TRENCH_ARMOR = 24,    /* heavy segmented iron Sappenpanzer ballistic plate + collar     */
+    AF_OUTFIT_SILK_GODDESS = 25,    /* sheer silk pareo high-slit goddess drape + gold body chains    */
+    AF_OUTFIT_BODY_HARNESS = 26     /* sculpted leather & silver O-ring cage harness + studded straps */
 } af_outfit;
 
 typedef enum af_footwear { AF_FOOTWEAR_NONE = 0, AF_FOOTWEAR_SNEAKER = 1, AF_FOOTWEAR_BOOT = 2,

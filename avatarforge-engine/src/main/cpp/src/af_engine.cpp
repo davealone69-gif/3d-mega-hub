@@ -729,6 +729,31 @@ int32_t af_engine_fit_anatomy(af_engine* engine) {
         ap.outfit = engine->spec.outfit;
         ap.footwear = engine->spec.footwear;
         ap.hair = engine->spec.hair_style;
+        /* Parse optional deterministic mix-and-match layers from [afx:...] prompt tag
+           (hs=hosiery, hg=3D headgear/horns/ears/helmets, tl=tail/wings). */
+        {
+            const std::string pr(engine->spec.prompt);
+            const size_t open = pr.find("[afx:");
+            if (open != std::string::npos) {
+                const size_t close = pr.find(']', open);
+                if (close != std::string::npos && close > open + 5) {
+                    const std::string body = pr.substr(open + 5, close - (open + 5));
+                    size_t pos = 0;
+                    while (pos < body.size()) {
+                        const size_t next = body.find(':', pos);
+                        const std::string tok = body.substr(pos, next == std::string::npos ? std::string::npos : next - pos);
+                        if (tok.size() == 3 && tok[2] >= '0' && tok[2] <= '9') {
+                            const int val = tok[2] - '0';
+                            if (tok.compare(0, 2, "hs") == 0) ap.hosiery = std::min(val, 6);
+                            else if (tok.compare(0, 2, "hg") == 0) ap.headgear = std::min(val, 8);
+                            else if (tok.compare(0, 2, "tl") == 0) ap.tailWings = std::min(val, 3);
+                        }
+                        if (next == std::string::npos) break;
+                        pos = next + 1;
+                    }
+                }
+            }
+        }
         ap.adultNudeAnatomy = (engine->spec.outfit == AF_OUTFIT_NONE &&
                                std::isfinite(engine->spec.age_years) &&
                                engine->spec.age_years >= 18.0f);

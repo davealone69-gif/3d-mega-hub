@@ -199,11 +199,16 @@ class AppearanceSelectionTest {
         assertEquals(matrix.selection.scars, decoded.scars)
         assertEquals(matrix.selection.avatarId(), decoded.avatarId())
 
-        // 5) Signature archetypes (Gothic Corset, Biker Goth, Hellknight, Cyborg Synth) round-trip cleanly
+        // 5) Signature archetypes (including all 10 expansion presets) round-trip cleanly
         val presetIds = StudioPresets.builtIn.map { it.id }.toSet()
         assertTrue(
             presetIds.containsAll(
-                setOf("gothic_corset", "biker_goth", "hellknight", "cyborg_synth", "crimson_gown", "chantilly_noir", "fishnet_rebel")
+                setOf(
+                    "gothic_corset", "biker_goth", "hellknight", "cyborg_synth", "crimson_gown",
+                    "chantilly_noir", "fishnet_rebel", "harley_rebel", "succubus_queen",
+                    "bunny_vip", "gothic_doll", "elf_goddess", "roman_centurion",
+                    "viking_valkyrie", "latex_medic", "trench_knight", "harness_noir"
+                )
             )
         )
         for (preset in StudioPresets.builtIn) {
@@ -212,12 +217,46 @@ class AppearanceSelectionTest {
             assertTrue(spec.prompt.length <= 500)
             val roundTripped = AppearanceSelection.fromJsonString(preset.selection.toJsonString())!!
             assertEquals(preset.selection.outfit, roundTripped.outfit)
+            assertEquals(preset.selection.hosieryStyle, roundTripped.hosieryStyle)
+            assertEquals(preset.selection.headgear, roundTripped.headgear)
+            assertEquals(preset.selection.tailStyle, roundTripped.tailStyle)
+            assertEquals(preset.selection.hairDipMode, roundTripped.hairDipMode)
+            assertEquals(preset.selection.customHairDipHex, roundTripped.customHairDipHex)
+            assertEquals(preset.selection.tattoos, roundTripped.tattoos)
         }
+
+        // 6) Standalone Mix-and-Match Hosiery + Headgear + Wings + Split-Dye + 18+ Nude Hosiery round-trip
+        val nudeFishnet = AppearanceSelection(
+            outfit = Outfit.NONE,
+            footwear = Footwear.HEEL,
+            adultModeConfirmed = true,
+            hosieryStyle = 4,
+            customHosieryHex = "B91C1C",
+            headgear = 8,
+            tailStyle = 3,
+            hairStyle = HairStyle.PIGTAILS,
+            hairDipMode = 2,
+            customHairDipHex = "2563EB",
+            tattoos = 7
+        )
+        val nudeSpec = nudeFishnet.toSpec().requireGeneratable()
+        assertEquals(Outfit.NONE, nudeSpec.outfit)
+        assertTrue(nudeSpec.prompt.contains(":hs4:hcB91C1C"))
+        assertTrue(nudeSpec.prompt.contains(":hg8"))
+        assertTrue(nudeSpec.prompt.contains(":tl3"))
+        assertTrue(nudeSpec.prompt.contains(":hm2:hd2563EB"))
+        assertTrue(nudeSpec.prompt.contains(":tt7"))
+        val restoredNude = AppearanceSelection.fromJsonString(nudeFishnet.toJsonString())!!
+        assertEquals(nudeFishnet, restoredNude)
+
+        assertEquals(15, HairStyle.PIGTAILS.value)
         assertEquals(11, Outfit.CORSET.value)
         assertEquals(12, Outfit.BIKER_GOTH.value)
         assertEquals(13, Outfit.HELLKNIGHT.value)
         assertEquals(14, Outfit.CYBORG.value)
         assertEquals(15, Outfit.LACE_LINGERIE.value)
         assertEquals(16, Outfit.FISHNET_GOTH.value)
+        assertEquals(17, Outfit.HARLEY_JESTER.value)
+        assertEquals(26, Outfit.BODY_HARNESS.value)
     }
 }

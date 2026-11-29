@@ -63,4 +63,28 @@ class AvatarSpecTest {
         AvatarSpec(outfit = Outfit.NONE, ageYears = 20f, adultModeConfirmed = true)
             .requireGeneratable("adult character")
     }
+
+    @Test
+    fun expansionOutfitsAndPigtailsPackAndUnpackCleanly() {
+        assertEquals(15, HairStyle.PIGTAILS.value)
+        val expectedOutfits = mapOf(
+            Outfit.HARLEY_JESTER to 17,
+            Outfit.DEVIL_SUCCUBUS to 18,
+            Outfit.ROMAN_CENTURION to 19,
+            Outfit.VIKING_FUR to 20,
+            Outfit.GOTHIC_DOLL to 21,
+            Outfit.BUNNY_CLUB to 22,
+            Outfit.LATEX_NURSE to 23,
+            Outfit.TRENCH_ARMOR to 24,
+            Outfit.SILK_GODDESS to 25,
+            Outfit.BODY_HARNESS to 26,
+        )
+        for ((outfit, id) in expectedOutfits) {
+            assertEquals(id, outfit.value)
+            val spec = AvatarSpec(hairStyle = HairStyle.PIGTAILS, outfit = outfit, seed = 777)
+            val unpacked = AvatarSpec.unpack(spec.packInts(), spec.packFloats(), spec.prompt)
+            assertEquals(HairStyle.PIGTAILS, unpacked.hairStyle)
+            assertEquals(outfit, unpacked.outfit)
+        }
+    }
 }

@@ -51,7 +51,10 @@ enum class HairStyle(val value: Int) {
     BOX_BRAIDS(13),
 
     /** Shaved undercut side fade with swept asymmetric crown locks. */
-    UNDERCUT(14);
+    UNDERCUT(14),
+
+    /** High twin pigtails with sculpted scrunchies and cascading temple tails. */
+    PIGTAILS(15);
 
     companion object {
         fun of(value: Int) = entries.firstOrNull { it.value == value } ?: MEDIUM
@@ -82,7 +85,37 @@ enum class Outfit(val value: Int) {
     LACE_LINGERIE(15),
 
     /** Glossy patent leather keyhole halter & micro-shorts over woven diamond fishnet sleeves and tights. */
-    FISHNET_GOTH(16);
+    FISHNET_GOTH(16),
+
+    /** Split crimson-and-black harlequin cropped jacket, studded belt, and two-tone shorts. */
+    HARLEY_JESTER(17),
+
+    /** Sculpted crimson-and-obsidian succubus bustier with spiked collar and sweetheart plunge. */
+    DEVIL_SUCCUBUS(18),
+
+    /**Imperial Roman lorica musculata bronze cuirass, crimson balteus sash, and leather pteruges kilt. */
+    ROMAN_CENTURION(19),
+
+    /** Shoulder-hugging Nordic wolf-fur mantle, riveted leather bodice, and armored tasset skirt. */
+    VIKING_FUR(20),
+
+    /** Victorian puff-sleeve velvet bodice, tiered ruffle miniskirt, and striped gothic stockings. */
+    GOTHIC_DOLL(21),
+
+    /** Glossy satin bunny club bodysuit with white tuxedo collar, bow-tie, and French cuffs. */
+    BUNNY_CLUB(22),
+
+    /** Form-fitting glossy white clinical zip minidress with red cross emblem. */
+    LATEX_NURSE(23),
+
+    /** Heavy riveted steel Sappenpanzer breastplate, asymmetric pauldrons, and trench coat tails. */
+    TRENCH_ARMOR(24),
+
+    /** Draped pearl-ivory silk plunge halter with golden waist ring and high side-slit pareo skirt. */
+    SILK_GODDESS(25),
+
+    /** Strappy O-ring black leather chest, waist, and thigh-garter cage harness. */
+    BODY_HARNESS(26);
 
     companion object {
         fun of(value: Int) = entries.firstOrNull { it.value == value } ?: NONE

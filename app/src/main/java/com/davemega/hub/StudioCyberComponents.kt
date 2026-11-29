@@ -310,6 +310,14 @@ fun HairSilhouetteCard(
                     p.moveTo(w * 0.28f, h * 0.42f)
                     p.cubicTo(w * 0.30f, h * 0.16f, w * 0.70f, h * 0.16f, w * 0.72f, h * 0.42f)
                 }
+                HairStyle.PIGTAILS -> {
+                    drawCircle(hairColor, radius = w * 0.08f, center = Offset(w * 0.24f, h * 0.24f))
+                    drawCircle(hairColor, radius = w * 0.08f, center = Offset(w * 0.76f, h * 0.24f))
+                    drawLine(hairColor, Offset(w * 0.22f, h * 0.26f), Offset(w * 0.14f, h * 0.84f), strokeWidth = 4.5f, cap = StrokeCap.Round)
+                    drawLine(hairColor, Offset(w * 0.78f, h * 0.26f), Offset(w * 0.86f, h * 0.84f), strokeWidth = 4.5f, cap = StrokeCap.Round)
+                    p.moveTo(w * 0.28f, h * 0.40f)
+                    p.cubicTo(w * 0.30f, h * 0.16f, w * 0.70f, h * 0.16f, w * 0.72f, h * 0.40f)
+                }
                 HairStyle.BUZZ -> {
                     drawArc(hairColor, 185f, 170f, false, Offset(w * 0.30f, h * 0.22f), Size(w * 0.40f, h * 0.38f), style = Stroke(width = 2.5f))
                 }
@@ -951,9 +959,13 @@ fun StudioPresetsColumn(
                         .clickable(enabled = enabled) { onSelectPreset(preset) }
                 ) {
                     Image(
-                        painter = painterResource(PresetThumbnails.hair(preset.selection.hairStyle)),
+                        painter = painterResource(
+                            PresetThumbnails.outfit(preset.selection.outfit)
+                                ?: PresetThumbnails.hair(preset.selection.hairStyle)
+                        ),
                         contentDescription = preset.title,
                         contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
                         modifier = Modifier.fillMaxSize()
                     )
                     // Subtle cyber neon rim wash

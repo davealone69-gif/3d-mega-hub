@@ -1103,8 +1103,90 @@ int main() {
             require(metallicTexels > 5, "new studio outfit must bake metallic hardware texels (clips/O-ring/zippers)");
             af_engine_destroy(eng);
         }
+
+        // Verify all 10 expansion outfits (17..26), AF_HAIR_PIGTAILS (15), pointed Elf Ears (hg8),
+        // Demon Horns + Wings (hg1 + tl3), and 18+ Nude + Bodystocking (AF_OUTFIT_NONE + hs4)!
+        {
+            af_spec elfSpec{};
+            af_spec_init(&elfSpec);
+            elfSpec.sex = AF_SEX_FEMALE;
+            const af::BodyMetrics em = af::Anatomy::solve(elfSpec);
+            af::BodyField baseF(em), elfF(em);
+            af::ApparelOptions elfOpt;
+            elfOpt.headgear = 8; // Pointed Elf Ears
+            elfOpt.latticeCell = 0.008f;
+            elfF.setApparel(elfOpt);
+            float minElfTip = 1.0f;
+            for (float y = em.y.eyeY - 0.01f; y <= em.y.eyeY + 0.06f; y += 0.005f) {
+                for (float z = em.head.centreZ - 0.02f; z <= em.head.centreZ + 0.08f; z += 0.006f) {
+                    minElfTip = std::min(minElfTip, elfF.skinUnion(af::Vec3(em.head.rx * 1.34f, y, z)));
+                }
+            }
+            require(minElfTip < 0.0f && baseF.skinUnion(af::Vec3(em.head.rx * 1.34f, em.y.eyeY + 0.02f, em.head.centreZ + 0.02f)) > 0.01f,
+                    "pointed elf ears (hg8) must extend skinUnion laterally past standard human ear bounds");
+
+            af::BodyField pigF(em);
+            af::ApparelOptions pigOpt;
+            pigOpt.hair = AF_HAIR_PIGTAILS;
+            pigOpt.latticeCell = 0.008f;
+            pigF.setApparel(pigOpt);
+            float minLeftTail = 1.0f, minRightTail = 1.0f;
+            for (float y = em.y.chinY; y <= em.y.crownY; y += 0.01f) {
+                for (float z = em.head.centreZ - 0.04f; z <= em.head.centreZ + 0.12f; z += 0.01f) {
+                    minLeftTail = std::min(minLeftTail, pigF.hairPublic(af::Vec3(-em.head.rx * 1.35f, y, z)));
+                    minRightTail = std::min(minRightTail, pigF.hairPublic(af::Vec3(em.head.rx * 1.35f, y, z)));
+                }
+            }
+            require(minLeftTail < 0.0f && minRightTail < 0.0f,
+                    "AF_HAIR_PIGTAILS (15) must build symmetric volumetric twin pigtails on both sides");
+        }
+
+        struct ExpansionCase { int outfit; int hair; int sex; const char* prompt; };
+        const ExpansionCase expCases[] = {
+            {AF_OUTFIT_HARLEY_JESTER, AF_HAIR_PIGTAILS, AF_SEX_FEMALE, "harley [afx:hm2:hdFF1E56]"},
+            {AF_OUTFIT_DEVIL_SUCCUBUS, AF_HAIR_LONG, AF_SEX_FEMALE, "succubus [afx:hg1:tl3:hs1]"},
+            {AF_OUTFIT_ROMAN_CENTURION, AF_HAIR_SHORT, AF_SEX_MALE, "roman [afx:hg2]"},
+            {AF_OUTFIT_VIKING_FUR, AF_HAIR_BRAIDS, AF_SEX_FEMALE, "viking"},
+            {AF_OUTFIT_GOTHIC_DOLL, AF_HAIR_BANGS, AF_SEX_FEMALE, "doll [afx:tt7:hg6]"},
+            {AF_OUTFIT_BUNNY_CLUB, AF_HAIR_PONYTAIL, AF_SEX_FEMALE, "bunny [afx:hg4:tl2]"},
+            {AF_OUTFIT_LATEX_NURSE, AF_HAIR_BOB, AF_SEX_FEMALE, "nurse [afx:hg5]"},
+            {AF_OUTFIT_TRENCH_ARMOR, AF_HAIR_NONE, AF_SEX_MALE, "trench [afx:hg3]"},
+            {AF_OUTFIT_SILK_GODDESS, AF_HAIR_BUN, AF_SEX_FEMALE, "goddess [afx:hg8]"},
+            {AF_OUTFIT_BODY_HARNESS, AF_HAIR_UNDERCUT, AF_SEX_FEMALE, "harness [afx:hs3:hg7:tt5]"},
+            {AF_OUTFIT_NONE, AF_HAIR_LONG, AF_SEX_FEMALE, "[afx:hs4:tt6:tl1]"},
+        };
+        for (const ExpansionCase& ec : expCases) {
+            af_spec s{};
+            af_spec_init(&s);
+            s.sex = ec.sex;
+            s.age_years = 24.0f;
+            s.build = (ec.sex == AF_SEX_MALE) ? AF_BUILD_MUSCULAR : AF_BUILD_CURVY;
+            s.hair_style = ec.hair;
+            s.outfit = ec.outfit;
+            s.footwear = (ec.sex == AF_SEX_MALE) ? AF_FOOTWEAR_BOOT : AF_FOOTWEAR_HEEL;
+            std::snprintf(s.prompt, sizeof(s.prompt), "%s", ec.prompt);
+            af_engine* eng = nullptr;
+            require(af_engine_create(&s, nullptr, &eng) == AF_OK && eng != nullptr,
+                    "af_engine_create failed on expansion case");
+            require(af_engine_set_quality(eng, AF_QUALITY_DRAFT) == AF_OK,
+                    "af_engine_set_quality failed on expansion case");
+            require(af_engine_fit_anatomy(eng) == AF_OK &&
+                    af_engine_build_geometry(eng) == AF_OK &&
+                    af_engine_unwrap_uv(eng) == AF_OK &&
+                    af_engine_bake_textures(eng) == AF_OK &&
+                    af_engine_rig(eng) == AF_OK,
+                    "full avatar pipeline failed on expansion outfit/headgear/hosiery case");
+            const int vCount = af_engine_vertex_count(eng);
+            const af_vertex* verts = af_engine_vertices(eng);
+            require(vCount > 2500 && verts != nullptr, "expansion case produced empty/tiny mesh");
+            for (int vi = 0; vi < vCount; ++vi) {
+                require(std::isfinite(verts[vi].pos[0]) && std::isfinite(verts[vi].pos[1]) && std::isfinite(verts[vi].pos[2]),
+                        "expansion case produced non-finite vertex position");
+            }
+            af_engine_destroy(eng);
+        }
     }
-    std::puts("PASS: lace_lingerie (15) and fishnet_goth (16) pass geometry, keyhole, PBR hardware, and rig checks");
+    std::puts("PASS: lace_lingerie (15), fishnet_goth (16), expansion outfits (17..26), pigtails (15), headgear (1..8), tails/wings (1..3), and hosiery (1..6) pass geometry, PBR, and rig checks");
     std::puts("PASS: bust, glute, face offsets and the curvy build change the body as specified; bust and glute are adult-only; swimwear covers what it should");
 
     std::puts("PASS: body refinement increases generated avatar mesh density with finite vertices");

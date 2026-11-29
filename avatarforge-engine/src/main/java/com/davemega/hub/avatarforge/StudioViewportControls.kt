@@ -147,6 +147,7 @@ data class AvatarCustomizationState(
             HairStyle.CURLY -> "curly hair"
             HairStyle.BOX_BRAIDS -> "box braids hair"
             HairStyle.UNDERCUT -> "undercut hair"
+            HairStyle.PIGTAILS -> "twin pigtails hair"
         }
         val outfitWord = when (outfit) {
             Outfit.NONE -> "base anatomy"
@@ -166,6 +167,16 @@ data class AvatarCustomizationState(
             Outfit.CYBORG -> "cyborg exosuit"
             Outfit.LACE_LINGERIE -> "lace lingerie bodysuit"
             Outfit.FISHNET_GOTH -> "fishnet goth leather"
+            Outfit.HARLEY_JESTER -> "harlequin jester outfit"
+            Outfit.DEVIL_SUCCUBUS -> "succubus bustier"
+            Outfit.ROMAN_CENTURION -> "roman centurion lorica"
+            Outfit.VIKING_FUR -> "viking fur armor"
+            Outfit.GOTHIC_DOLL -> "victorian gothic doll dress"
+            Outfit.BUNNY_CLUB -> "satin bunny bodysuit"
+            Outfit.LATEX_NURSE -> "glossy nurse dress"
+            Outfit.TRENCH_ARMOR -> "trench knight armor"
+            Outfit.SILK_GODDESS -> "draped silk pareo gown"
+            Outfit.BODY_HARNESS -> "leather o-ring body harness"
         }
         parts += sexWord
         parts += buildWord
@@ -181,10 +192,13 @@ data class AvatarCustomizationState(
         val prompt = buildPrompt()
         val clampedMelanin = skinMelanin.coerceIn(0.05f, 0.95f)
         val footwear = when (outfit) {
-            Outfit.ARMOR_PLATE, Outfit.HELLKNIGHT -> Footwear.SABATON
-            Outfit.ARMOR_LEATHER, Outfit.SPACESUIT, Outfit.COAT, Outfit.BIKER_GOTH, Outfit.CYBORG, Outfit.FISHNET_GOTH -> Footwear.BOOT
+            Outfit.ARMOR_PLATE, Outfit.HELLKNIGHT, Outfit.TRENCH_ARMOR -> Footwear.SABATON
+            Outfit.ARMOR_LEATHER, Outfit.SPACESUIT, Outfit.COAT, Outfit.BIKER_GOTH,
+            Outfit.CYBORG, Outfit.FISHNET_GOTH, Outfit.HARLEY_JESTER, Outfit.ROMAN_CENTURION,
+            Outfit.VIKING_FUR, Outfit.GOTHIC_DOLL, Outfit.BODY_HARNESS -> Footwear.BOOT
             Outfit.TSHIRT, Outfit.JEANS_JACKET, Outfit.ATHLETIC -> Footwear.SNEAKER
-            Outfit.DRESS, Outfit.CORSET, Outfit.LACE_LINGERIE -> Footwear.HEEL
+            Outfit.DRESS, Outfit.CORSET, Outfit.LACE_LINGERIE, Outfit.DEVIL_SUCCUBUS,
+            Outfit.BUNNY_CLUB, Outfit.LATEX_NURSE, Outfit.SILK_GODDESS -> Footwear.HEEL
             Outfit.SUIT -> Footwear.BOOT
             Outfit.NONE, Outfit.SWIMWEAR -> Footwear.NONE
         }
@@ -203,6 +217,16 @@ data class AvatarCustomizationState(
 
     companion object {
         val SELECTABLE_OUTFITS = listOf(
+            Outfit.HARLEY_JESTER,
+            Outfit.DEVIL_SUCCUBUS,
+            Outfit.BUNNY_CLUB,
+            Outfit.LATEX_NURSE,
+            Outfit.GOTHIC_DOLL,
+            Outfit.SILK_GODDESS,
+            Outfit.BODY_HARNESS,
+            Outfit.ROMAN_CENTURION,
+            Outfit.VIKING_FUR,
+            Outfit.TRENCH_ARMOR,
             Outfit.CORSET,
             Outfit.LACE_LINGERIE,
             Outfit.FISHNET_GOTH,
@@ -237,6 +261,7 @@ data class AvatarCustomizationState(
             HairStyle.CURLY -> "Curly"
             HairStyle.BOX_BRAIDS -> "Box Braids"
             HairStyle.UNDERCUT -> "Undercut"
+            HairStyle.PIGTAILS -> "Twin Pigtails"
         }
 
         fun displayName(outfit: Outfit): String = when (outfit) {
@@ -257,6 +282,16 @@ data class AvatarCustomizationState(
             Outfit.CYBORG -> "Cyborg Synth"
             Outfit.LACE_LINGERIE -> "Lace Lingerie"
             Outfit.FISHNET_GOTH -> "Fishnet Goth"
+            Outfit.HARLEY_JESTER -> "Harley Jester"
+            Outfit.DEVIL_SUCCUBUS -> "Devil Succubus"
+            Outfit.ROMAN_CENTURION -> "Roman Centurion"
+            Outfit.VIKING_FUR -> "Viking Fur"
+            Outfit.GOTHIC_DOLL -> "Gothic Doll"
+            Outfit.BUNNY_CLUB -> "Bunny Club"
+            Outfit.LATEX_NURSE -> "Latex Nurse"
+            Outfit.TRENCH_ARMOR -> "Trench Knight"
+            Outfit.SILK_GODDESS -> "Silk Goddess"
+            Outfit.BODY_HARNESS -> "Body Harness"
         }
 
         fun displayName(build: Build): String = when (build) {

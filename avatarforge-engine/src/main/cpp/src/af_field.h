@@ -72,6 +72,9 @@ struct ApparelOptions {
     int outfit = 0;      /* af_outfit      */
     int footwear = 0;    /* af_footwear    */
     int hair = 0;        /* af_hair_style  */
+    int hosiery = 0;     /* 0=auto/none, 1=fine net, 2=wide rebel net, 3=thigh-high garters, 4=bodystocking, 5=sheer lace, 6=striped goth */
+    int headgear = 0;    /* 0=none, 1=devil horns, 2=roman galea, 3=knight visor, 4=bunny ears, 5=nurse cap, 6=gothic crown, 7=cyber visor, 8=elf ears */
+    int tailWings = 0;   /* 0=none, 1=devil spade tail, 2=bunny puff tail, 3=demon bat wings */
     /*
      * Extraction lattice the garment will be sampled on. A garment is a SOLID whose thickness is
      * the gap between the skin and the cloth, so a 4 mm layer sampled on an 11.5 mm lattice is a
@@ -206,6 +209,8 @@ private:
     float shoeTopY() const;
     float gearShape(const Vec3& p) const;
     float gearField(const Vec3& p, int* piece) const;  /* gearShape, and which piece is nearest */
+    bool  hasGear() const;
+    float elfEarShape(const Vec3& p) const;
     float hairShape(const Vec3& p) const;
     float sleeveSolid(const Vec3& p, float thickness, float reach) const;
     float armsCut(const Vec3& p, float thickness) const;
@@ -223,7 +228,10 @@ public:
     /** Bounds of the apparel, for the extraction grid. Returns false when nothing is worn. */
     bool boundsApparel(Vec3* lo, Vec3* hi) const;
     /** True when the apparel changes the body's silhouette at all. */
-    bool hasApparel() const { return apparel_.outfit != 0 || apparel_.footwear != 0 || apparel_.hair != 0; }
+    bool hasApparel() const {
+        return apparel_.outfit != 0 || apparel_.footwear != 0 || apparel_.hair != 0 ||
+               apparel_.hosiery != 0 || apparel_.headgear != 0 || apparel_.tailWings != 0;
+    }
 
     /* Diagnostic access to the individual pieces, for probes and the region classifier. */
     float clothUpperPublic(const Vec3& p) const { return clothUpper(p); }

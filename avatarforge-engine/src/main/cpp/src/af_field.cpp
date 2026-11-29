@@ -1566,13 +1566,41 @@ float BodyField::trunkAndLegs(const Vec3& p) const {
     return minf(smin(t, legChain(p, left_), legFillet), smin(t, legChain(p, right_), legFillet));
 }
 
+float BodyField::elfEarShape(const Vec3& p) const {
+    if (apparel_.headgear != 8) return 1e9f;
+    const float headH = m_.y.crownY - m_.y.chinY;
+    if (p.y < m_.y.eyeY - headH * 0.25f || p.y > m_.y.crownY + 0.04f) return 0.12f;
+    float best = 1e9f;
+    for (int s = 0; s < 2; ++s) {
+        const float sx = (s == 0) ? 1.0f : -1.0f;
+        const Vec3 e = earCentre_[s];
+        /* Swept High-Elf / Dark-Elf tapered helix emerging from the upper pinna and sweeping
+           gracefully outward (+-X), upward (+Y), and backward (+Z). */
+        const Vec3 root(e.x + sx * m_.head.rx * 0.02f, e.y + m_.earLength * 0.18f, e.z + m_.head.rz * 0.04f);
+        const Vec3 mid(e.x + sx * (m_.head.rx * 0.34f + 0.016f), e.y + m_.earLength * 0.44f, e.z + m_.head.rz * 0.24f);
+        const Vec3 tip(e.x + sx * (m_.head.rx * 0.68f + 0.032f), e.y + m_.earLength * 0.68f, e.z + m_.head.rz * 0.46f);
+        float tipBlade = smin(sdTaperedCapsule(p, root, mid, 0.0115f, 0.0085f),
+                              sdTaperedCapsule(p, mid, tip, 0.0085f, 0.0046f), 0.006f);
+        /* Subtle forward concha hollow along the anterior face of the elf ear. */
+        const Vec3 hollowA = root + Vec3(sx * 0.006f, -0.002f, -0.008f);
+        const Vec3 hollowB = mid + Vec3(sx * 0.004f, -0.002f, -0.007f);
+        tipBlade = smax(tipBlade, -(sdCapsule(p, hollowA, hollowB, 0.0055f)), 0.003f);
+        best = minf(best, tipBlade);
+    }
+    return best;
+}
+
 float BodyField::skinUnion(const Vec3& p) const {
     /* The unclothed body: trunk and limbs with each hand and foot, then the head. Left and right
        are joined with a hard minimum (see body()). */
     const float dBody = body(p);
     const float dLeft = smin(smin(dBody, hand(p, 1), 0.006f), foot(p, 1), 0.006f);
     const float dRight = smin(smin(dBody, hand(p, -1), 0.006f), foot(p, -1), 0.006f);
-    return smin(minf(dLeft, dRight), head(p), 0.012f);   /* neck blend */
+    float d = smin(minf(dLeft, dRight), head(p), 0.012f);   /* neck blend */
+    if (apparel_.headgear == 8) {
+        d = smin(d, elfEarShape(p), 0.006f);
+    }
+    return d;
 }
 
 void BodyField::applyOralShapes(float& d, const Vec3& p) const {
@@ -1699,12 +1727,20 @@ float BodyField::frontOpening(const Vec3& p) const {
      * what the eye reads the garment by.
      */
     const int o = apparel_.outfit;
-    if (o != 3 && o != 4 && o != 9 && o != 12 && o != 15) return 1e9f;
+    if (o != 3 && o != 4 && o != 9 && o != 12 && o != 15 && o != 23) return 1e9f;
     const float H = m_.height;
     /* The front of the body only. */
     const float front = p.z - (m_.chest.centreZ - m_.chest.rz * 0.20f);
     const float ax = std::fabs(p.x);
     if (o == 4) return maxf(ax - 0.040f, front);                 /* worn open, collar to hem */
+    if (o == 23) {
+        /* Plunging V-lapel front zipper opening on Gloss Latex Nurse top. */
+        const float topY = m_.y.neckBaseY + 0.010f * H;
+        const float apexY = m_.y.bustY + 0.004f * H;
+        const float halfTop = m_.neck.rx * 0.88f;
+        const float w = halfTop * saturate((p.y - apexY) / maxf(1e-3f, topY - apexY));
+        return maxf(maxf(ax - w, apexY - p.y), front);
+    }
     if (o == 12) {
         /* Asymmetric moto-biker jacket worn open over a sleek fitted top. */
         const float topY = m_.y.neckBaseY + 0.012f * H;
@@ -1826,7 +1862,7 @@ float BodyField::skirtShell(const Vec3& p, float topY, float hemY, float flare, 
     }
     /* Mermaid / haute-couture flare on evening dress (o == 2): sleeker over the upper thighs,
        blossoming gracefully into a fluted train near the floor while clearing the 2.25*waist.rx probe. */
-    const float flareExp = (apparel_.outfit == 2) ? 1.82f : 1.45f;
+    const float flareExp = (apparel_.outfit == 2 || apparel_.outfit == 25) ? 1.82f : 1.45f;
     const float below = std::pow(saturate((hipsY - p.y) / maxf(1e-3f, hipsY - hemY)), flareExp);
     const float widen = 1.0f + (flare - 1.0f) * below;
     rx *= widen; rz *= widen;
@@ -1834,13 +1870,27 @@ float BodyField::skirtShell(const Vec3& p, float topY, float hemY, float flare, 
     const float e = 2.45f;
     const float k = std::pow(std::pow(std::fabs(nx), e) + std::pow(std::fabs(nz), e), 1.0f / e);
     float radDist = (k - 1.0f) * minf(rx, rz);
-    if (apparel_.outfit == 2 || apparel_.outfit == 11) {
-        /* Soft satin / pleated vertical drape flutes toward the lower hem. */
+    if (apparel_.outfit == 2 || apparel_.outfit == 11 || apparel_.outfit == 18 ||
+        apparel_.outfit == 21 || apparel_.outfit == 23 || apparel_.outfit == 25) {
+        /* Soft satin / ruffled gothic / pleated vertical drape flutes toward the lower hem. */
         const float angle = std::atan2(p.x, -(p.z - cz));
-        const float folds = (apparel_.outfit == 11) ? 18.0f : 12.0f;
-        radDist += 0.0024f * below * std::cos(angle * folds);
+        const float folds = (apparel_.outfit == 18 || apparel_.outfit == 21) ? 22.0f
+                          : ((apparel_.outfit == 11 || apparel_.outfit == 23) ? 18.0f : 14.0f);
+        const float amp = (apparel_.outfit == 21) ? 0.0036f : 0.0025f;
+        radDist += amp * below * std::cos(angle * folds);
     }
-    const float column = maxf(radDist, maxf(hemY - p.y, p.y - topY));
+    float column = maxf(radDist, maxf(hemY - p.y, p.y - topY));
+    if (apparel_.outfit == 25) {
+        /* Sheer Silk Goddess Pareo: dramatic high lateral +X thigh slit from hip crest down to floor! */
+        const float slitTopY = m_.y.hipY - 0.018f * m_.height;
+        if (p.y < slitTopY + 0.02f && p.x > 0.010f) {
+            const float slitProgress = saturate((slitTopY - p.y) / maxf(0.10f, slitTopY - hemY));
+            const float slitHalfZ = lerpf(0.055f, rz * 1.45f, std::pow(slitProgress, 0.50f));
+            const float slitCut = minf(p.x - m_.legSeparation * 0.36f,
+                                       minf(slitTopY - p.y, slitHalfZ - std::fabs(p.z - (cz - 0.024f))));
+            column = smax(column, slitCut, 0.010f);
+        }
+    }
     return smax(column, -body(p), 0.004f);
 }
 
@@ -2005,6 +2055,103 @@ float BodyField::clothUpper(const Vec3& p) const {
                      : (m_.y.waistY + 0.008f * H);
                  break;
         }
+        case 17: { /* Harley Jester: split crimson/black leather harlequin sweetheart crop bustier */
+                 thickness = 0.0046f;
+                 if (m_.sex == AF_SEX_MALE) {
+                     sleeveReach = -0.06f; neckDrop = 0.028f * H; hemY = m_.y.waistY + 0.005f * H;
+                 } else {
+                     const bool front = (p.z < m_.chest.centreZ);
+                     const float sweetDip = front ? 0.020f * H * std::exp(-(p.x * p.x) / (0.038f * 0.038f)) : 0.014f * H;
+                     float strapLift = (std::fabs(std::fabs(p.x) - m_.chest.rx * 0.54f) < 0.015f) ? 0.052f * H : 0.0f;
+                     topY = m_.y.bustY + 0.048f * H - sweetDip + strapLift;
+                     neckDrop = 0.0f; sleeveReach = -0.30f;
+                     hemY = m_.y.waistY + 0.022f * H;
+                 }
+                 break;
+        }
+        case 18: { /* Devil Succubus: crimson-and-black laced sweetheart corset + flared ruffled gothic miniskirt */
+                 thickness = 0.0052f;
+                 if (m_.sex == AF_SEX_MALE) {
+                     sleeveReach = -0.08f; neckDrop = 0.040f * H; hemY = m_.y.hipY - 0.008f * H;
+                 } else {
+                     const bool front = (p.z < m_.chest.centreZ);
+                     const float sweetDip = front ? 0.024f * H * std::exp(-(p.x * p.x) / (0.040f * 0.040f)) : 0.016f * H;
+                     topY = m_.y.bustY + 0.048f * H - sweetDip;
+                     neckDrop = 0.0f; sleeveReach = -0.30f;
+                     hemY = m_.y.hipY + 0.010f * H;
+                     skirtHemY = m_.y.crotchY - m_.thighLen * 0.22f;
+                     skirtFlare = 1.34f;
+                 }
+                 break;
+        }
+        case 19: /* Roman Centurion: Imperial crimson wool tunica under bronze/steel cuirass */
+                 thickness = 0.0050f; sleeveReach = m_.upperArmLen * 0.42f; neckDrop = 0.018f * H;
+                 hemY = m_.y.crotchY - m_.thighLen * 0.24f; break;
+        case 20: { /* Viking / Valkyrie: fitted leather/linen Nordic under-tunic */
+                 thickness = 0.0052f;
+                 if (m_.sex == AF_SEX_FEMALE) {
+                     const float b = saturate(m_.bust);
+                     sleeveReach = -0.08f; neckDrop = 0.026f * H;
+                     hemY = m_.y.underbustY - 0.020f * H - 0.022f * H * b * b;
+                 } else {
+                     sleeveReach = m_.upperArmLen * 0.36f; neckDrop = 0.022f * H;
+                     hemY = m_.y.crotchY + 0.008f * H;
+                 }
+                 break;
+        }
+        case 21: { /* Victorian Stitched Gothic Doll: puffed short sleeves, corset waist & flared bell skirt */
+                 thickness = 0.0050f; sleeveReach = m_.upperArmLen * 0.34f; neckDrop = 0.020f * H;
+                 hemY = m_.y.hipY + 0.010f * H;
+                 if (m_.sex != AF_SEX_MALE) {
+                     skirtHemY = m_.y.kneeY + 0.042f * H;
+                     skirtFlare = 1.48f;
+                 }
+                 break;
+        }
+        case 22: { /* Velvet Club Bunny: strapless high-gloss sweetheart bodysuit */
+                 thickness = 0.0042f; sleeveReach = -0.30f; neckDrop = 0.0f;
+                 const bool front = (p.z < m_.chest.centreZ);
+                 const float sweetDip = front ? 0.024f * H * std::exp(-(p.x * p.x) / (0.040f * 0.040f)) : 0.018f * H;
+                 topY = m_.y.bustY + 0.048f * H - sweetDip;
+                 hemY = m_.y.crotchY + 0.010f * H;
+                 break;
+        }
+        case 23: { /* Gloss Latex Nurse: collared zip-front latex crop top + pleated medical micro-skirt */
+                 thickness = 0.0046f; sleeveReach = m_.upperArmLen * 0.28f; neckDrop = 0.014f * H;
+                 if (m_.sex == AF_SEX_MALE) {
+                     hemY = m_.y.hipY - 0.015f * H;
+                 } else {
+                     const float b = saturate(m_.bust);
+                     hemY = m_.y.underbustY - 0.018f * H - 0.022f * H * b * b;
+                     skirtHemY = m_.y.crotchY - m_.thighLen * 0.20f;
+                     skirtFlare = 1.28f;
+                 }
+                 break;
+        }
+        case 24: /* Heavy Ballistic Trench Armor (Sappenpanzer): quilted field tunic under iron lobster-plate */
+                 thickness = 0.0062f; sleeveReach = wristReach * 0.955f; neckDrop = 0.006f * H;
+                 hemY = m_.y.crotchY + 0.010f * H; break;
+        case 25: { /* Sheer Silk Pareo Goddess Gown: deep plunge halter bodice + high-slit floor skirt */
+                 thickness = 0.0040f; sleeveReach = -0.30f; neckDrop = 0.0f;
+                 const bool front = (p.z < m_.chest.centreZ);
+                 const float plunge = front ? 0.048f * H * std::exp(-(p.x * p.x) / (0.032f * 0.032f)) : 0.030f * H;
+                 const float halterLift = (std::fabs(std::fabs(p.x) - m_.neck.rx * 1.12f) < 0.020f) ? 0.062f * H : 0.0f;
+                 topY = m_.y.bustY + 0.050f * H - plunge + halterLift;
+                 hemY = m_.y.hipY + 0.012f * H;
+                 skirtHemY = m_.y.soleY + 0.012f * H;
+                 skirtFlare = 1.88f;
+                 break;
+        }
+        case 26: { /* Sculpted O-Ring Leather Body Harness: minimal underbust strap bandeau base */
+                 if (m_.sex == AF_SEX_MALE) return 1e9f;
+                 const float b = saturate(m_.bust);
+                 thickness = 0.0038f; sleeveReach = -0.30f; neckDrop = 0.0f;
+                 const bool front = (p.z < m_.chest.centreZ);
+                 const float plunge = front ? 0.032f * H * std::exp(-(p.x * p.x) / (0.036f * 0.036f)) : 0.018f * H;
+                 topY = m_.y.bustY + 0.042f * H - plunge;
+                 hemY = m_.y.underbustY - 0.010f * H - 0.026f * H * b * b;
+                 break;
+        }
         default: return 1e9f;
     }
     thickness = maxf(thickness, layer);
@@ -2022,7 +2169,7 @@ float BodyField::clothUpper(const Vec3& p) const {
     float d = upperShell(p, thickness, hemY, topY, neckDrop, sleeveReach);
     if (skirtHemY > 0.0f) {
         const bool coat = (apparel_.outfit == 9);
-        const float clear = coat ? (thickness + 0.006f) : ((apparel_.outfit == 11) ? 0.009f : 0.011f);
+        const float clear = coat ? (thickness + 0.006f) : ((apparel_.outfit == 11 || apparel_.outfit == 23) ? 0.009f : 0.011f);
         d = minf(d, skirtShell(p, m_.y.waistY, skirtHemY, skirtFlare, clear));
     }
     return d;
@@ -2054,13 +2201,31 @@ float BodyField::clothLower(const Vec3& p) const {
         case 14: thickness = 0.0050f; hemY = m_.y.ankleY + 0.025f; break;            /* cyborg synth legs   */
         case 15: thickness = 0.0036f; hemY = m_.y.ankleY + 0.020f; break;            /* lace bodysuit + stockings */
         case 16: thickness = 0.0042f; hemY = m_.y.ankleY + 0.022f; break;            /* leather shorts + fishnets */
+        case 17: thickness = (m_.sex == AF_SEX_MALE) ? 0.0075f : 0.0042f;             /* harlequin shorts/pants    */
+                 hemY = (m_.sex == AF_SEX_MALE) ? m_.y.ankleY + 0.028f : m_.y.ankleY + 0.022f; break;
+        case 18: thickness = (m_.sex == AF_SEX_MALE) ? 0.0080f : 0.0036f;             /* succubus thigh-highs      */
+                 hemY = m_.y.ankleY + 0.020f; break;
+        case 19: thickness = 0.0042f; hemY = m_.y.crotchY - m_.thighLen * 0.28f; break; /* crimson Roman tunica    */
+        case 20: thickness = (m_.sex == AF_SEX_MALE) ? 0.0080f : 0.0042f;             /* Viking breeches / shorts  */
+                 hemY = (m_.sex == AF_SEX_MALE) ? m_.y.ankleY + 0.030f : (m_.y.crotchY - m_.thighLen * 0.24f); break;
+        case 21: thickness = (m_.sex == AF_SEX_MALE) ? 0.0080f : 0.0038f;             /* striped goth stockings    */
+                 hemY = m_.y.ankleY + 0.020f; break;
+        case 22: thickness = 0.0036f; hemY = m_.y.ankleY + 0.020f; break;            /* velvet bunny bodysuit + tights */
+        case 23: thickness = (m_.sex == AF_SEX_MALE) ? 0.0080f : 0.0038f;             /* latex nurse stockings     */
+                 hemY = m_.y.ankleY + 0.020f; break;
+        case 24: thickness = 0.0085f; hemY = m_.y.ankleY + 0.030f; break;            /* heavy trench trousers     */
+        case 25: thickness = 0.0036f; hemY = m_.y.crotchY - 0.014f * H; break;       /* silk goddess high-hip brief */
+        case 26: thickness = 0.0038f;                                                 /* harness V-briefs          */
+                 hemY = (m_.sex == AF_SEX_MALE) ? m_.y.crotchY - m_.thighLen * 0.22f : m_.y.crotchY - 0.014f * H; break;
         default: return 1e9f;
     }
     thickness = maxf(thickness, minLayer());
-    const bool briefs = (apparel_.outfit == 10 && m_.sex != AF_SEX_MALE);
-    const bool corsetStockings = ((apparel_.outfit == 11 || apparel_.outfit == 15) && m_.sex != AF_SEX_MALE);
-    /* Swimwear sits on the hips; everything else comes up past the waist. */
-    const float topY = (apparel_.outfit == 10)
+    const bool briefs = ((apparel_.outfit == 10 || apparel_.outfit == 25 || apparel_.outfit == 26) && m_.sex != AF_SEX_MALE);
+    const bool corsetStockings = ((apparel_.outfit == 11 || apparel_.outfit == 15 || apparel_.outfit == 17 ||
+                                   apparel_.outfit == 18 || apparel_.outfit == 21 || apparel_.outfit == 22 ||
+                                   apparel_.outfit == 23) && m_.sex != AF_SEX_MALE);
+    /* Swimwear / pareo / harness briefs sit on the hips; everything else comes up past the waist. */
+    const float topY = (apparel_.outfit == 10 || apparel_.outfit == 25 || apparel_.outfit == 26)
         ? (m_.sex == AF_SEX_MALE ? m_.y.hipY + 0.038f * H : m_.y.hipY + 0.044f * H)
         : m_.y.waistY + 0.030f;
     if (p.y > topY + 0.05f) return p.y - topY - 0.01f;
@@ -2070,31 +2235,30 @@ float BodyField::clothLower(const Vec3& p) const {
        crotch forms by itself. */
     float domain = maxf(hemY - p.y, p.y - topY);
     if (briefs) {
-        /* Sculpted V-cut high-hip string bikini briefs (/avatar/guides/body):
-           flattering V-dip waistband in front/back rising high onto the iliac hip crests,
-           sleek narrow side hip straps, and athletic Brazilian back contour framing the glutes! */
+        /* Sculpted V-cut high-hip string bikini / silk pareo / harness briefs:
+           flattering V-dip waistband rising onto the iliac hip crests & Brazilian glute contour! */
         const float t = saturate(std::fabs(p.x) / maxf(1e-3f, m_.hip.rx * 0.96f));
         const float behind = smoothstepf(-0.015f, 0.030f, p.z - m_.hip.centreZ);
         const float vTop = lerpf(m_.y.hipY + 0.004f * H, topY, std::pow(t, 1.15f));
         const float legY = lerpf(hemY, topY - 0.018f, std::pow(t, lerpf(1.05f, 1.65f, behind)));
         domain = maxf((legY - p.y) * 0.82f, p.y - vTop);
     } else if (corsetStockings) {
-        if (apparel_.outfit == 15) {
-            /* French high-cut Chantilly lace bodysuit leg opening + bare upper-thigh garter zone +
-               sheer lace-topped thigh-high stockings! */
+        if (apparel_.outfit == 15 || apparel_.outfit == 22) {
+            /* French high-cut bodysuit leg opening (Lace Teddy & Velvet Bunny) + thigh-high/sheer stockings! */
             const float t = saturate(std::fabs(p.x) / maxf(1e-3f, m_.hip.rx * 0.96f));
             const float behind = smoothstepf(-0.015f, 0.030f, p.z - m_.hip.centreZ);
-            const float legY = lerpf(m_.y.crotchY - 0.014f * H, m_.y.hipY + 0.028f * H,
-                                     std::pow(t, lerpf(1.10f, 1.85f, behind)));
+            const float legY = lerpf(m_.y.crotchY - 0.014f * H, m_.y.hipY + 0.034f * H,
+                                     std::pow(t, lerpf(1.08f, 1.80f, behind)));
             const float bandBody = maxf((legY - p.y) * 0.82f, p.y - topY);
-            const float stockingTop = m_.y.kneeY + m_.thighLen * 0.36f;
+            const float stockingTop = (apparel_.outfit == 22)
+                ? (m_.y.hipY - 0.01f * H)
+                : (m_.y.kneeY + m_.thighLen * 0.36f);
             const float bandStocking = maxf(hemY - p.y, p.y - stockingTop);
             domain = minf(bandBody, bandStocking);
         } else {
-            /* Real 3D bare upper-thigh band between the gothic mini-skirt under-shorts and the
-               lace-topped thigh-high stockings (/avatar/female/7.jpg & /avatar/clothing/1.jpg)! */
-            const float shortHem = m_.y.crotchY - m_.thighLen * 0.18f;
-            const float stockingTop = m_.y.kneeY + m_.thighLen * 0.34f;
+            /* Real 3D bare upper-thigh flash between shorts/miniskirt and thigh-high stockings! */
+            const float shortHem = m_.y.crotchY - m_.thighLen * ((apparel_.outfit == 17) ? 0.16f : 0.18f);
+            const float stockingTop = m_.y.kneeY + m_.thighLen * ((apparel_.outfit == 21) ? 0.30f : 0.35f);
             const float bandShorts = maxf(shortHem - p.y, p.y - topY);
             const float bandStocking = maxf(hemY - p.y, p.y - stockingTop);
             domain = minf(bandShorts, bandStocking);
@@ -2150,11 +2314,11 @@ Vec3 BodyField::footPosed(const Vec3& l, const Chain& c) const {
 }
 
 int BodyField::footwearKind() const {
-    /* A spacesuit comes with its boots; Hellknight comes with sabatons if barefoot; Cyborg/Biker with boots. */
+    /* A spacesuit comes with its boots; Hellknight/Trench come with sabatons if barefoot; Cyborg/Roman/Viking with boots. */
     if (apparel_.footwear == 0) {
         if (apparel_.outfit == 7) return 5;
-        if (apparel_.outfit == 13) return 3;
-        if (apparel_.outfit == 14) return 2;
+        if (apparel_.outfit == 13 || apparel_.outfit == 24) return 3;
+        if (apparel_.outfit == 14 || apparel_.outfit == 19 || apparel_.outfit == 20) return 2;
     }
     return apparel_.footwear;
 }
@@ -2291,24 +2455,32 @@ float BodyField::shoeShape(const Vec3& p) const {
 enum GearPiece {
     GEAR_NONE = 0, GEAR_CUIRASS, GEAR_PAULDRON, GEAR_ARM, GEAR_COUTER, GEAR_FAULD, GEAR_TASSET,
     GEAR_CUISSE, GEAR_POLEYN, GEAR_GREAVE, GEAR_BELT, GEAR_SKIRT, GEAR_BRACER, GEAR_NECKRING,
-    GEAR_CHESTBOX, GEAR_PACK, GEAR_GLOVE
+    GEAR_CHESTBOX, GEAR_PACK, GEAR_GLOVE,
+    GEAR_HORNS, GEAR_HELM, GEAR_CREST, GEAR_VISOR, GEAR_BUNNY_EARS, GEAR_NURSE_CAP, GEAR_CROWN,
+    GEAR_DEVIL_TAIL, GEAR_BUNNY_TAIL, GEAR_DEMON_WINGS, GEAR_HARNESS
 };
+
+bool BodyField::hasGear() const {
+    const int o = apparel_.outfit;
+    if (o == 5 || o == 6 || o == 7 || o == 13 || o == 14 ||
+        o == 17 || o == 18 || o == 19 || o == 20 || o == 22 || o == 24 || o == 26) {
+        return true;
+    }
+    if (apparel_.headgear >= 1 && apparel_.headgear <= 7) return true;
+    if (apparel_.tailWings >= 1 && apparel_.tailWings <= 3) return true;
+    return false;
+}
 
 float BodyField::gearShape(const Vec3& p) const { return gearField(p, nullptr); }
 
 float BodyField::gearField(const Vec3& p, int* pieceOut) const {
     /*
-     * Equipment: the parts of a kit that are not cloth. Plate armour is a harness - breastplate,
-     * fauld and tassets, pauldrons, arm and leg defences - worn over dark arming clothes. Leather
-     * armour is a jerkin with a belt and a skirt of straps, shoulder caps and bracers, over a
-     * tunic. A spacesuit's equipment is its neck ring, chest unit, life-support pack and gloves.
-     *
-     * (Each of the three used to be the same four pieces - two shoulder domes, a chest disc and a
-     * belt ring - on what was otherwise a shirt and trousers.)
+     * Equipment: the parts of a kit that are not cloth — armors, collars, gauntlets, harnesses,
+     * standalone 3D headgear/horns/ears/helmets, and standalone 3D tails/wings.
      */
     if (pieceOut) *pieceOut = GEAR_NONE;
+    if (!hasGear()) return 1e9f;
     const int o = apparel_.outfit;
-    if (o != 5 && o != 6 && o != 7 && o != 13 && o != 14) return 1e9f;
     const float H = m_.height;
     const float layer = minLayer();
     const bool plate = (o == 5 || o == 13);
@@ -2485,6 +2657,384 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
             take(hand(p, side) - maxf(0.0055f, layer * 0.72f), GEAR_GLOVE);
         }
     }
+
+    /* --- Harley Jester (17) & Devil Succubus (18) & Velvet Bunny (22): Chokers, Cuffs & Belts --- */
+    if (o == 17 || o == 18 || o == 22) {
+        const float collarT = maxf(0.0068f, layer + 0.0018f);
+        const float collarY = m_.y.neckBaseY + 0.024f * H;
+        if (std::fabs(p.y - collarY) < 0.036f) {
+            const float neckRing = smax(head(p) - collarT, std::fabs(p.y - collarY) - 0.0115f, 0.0025f);
+            take(neckRing, GEAR_NECKRING);
+            if (o == 22 && p.z < m_.neck.centreZ && std::fabs(p.x) < 0.042f && std::fabs(p.y - (collarY - 0.002f)) < 0.022f) {
+                /* Sculpted 3D satin tuxedo bow-tie wings & centre knot proud of the white wing collar! */
+                const Vec3 bowC(0.0f, collarY - 0.002f, m_.neck.centreZ - m_.neck.rz - 0.016f);
+                const float knot = sdEllipsoid(p - bowC, Vec3(0.010f, 0.010f, 0.010f));
+                const float wing = sdRoundBox(p - Vec3(0.0f, bowC.y, bowC.z + 0.002f), Vec3(0.028f, 0.012f, 0.008f), 0.004f);
+                take(smin(knot, wing, 0.004f), GEAR_CHESTBOX);
+            }
+        }
+        if (o == 17) {
+            /* Angled pyramid-studded Harley hip belt! */
+            const float tiltY = m_.y.waistY - 0.016f * H + 0.09f * p.x;
+            if (std::fabs(p.y - tiltY) < 0.040f) {
+                const float dom = std::fabs(p.y - tiltY) - 0.017f;
+                take(trunkAndLegs(p) - layerOffset(dom, maxf(0.0095f, layer + 0.003f), 0.010f), GEAR_BELT);
+            }
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            const Chain& c = chain(side);
+            if (p.y < c.elbow.y + 0.03f && p.y > c.wrist.y - 0.04f && static_cast<float>(side) * p.x > 0.0f) {
+                const Vec3 axisF = (c.wrist - c.elbow).normalizedOr({0.0f, -1.0f, 0.0f});
+                const float f = (p - c.elbow).dot(axisF);
+                const float F = m_.forearmLen;
+                const float loF = (o == 22) ? (F * 0.74f) : ((o == 17) ? (F * 0.44f) : (F * 0.24f));
+                const float cuffT = maxf((o == 22) ? 0.0085f : 0.0080f, layer + 0.0025f);
+                take(smax(armChain(p, c) - cuffT, maxf(loF - f, f - F * 0.965f), 0.0035f), GEAR_BRACER);
+            }
+        }
+    }
+
+    /* --- Imperial Roman Centurion / Hoplite (19): Bronze Musculata Cuirass, Epomis & Pteruges --- */
+    if (o == 19) {
+        const float romT = maxf(0.0145f, layer + 0.0050f);
+        const float skirtHem = m_.y.crotchY - m_.thighLen * 0.34f;
+        if (p.y > skirtHem - 0.05f && p.y < neckTop + 0.08f) {
+            const float hem = m_.y.waistY - 0.006f * H;
+            float cuirass = upperShell(p, romT, hem, neckTop, 0.016f * H, 0.0f);
+            /* Sculpted anatomical pectoral crest & linea alba ridge on Roman bronze lorica musculata! */
+            if (p.z < m_.chest.centreZ && p.y > hem + 0.02f && p.y < m_.y.bustY + 0.02f) {
+                const float abGroove = 0.0024f * std::cos((p.y - hem) * (6.2831853f / 0.046f)) *
+                                       (1.0f - smoothstepf(0.015f, 0.095f, std::fabs(p.x)));
+                cuirass -= abGroove;
+            }
+            take(cuirass, GEAR_CUIRASS);
+            /* Cingulum militare studded belt + fluted leather pteruges skirt straps! */
+            const float beltDom = std::fabs(p.y - m_.y.waistY) - 0.022f;
+            take(trunkAndLegs(p) - layerOffset(beltDom, romT + 0.005f, 0.010f), GEAR_BELT);
+            float pteruges = skirtShell(p, m_.y.waistY - 0.008f, skirtHem, 1.12f, romT + 0.003f);
+            const float angle = std::atan2(p.x, -(p.z - m_.hip.centreZ));
+            pteruges += 0.0032f * (0.5f - 0.5f * std::cos(angle * 20.0f)); /* 20 distinct leather pteruges strips! */
+            take(pteruges, GEAR_SKIRT);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            const Chain& c = chain(side);
+            const float sx = static_cast<float>(side);
+            /* Layered lorica segmentata curved shoulder plates! */
+            const float r = m_.deltoidR * 1.22f + limbT * 0.45f;
+            const Vec3 pc(c.shoulder.x + sx * r * 0.16f, c.shoulder.y - r * 0.02f, c.shoulder.z);
+            float pad = sdEllipsoid(p - pc, Vec3(r * 1.04f, r * 0.90f, r * 0.98f));
+            pad = smax(pad, (c.shoulder.y - r * 0.58f) - p.y, 0.006f);
+            pad -= 0.0020f * std::cos((c.shoulder.y - p.y) * (6.2831853f / 0.028f));
+            take(pad, GEAR_PAULDRON);
+            /* Embossed bronze forearm bracers & shin ocreae greaves! */
+            if (p.y < c.elbow.y + 0.02f && p.y > c.wrist.y - 0.04f && sx * p.x > 0.0f) {
+                const Vec3 axisF = (c.wrist - c.elbow).normalizedOr({0.0f, -1.0f, 0.0f});
+                const float f = (p - c.elbow).dot(axisF);
+                take(smax(armChain(p, c) - limbT, maxf(m_.forearmLen * 0.24f - f, f - m_.forearmLen * 0.95f), 0.004f), GEAR_BRACER);
+            }
+            if (p.y < m_.y.kneeY + 0.05f && p.y > m_.y.ankleY - 0.01f && sx * p.x > -0.02f) {
+                take(smax(legChain(p, c) - limbT, maxf((m_.y.ankleY + 0.028f) - p.y, p.y - (m_.y.kneeY + 0.018f)), 0.004f), GEAR_GREAVE);
+            }
+        }
+    }
+
+    /* --- Nordic Viking / Valkyrie (20): Plush Wolf-Fur Capelet Mantle, Cross-Harness & Kilt --- */
+    if (o == 20) {
+        const float vikT = maxf(0.0125f, layer + 0.0045f);
+        const float skirtHem = m_.y.crotchY - m_.thighLen * 0.36f;
+        if (p.y > skirtHem - 0.05f && p.y < neckTop + 0.10f) {
+            /* Plush shoulder-hugging wolf/bear fur capelet draped directly across trapezius & deltoid caps! */
+            {
+                float mantle = upperShell(p, vikT + 0.020f, m_.y.shoulderY - 0.052f * H,
+                                          m_.y.neckBaseY + 0.020f * H, 0.042f * H, m_.upperArmLen * 0.24f);
+                /* Open deep V over sternum so leather cross-straps show clearly on the chest! */
+                if (p.z < m_.chest.centreZ) {
+                    const float sternV = 0.068f - std::fabs(p.x) - (p.y - m_.y.shoulderY) * 0.35f;
+                    mantle = smax(mantle, sternV, 0.014f);
+                }
+                mantle += 0.0032f * std::sin(p.x * 118.0f) * std::sin(p.z * 118.0f + p.y * 85.0f);
+                take(mantle, GEAR_NECKRING);
+            }
+            /* Cross-strapped Nordic leather chest baldric + wide rune war belt + layered fur/leather kilt! */
+            const float cross1 = std::fabs(p.x - (p.y - m_.y.bustY) * 0.62f) - 0.022f;
+            const float cross2 = std::fabs(p.x + (p.y - m_.y.bustY) * 0.62f) - 0.022f;
+            const float strapDom = maxf(minf(cross1, cross2), maxf(m_.y.waistY - p.y, p.y - neckTop));
+            take(trunkAndLegs(p) - layerOffset(strapDom, vikT, 0.010f), GEAR_CUIRASS);
+            const float beltDom = std::fabs(p.y - m_.y.waistY) - 0.030f;
+            take(trunkAndLegs(p) - layerOffset(beltDom, vikT + 0.006f, 0.012f), GEAR_BELT);
+            float kilt = skirtShell(p, m_.y.waistY - 0.010f, skirtHem, 1.14f, vikT + 0.004f);
+            if (p.z < m_.hip.centreZ && std::fabs(p.x) > 0.045f && std::fabs(p.x) < 0.085f) {
+                kilt += 0.003f; /* front thigh panel splits */
+            }
+            take(kilt, GEAR_SKIRT);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            const Chain& c = chain(side);
+            if (p.y < c.elbow.y + 0.02f && p.y > c.wrist.y - 0.04f && static_cast<float>(side) * p.x > 0.0f) {
+                const Vec3 axisF = (c.wrist - c.elbow).normalizedOr({0.0f, -1.0f, 0.0f});
+                const float f = (p - c.elbow).dot(axisF);
+                take(smax(armChain(p, c) - limbT, maxf(m_.forearmLen * 0.22f - f, f - m_.forearmLen * 0.96f), 0.004f), GEAR_BRACER);
+            }
+        }
+    }
+
+    /* --- Heavy Ballistic Trench Armor / Sappenpanzer (24): Blast Collar + Lobster Iron Cuirass --- */
+    if (o == 24) {
+        const float trT = maxf(0.0185f, layer + 0.0065f);
+        if (p.y > m_.y.crotchY - m_.thighLen * 0.28f - 0.05f && p.y < neckTop + 0.12f) {
+            /* High ballistic steel blast gorget around lower jaw/neck! */
+            {
+                const float a = m_.neck.rx + 0.050f, b = m_.neck.rz + 0.052f;
+                const float rho = std::sqrt((p.x / a) * (p.x / a) + ((p.z - m_.neck.centreZ) / b) * ((p.z - m_.neck.centreZ) / b));
+                const float radial = (rho - 1.0f) * minf(a, b);
+                const float dy = maxf((m_.y.neckBaseY + 0.004f * H) - p.y, p.y - (m_.y.neckBaseY + 0.042f * H));
+                take(maxf(std::fabs(radial) - 0.011f, dy), GEAR_NECKRING);
+            }
+            /* Heavy Sappenpanzer iron breastplate + 3-tier overlapping abdominal/groin apron lames! */
+            const float chestHem = m_.y.waistY + 0.005f * H;
+            float sappen = upperShell(p, trT, chestHem, neckTop, 0.008f * H, 0.0f);
+            take(sappen, GEAR_CUIRASS);
+            const float apronBot = m_.y.crotchY - m_.thighLen * 0.20f;
+            float fauldDom = maxf(apronBot - p.y, p.y - (chestHem + 0.010f));
+            if (p.z > m_.hip.centreZ + 0.01f && p.y < m_.y.hipY) fauldDom = maxf(fauldDom, p.z - m_.hip.centreZ);
+            float apron = trunkAndLegs(p) - layerOffset(fauldDom, trT + 0.004f, 0.014f);
+            apron -= 0.0032f * (0.5f + 0.5f * std::cos((chestHem - p.y) * (6.2831853f / 0.052f)));
+            take(apron, GEAR_FAULD);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            const Chain& c = chain(side);
+            const float sx = static_cast<float>(side);
+            const float r = m_.deltoidR * 1.28f + limbT * 0.5f;
+            const Vec3 pc(c.shoulder.x + sx * r * 0.20f, c.shoulder.y - r * 0.05f, c.shoulder.z);
+            float pad = sdEllipsoid(p - pc, Vec3(r * 1.05f, r * 0.98f, r * 1.02f));
+            pad = smax(pad, (c.shoulder.y - r * 0.65f) - p.y, 0.006f);
+            take(pad, GEAR_PAULDRON);
+            if (p.y < c.elbow.y + 0.03f && p.y > c.wrist.y - 0.04f && sx * p.x > 0.0f) {
+                const Vec3 axisF = (c.wrist - c.elbow).normalizedOr({0.0f, -1.0f, 0.0f});
+                const float f = (p - c.elbow).dot(axisF);
+                take(smax(armChain(p, c) - limbT * 1.08f, maxf(m_.forearmLen * 0.14f - f, f - m_.forearmLen * 0.96f), 0.004f), GEAR_ARM);
+            }
+            if (p.y < m_.y.kneeY + 0.07f && p.y > m_.y.ankleY - 0.01f && sx * p.x > -0.02f) {
+                take(smax(legChain(p, c) - limbT * 1.08f, maxf((m_.y.ankleY + 0.028f) - p.y, p.y - (m_.y.kneeY - 0.055f)), 0.004f), GEAR_GREAVE);
+                const float kr = m_.kneeR + limbT + 0.006f;
+                take(sdEllipsoid(p - (c.knee + Vec3(0.0f, 0.004f, -m_.kneeR * 0.44f)), Vec3(kr, kr * 1.10f, kr * 0.88f)), GEAR_POLEYN);
+            }
+        }
+    }
+
+    /* --- Sculpted Leather & O-Ring Body Harness (26) --- */
+    if (o == 26) {
+        const float harT = maxf(0.0065f, layer + 0.0018f);
+        const float collarY = m_.y.neckBaseY + 0.020f * H;
+        /* Choker collar + vertical sternum strap + waist belt + twin thigh garter rings! */
+        if (p.y > m_.y.kneeY && p.y < collarY + 0.03f) {
+            if (std::fabs(p.y - collarY) < 0.030f) {
+                take(smax(head(p) - harT, std::fabs(p.y - collarY) - 0.0105f, 0.002f), GEAR_HARNESS);
+            }
+            const float sternDom = maxf(std::fabs(p.x) - 0.012f, maxf(m_.y.waistY - p.y, p.y - collarY));
+            const float waistDom = std::fabs(p.y - (m_.y.waistY + 0.006f * H)) - 0.012f;
+            const float chestBandDom = std::fabs(p.y - (m_.y.bustY + 0.038f * H)) - 0.010f;
+            const float bodyStraps = minf(sternDom, minf(waistDom, chestBandDom));
+            take(trunkAndLegs(p) - layerOffset(bodyStraps, harT, 0.008f), GEAR_HARNESS);
+            /* Twin mid-thigh leather garter rings + vertical front garter drops! */
+            const float garterY = m_.y.kneeY + m_.thighLen * 0.44f;
+            const float garterRing = std::fabs(p.y - garterY) - 0.011f;
+            const float garterDrop = maxf(std::fabs(std::fabs(p.x) - m_.legSeparation * 1.02f) - 0.010f,
+                                          maxf(garterY - p.y, p.y - (m_.y.waistY + 0.006f * H)));
+            take(trunkAndLegs(p) - layerOffset(minf(garterRing, garterDrop), harT, 0.008f), GEAR_HARNESS);
+        }
+    }
+
+    /* =====================================================================================
+     * Standalone 3D Headgear / Horns / Ears / Helmets (apparel_.headgear = 1..7)
+     * ===================================================================================== */
+    if (apparel_.headgear >= 1 && apparel_.headgear <= 7) {
+        const float headH = m_.y.crownY - m_.y.chinY;
+        const float crown = m_.y.crownY;
+        const float zc = m_.head.centreZ;
+        if (p.y > m_.y.chinY - 0.06f && p.y < crown + 0.28f) {
+            switch (apparel_.headgear) {
+                case 1: { /* Devil / Succubus Curved Ridged Horns */
+                    for (int s = 0; s < 2; ++s) {
+                        const float sx = (s == 0) ? 1.0f : -1.0f;
+                        const Vec3 p0(sx * m_.head.rx * 0.54f, crown - headH * 0.14f, zc - m_.head.rz * 0.44f);
+                        const Vec3 p1(sx * (m_.head.rx * 0.96f + 0.018f), crown + 0.042f, zc - m_.head.rz * 0.28f);
+                        const Vec3 p2(sx * (m_.head.rx * 1.12f + 0.026f), crown + 0.118f, zc + m_.head.rz * 0.05f);
+                        const Vec3 p3(sx * (m_.head.rx * 0.88f + 0.018f), crown + 0.172f, zc + m_.head.rz * 0.34f);
+                        float horn = smin(sdTaperedCapsule(p, p0, p1, 0.021f, 0.016f),
+                                          smin(sdTaperedCapsule(p, p1, p2, 0.016f, 0.011f),
+                                               sdTaperedCapsule(p, p2, p3, 0.011f, 0.0055f), 0.008f), 0.008f);
+                        horn -= 0.0014f * std::cos((p.y - p0.y) * 210.0f); /* organic keratin horn rings! */
+                        take(horn, GEAR_HORNS);
+                    }
+                    break;
+                }
+                case 2: { /* Imperial Roman Centurion Galea Helmet + Crimson Crista Crest */
+                    const float helmT = maxf(0.011f, layer + 0.0035f);
+                    const float skullD = skull(p);
+                    /* Bowl above brow + back nape lobster guard + hinged bucculae cheek-guards! */
+                    float cutPlane = (browRidge_.y + 0.010f) - p.y;
+                    if (p.z > zc + 0.01f) cutPlane = (m_.y.chinY + headH * 0.08f) - p.y; /* deep nape guard */
+                    float bowl = smax(skullD - helmT, cutPlane, 0.005f);
+                    /* Projecting angled Roman brow visor peak. */
+                    const Vec3 peakC(0.0f, browRidge_.y + 0.020f, zc - m_.head.rz * 0.88f);
+                    const float visorPeak = smax(sdEllipsoid(p - peakC, Vec3(m_.head.rx * 1.06f, 0.014f, 0.055f)),
+                                                 -(skullD - 0.002f), 0.004f);
+                    bowl = smin(bowl, visorPeak, 0.006f);
+                    /* Hinged anatomical cheek-guards framing the jaw while leaving eyes/nose/mouth open! */
+                    for (int s = 0; s < 2; ++s) {
+                        const float sx = (s == 0) ? 1.0f : -1.0f;
+                        const Vec3 ca(sx * m_.head.rx * 0.94f, m_.y.eyeY - 0.008f, zc - m_.head.rz * 0.18f);
+                        const Vec3 cb(sx * m_.jaw.rx * 0.82f, m_.y.chinY + 0.024f, zc - m_.head.rz * 0.56f);
+                        bowl = smin(bowl, sdTaperedCapsule(p, ca, cb, 0.022f, 0.015f), 0.008f);
+                    }
+                    take(bowl, GEAR_HELM);
+                    /* Majestic longitudinal horsehair crista plume atop the bronze crest-holder! */
+                    const Vec3 crestC(0.0f, crown + 0.068f, zc + 0.015f);
+                    float crest = sdEllipsoid(p - crestC, Vec3(0.022f, 0.062f, m_.head.rz * 1.24f));
+                    crest = smax(crest, (crown + 0.008f) - p.y, 0.006f);
+                    take(crest, GEAR_CREST);
+                    break;
+                }
+                case 3: { /* Articulated Gothic Knight Sallet / Close-Visor Helm */
+                    const float helmT = maxf(0.012f, layer + 0.004f);
+                    const float skullD = head(p);
+                    float helm = smax(skullD - helmT, (m_.y.chinY - 0.012f) - p.y, 0.006f);
+                    /* Pointed Gothic houndskull/sallet beak visor over the face! */
+                    const Vec3 beakTip(0.0f, m_.y.eyeY - headH * 0.16f, zc - m_.head.rz * 1.34f);
+                    const Vec3 beakBase(0.0f, m_.y.eyeY - headH * 0.04f, zc - m_.head.rz * 0.72f);
+                    helm = smin(helm, sdTaperedCapsule(p, beakBase, beakTip, m_.head.rx * 0.78f, 0.018f), 0.014f);
+                    take(helm, GEAR_HELM);
+                    break;
+                }
+                case 4: { /* Plush Velvet Club Bunny Ears + Satin Headband */
+                    const float bandR = m_.head.rx * 1.05f;
+                    if (std::fabs(p.z - (zc - 0.012f)) < 0.024f && p.y > earCentre_[0].y) {
+                        take(smax(skull(p) - maxf(0.007f, layer), std::fabs(p.z - (zc - 0.012f)) - 0.012f, 0.003f), GEAR_HELM);
+                    }
+                    for (int s = 0; s < 2; ++s) {
+                        const float sx = (s == 0) ? 1.0f : -1.0f;
+                        const float cock = (s == 0) ? 0.036f : 0.016f; /* charming slight ear tilt! */
+                        const Vec3 e0(sx * m_.head.rx * 0.44f, crown - 0.006f, zc - 0.012f);
+                        const Vec3 e1(sx * (m_.head.rx * 0.56f + cock * 0.4f), crown + 0.095f, zc - 0.006f);
+                        const Vec3 e2(sx * (m_.head.rx * 0.64f + cock), crown + 0.185f, zc - 0.022f);
+                        const Vec3 qFlat(p.x, p.y, zc - 0.012f + (p.z - (zc - 0.012f)) * 1.85f);
+                        const Vec3 e0F(e0.x, e0.y, zc - 0.012f), e1F(e1.x, e1.y, zc - 0.012f), e2F(e2.x, e2.y, zc - 0.012f);
+                        float ear = smin(sdTaperedCapsule(qFlat, e0F, e1F, 0.025f, 0.030f),
+                                         sdTaperedCapsule(qFlat, e1F, e2F, 0.030f, 0.014f), 0.012f) / 1.45f;
+                        take(ear, GEAR_BUNNY_EARS);
+                    }
+                    (void)bandR;
+                    break;
+                }
+                case 5: { /* Crisp Folded Winged Nurse Cap */
+                    const Vec3 capC(0.0f, crown + 0.026f, zc - 0.018f);
+                    float cap = sdRoundBox(p - capC, Vec3(m_.head.rx * 0.86f, 0.030f, m_.head.rz * 0.48f), 0.008f);
+                    /* Flared crisp upper corners of classic retro nurse cap! */
+                    const float flareX = m_.head.rx * (0.80f + 2.8f * maxf(0.0f, p.y - crown));
+                    cap = maxf(cap, std::fabs(p.x) - flareX);
+                    cap = smax(cap, -(skull(p) - 0.002f), 0.004f);
+                    take(cap, GEAR_NURSE_CAP);
+                    break;
+                }
+                case 6: { /* Gothic Rose & Cathedral Spike Halo Crown */
+                    const Vec3 bandC(0.0f, crown - headH * 0.06f, zc - 0.018f);
+                    float tiara = smax(skull(p) - maxf(0.009f, layer + 0.002f),
+                                       std::fabs(p.y - bandC.y - 0.018f * saturate(-(p.z - zc) / m_.head.rz)) - 0.012f, 0.003f);
+                    /* 5 radiating gothic cathedral halo spikes + 3 sculpted front roses! */
+                    for (int k = -2; k <= 2; ++k) {
+                        const float ang = static_cast<float>(k) * 0.34f;
+                        const Vec3 sBase(std::sin(ang) * m_.head.rx * 0.96f, crown - 0.005f, zc - std::cos(ang) * m_.head.rz * 0.86f);
+                        const float len = (k == 0) ? 0.092f : ((std::abs(k) == 1) ? 0.072f : 0.054f);
+                        const Vec3 sTip = sBase + Vec3(std::sin(ang) * len * 0.55f, len, -std::cos(ang) * len * 0.18f);
+                        tiara = smin(tiara, sdTaperedCapsule(p, sBase, sTip, 0.0095f, 0.0045f), 0.005f);
+                    }
+                    for (int r = -1; r <= 1; ++r) {
+                        const Vec3 roseC(static_cast<float>(r) * 0.036f, crown - headH * 0.035f, zc - m_.head.rz * 0.96f);
+                        tiara = smin(tiara, sdEllipsoid(p - roseC, Vec3(0.016f, 0.015f, 0.014f)), 0.004f);
+                    }
+                    take(tiara, GEAR_CROWN);
+                    break;
+                }
+                case 7: { /* Sleek Glowing Cyber Optic Visor & Cranial Halo */
+                    const Vec3 vC(0.0f, m_.y.eyeY + 0.002f, zc - m_.head.rz * 0.62f);
+                    float visor = smax(head(p) - maxf(0.010f, layer + 0.003f),
+                                       maxf(std::fabs(p.y - vC.y) - 0.020f, p.z - (zc + 0.015f)), 0.004f);
+                    /* Temple neural-link pods. */
+                    for (int s = 0; s < 2; ++s) {
+                        const float sx = (s == 0) ? 1.0f : -1.0f;
+                        visor = smin(visor, sdEllipsoid(p - Vec3(sx * m_.head.rx * 1.06f, m_.y.eyeY + 0.004f, zc - 0.01f),
+                                                        Vec3(0.014f, 0.022f, 0.028f)), 0.005f);
+                    }
+                    take(visor, GEAR_VISOR);
+                    break;
+                }
+                default: break;
+            }
+        }
+    }
+
+    /* =====================================================================================
+     * Standalone 3D Tails & Demon Wings (apparel_.tailWings = 1..3)
+     * ===================================================================================== */
+    if (apparel_.tailWings == 1) {
+        /* Devil Spade Whip Tail curving gracefully from sacrum out & up to the +X side! */
+        const Vec3 t0(0.0f, m_.y.hipY + 0.020f * H, m_.hip.centreZ + m_.hip.rz * 0.92f);
+        const Vec3 t1(0.045f, m_.y.hipY - 0.055f * H, t0.z + 0.105f);
+        const Vec3 t2(0.135f, m_.y.hipY - 0.010f * H, t0.z + 0.145f);
+        const Vec3 t3(0.185f, m_.y.waistY + 0.030f * H, t0.z + 0.110f);
+        float tail = smin(sdTaperedCapsule(p, t0, t1, 0.015f, 0.011f),
+                          smin(sdTaperedCapsule(p, t1, t2, 0.011f, 0.0095f),
+                               sdTaperedCapsule(p, t2, t3, 0.0095f, 0.0085f), 0.008f), 0.008f);
+        /* Sculpted spade/heart arrowhead tip at t3! */
+        const Vec3 tipApex = t3 + Vec3(0.026f, 0.042f, -0.010f);
+        const float spadeL = sdTaperedCapsule(p, t3 + Vec3(-0.014f, 0.008f, 0.0f), tipApex, 0.014f, 0.005f);
+        const float spadeR = sdTaperedCapsule(p, t3 + Vec3(0.022f, -0.006f, 0.0f), tipApex, 0.014f, 0.005f);
+        tail = smin(tail, smin(spadeL, spadeR, 0.006f), 0.006f);
+        take(tail, GEAR_DEVIL_TAIL);
+    } else if (apparel_.tailWings == 2) {
+        /* Plump Fluffy Bunny Cottontail Pom-Pom! */
+        const Vec3 bc(0.0f, m_.y.hipY + 0.012f * H, m_.hip.centreZ + m_.hip.rz + 0.036f);
+        float puff = sdEllipsoid(p - bc, Vec3(0.044f, 0.042f, 0.040f));
+        puff += 0.0028f * std::sin(p.x * 130.0f) * std::sin(p.y * 130.0f) * std::sin(p.z * 130.0f);
+        take(puff, GEAR_BUNNY_TAIL);
+    } else if (apparel_.tailWings == 3) {
+        /* Sculpted Succubus / Demon Bat Wings emerging from scapulae! */
+        if (p.z > m_.chest.centreZ - 0.02f && p.y > m_.y.hipY - 0.08f && p.y < m_.y.crownY + 0.14f) {
+            for (int side = -1; side <= 1; side += 2) {
+                const float sx = static_cast<float>(side);
+                const Vec3 root(sx * 0.052f, m_.y.bustY + 0.045f * H, m_.chest.centreZ + m_.chest.rz * 0.90f);
+                const Vec3 apex(sx * (m_.biacromialHalf + 0.125f), m_.y.shoulderY + 0.135f, root.z + 0.095f);
+                const Vec3 outerTip(sx * (m_.biacromialHalf + 0.215f), m_.y.waistY + 0.035f * H, root.z + 0.135f);
+                const Vec3 midTip(sx * (m_.biacromialHalf + 0.125f), m_.y.hipY + 0.015f * H, root.z + 0.125f);
+                const Vec3 innerTip(sx * 0.068f, m_.y.waistY - 0.010f * H, root.z + 0.105f);
+                const Vec3 spurTip = apex + Vec3(sx * 0.018f, 0.036f, -0.012f);
+                float wing = smin(sdTaperedCapsule(p, root, apex, 0.017f, 0.013f),
+                                  sdTaperedCapsule(p, apex, spurTip, 0.011f, 0.005f), 0.006f);
+                wing = smin(wing, sdTaperedCapsule(p, apex, outerTip, 0.012f, 0.007f), 0.008f);
+                wing = smin(wing, sdTaperedCapsule(p, apex, midTip, 0.011f, 0.007f), 0.008f);
+                wing = smin(wing, sdTaperedCapsule(p, root.lerp(apex, 0.55f), innerTip, 0.010f, 0.007f), 0.008f);
+                /* Thick 10 mm leathery bat-wing membrane webbing spanning between the wing bones! */
+                auto triMembrane = [&](const Vec3& a, const Vec3& b, const Vec3& c3) {
+                    const Vec3 ab = b - a, ac = c3 - a, ap = p - a;
+                    const Vec3 n = ab.cross(ac);
+                    const float area2 = n.lengthSq();
+                    if (area2 < 1e-8f) return 1e9f;
+                    const Vec3 u = (ab.cross(ap)), v = (ap.cross(ac));
+                    float s1 = clampf(v.dot(n) / area2, 0.0f, 1.0f);
+                    float s2 = clampf(u.dot(n) / area2, 0.0f, 1.0f);
+                    if (s1 + s2 > 1.0f) { const float inv = 1.0f / (s1 + s2); s1 *= inv; s2 *= inv; }
+                    const Vec3 closest = a + ab * s1 + ac * s2;
+                    return (p - closest).length() - maxf(0.0055f, layer * 0.72f);
+                };
+                wing = smin(wing, triMembrane(apex, outerTip, midTip), 0.008f);
+                wing = smin(wing, triMembrane(root, apex, midTip), 0.008f);
+                wing = smin(wing, triMembrane(root, midTip, innerTip), 0.008f);
+                take(wing, GEAR_DEMON_WINGS);
+            }
+        }
+    }
+
     if (pieceOut) *pieceOut = piece;
     return d;
 }
@@ -2621,6 +3171,11 @@ float BodyField::hairShape(const Vec3& p) const {
             }
             break;
         }
+        case 15: { /* high twin pigtails: sleek parted scalp cap + twin side-crown tails */
+            thickness = 0.0105f;
+            puff = 0.005f;
+            break;
+        }
         default: return 1e9f;
     }
     thickness = maxf(thickness, minLayer() * 0.75f);   /* hair may be a little thinner than cloth */
@@ -2633,6 +3188,7 @@ float BodyField::hairShape(const Vec3& p) const {
         if (backFall > 0.0f) lowest = minf(lowest, backFall);
         if (tail > 0.0f) lowest = minf(lowest, crown - tail - 0.05f);
         if (braids > 0.0f) lowest = minf(lowest, crown - braids - 0.05f);
+        if (apparel_.hair == 15) lowest = minf(lowest, crown - headH * 1.65f);
         if (p.y < lowest - 0.04f) return lowest - p.y;
         if (p.y > crown + 0.16f) return p.y - (crown + 0.12f);
     }
@@ -2890,6 +3446,21 @@ float BodyField::hairShape(const Vec3& p) const {
         }
         d = smin(d, b, 0.005f);
     }
+    /* High Twin Pigtails (AF_HAIR_PIGTAILS = 15): high side-crown puffs + arched twin tails! */
+    if (apparel_.hair == 15) {
+        for (int s = 0; s < 2; ++s) {
+            const float sx = (s == 0) ? 1.0f : -1.0f;
+            const Vec3 tie(sx * m_.head.rx * 0.92f, crown - headH * 0.12f, zc + m_.head.rz * 0.18f);
+            const Vec3 arch(sx * (m_.head.rx * 1.48f + 0.024f), crown - headH * 0.02f, zc + m_.head.rz * 0.28f);
+            const Vec3 mid(sx * (m_.head.rx * 1.68f + 0.036f), crown - headH * 0.68f, zc + m_.head.rz * 0.34f);
+            const Vec3 tip(sx * (m_.head.rx * 1.44f + 0.028f), crown - headH * 1.38f, zc + m_.head.rz * 0.24f);
+            float pigtail = smin(sdEllipsoid(p - tie, Vec3(0.022f, 0.022f, 0.022f)),
+                                 sdTaperedCapsule(p, tie, arch, 0.024f, 0.032f), 0.010f);
+            pigtail = smin(pigtail, sdTaperedCapsule(p, arch, mid, 0.032f, 0.026f), 0.012f);
+            pigtail = smin(pigtail, sdTaperedCapsule(p, mid, tip, 0.026f, 0.010f), 0.012f);
+            d = smin(d, pigtail, 0.010f);
+        }
+    }
     return d;
 }
 
@@ -2927,8 +3498,9 @@ bool BodyField::boundsApparel(Vec3* lo, Vec3* hi) const {
         boundsFoot(side, &tlo, &thi);
         blo = blo.minv(tlo); bhi = bhi.maxv(thi);
     }
-    const float padXZ = 0.16f;
-    const float padY = 0.10f;
+    const float padXZ = (apparel_.tailWings == 3) ? 0.36f
+                      : ((apparel_.tailWings != 0 || apparel_.headgear != 0 || apparel_.hair == 15) ? 0.26f : 0.16f);
+    const float padY = (apparel_.headgear != 0 || apparel_.tailWings == 3) ? 0.24f : 0.10f;
     *lo = Vec3(blo.x - padXZ, blo.y - padY, blo.z - padXZ);
     *hi = Vec3(bhi.x + padXZ, bhi.y + padY, bhi.z + padXZ);
     return true;
@@ -2966,10 +3538,11 @@ int BodyField::classifyRegion(const Vec3& p) const {
         /* A sabaton is plate: it takes the equipment material, like the rest of the harness. */
         const int shoeRegion = (footwearKind() == 3) ? REGION_GEAR : REGION_SHOE;
         if (footwearKind() != 0 && test(shoeShape(p), shoeRegion)) return shoeRegion;
-        if (apparel_.hair != 0 && test(hairShape(p), REGION_HAIR)) return REGION_HAIR;
-        if ((apparel_.outfit == 5 || apparel_.outfit == 6 || apparel_.outfit == 7 ||
-             apparel_.outfit == 13 || apparel_.outfit == 14) &&
-            test(gearShape(p), REGION_GEAR)) return REGION_GEAR;
+        const float gearD = hasGear() ? gearShape(p) : 1e9f;
+        const float hairD = (apparel_.hair != 0) ? hairShape(p) : 1e9f;
+        if (hasGear() && gearD <= hairD + 0.001f && test(gearD, REGION_GEAR)) return REGION_GEAR;
+        if (apparel_.hair != 0 && test(hairD, REGION_HAIR)) return REGION_HAIR;
+        if (hasGear() && test(gearD, REGION_GEAR)) return REGION_GEAR;
         if (apparel_.outfit != 0 && test(clothUpper(p), REGION_CLOTH_UPPER)) return REGION_CLOTH_UPPER;
         if (apparel_.outfit != 0 && test(clothLower(p), REGION_CLOTH_LOWER)) return REGION_CLOTH_LOWER;
         /*
@@ -3096,7 +3669,8 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                 /* Goodyear stitched welt line above the lugged sole. */
                 if (up < 0.024f) return PART_TRIM;
                 const int bo = apparel_.outfit;
-                const bool gothBoot = (bo == 11 || bo == 12 || bo == 14 || bo == 15 || bo == 16);
+                const bool gothBoot = (bo == 11 || bo == 12 || bo == 14 || bo == 15 || bo == 16 ||
+                                       bo == 17 || bo == 18 || bo == 21 || bo == 26);
                 if (gothBoot && p.y > c.ankle.y - 0.005f && p.y < shoeTopY() - 0.014f) {
                     /* 4 horizontal moto/gothic leather buckle straps with silver outer buckles! */
                     const float h = p.y - c.ankle.y;
@@ -3357,6 +3931,168 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
             }
             return PART_BASE;
         }
+        /* --- Standalone 3D Headgear / Horns / Ears / Tails / Wings part classification --- */
+        if (piece == GEAR_HORNS) return PART_SHIRT;     /* obsidian-to-crimson keratin horn gradient */
+        if (piece == GEAR_DEVIL_TAIL) return PART_SHIRT;
+        if (piece == GEAR_BUNNY_TAIL) return PART_LACE; /* fluffy snow-white cottontail */
+        if (piece == GEAR_DEMON_WINGS) {
+            /* Dark obsidian wing bones along top crest + crimson-veined leathery bat membrane! */
+            const float crestY = m_.y.shoulderY + 0.08f;
+            return (p.y > crestY) ? PART_TRIM : PART_ACCENT;
+        }
+        if (piece == GEAR_CREST) return PART_ACCENT;    /* Imperial crimson Roman horsehair crista */
+        if (piece == GEAR_HELM) {
+            if (apparel_.headgear == 2) {
+                /* Roman Galea: polished steel/bronze bowl + brass brow peak & cheek-guard trim! */
+                if (std::fabs(p.y - (browRidge_.y + 0.018f)) < 0.008f) return PART_METAL;
+                return PART_STEEL;
+            }
+            if (apparel_.headgear == 3) {
+                /* Gothic Knight Visor Helm: dark ocular sight-slit + breathing holes + brass brow trim! */
+                if (p.z < m_.head.centreZ - m_.head.rz * 0.65f && std::fabs(p.y - m_.y.eyeY) < 0.0055f &&
+                    std::fabs(p.x) > 0.008f && std::fabs(p.x) < m_.head.rx * 0.65f) return PART_PANEL;
+                if (std::fabs(p.y - (m_.y.eyeY + 0.014f)) < 0.0040f) return PART_METAL;
+                return PART_STEEL;
+            }
+            return PART_PANEL; /* satin bunny headband */
+        }
+        if (piece == GEAR_BUNNY_EARS) {
+            /* Recessed pale-blush satin inner ear facing forward (-Z), gloss velvet outer ear! */
+            if (p.z < m_.head.centreZ - 0.014f) {
+                const float sx = (p.x >= 0.0f) ? 1.0f : -1.0f;
+                const float cock = (p.x >= 0.0f) ? 0.036f : 0.016f;
+                const float t = saturate((p.y - m_.y.crownY) / 0.18f);
+                const float spineX = sx * (m_.head.rx * lerpf(0.44f, 0.64f, t) + cock * t);
+                if (std::fabs(p.x - spineX) < 0.013f && p.y < m_.y.crownY + 0.165f) return PART_TOECAP;
+            }
+            return PART_PANEL;
+        }
+        if (piece == GEAR_NURSE_CAP) {
+            /* Crisp snow-white nurse cap + crimson medical cross emblem on the front turn-up! */
+            if (p.z < m_.head.centreZ - m_.head.rz * 0.25f) {
+                const float cx = p.x, cy = p.y - (m_.y.crownY + 0.026f);
+                if ((std::fabs(cx) < 0.0055f && std::fabs(cy) < 0.015f) ||
+                    (std::fabs(cy) < 0.0055f && std::fabs(cx) < 0.015f)) return PART_ACCENT;
+                if (std::fabs(cy + 0.018f) < 0.004f) return PART_ACCENT;
+            }
+            return PART_SOLE;
+        }
+        if (piece == GEAR_CROWN) {
+            /* Sculpted crimson gothic roses along the front band + blackened silver cathedral spikes! */
+            const float headH = m_.y.crownY - m_.y.chinY;
+            if (p.z < m_.head.centreZ - m_.head.rz * 0.72f && p.y < m_.y.crownY - headH * 0.012f &&
+                std::fabs(p.x) < 0.056f) return PART_ACCENT;
+            return PART_METAL;
+        }
+        if (piece == GEAR_VISOR) {
+            /* Glowing neon cyber optic bar across the eyes + brushed titanium temple pods! */
+            if (std::fabs(p.x) < m_.head.rx * 0.88f && p.z < m_.head.centreZ - m_.head.rz * 0.55f &&
+                std::fabs(p.y - (m_.y.eyeY + 0.002f)) < 0.011f) return PART_BUTTON;
+            return PART_METAL;
+        }
+        /* --- Outfit-specific Gear pieces (17, 18, 19, 20, 22, 24, 26) --- */
+        if (o == 17) {
+            /* Harley Jester: gold/silver pyramid-studded choker, angled diamond belt & split red/black gauntlets! */
+            if (piece == GEAR_NECKRING) {
+                if (std::fmod(std::fabs(p.x) + 0.014f, 0.028f) < 0.007f) return PART_METAL;
+                return PART_PANEL;
+            }
+            if (piece == GEAR_BELT) {
+                if (p.z < m_.waist.centreZ && std::fabs(p.x) < 0.024f) return PART_METAL;
+                if (std::fmod(std::fabs(p.x) + 0.016f, 0.032f) < 0.008f) return PART_METAL;
+                return PART_PANEL;
+            }
+            if (piece == GEAR_BRACER) return (p.x < 0.0f) ? PART_ACCENT : PART_PANEL;
+        }
+        if (o == 18) {
+            /* Devil Succubus: spiked obsidian choker with ruby cabochon + laced gothic arm cuffs! */
+            if (piece == GEAR_NECKRING) {
+                if (p.z < m_.neck.centreZ && std::fabs(p.x) < 0.010f) return PART_BUTTON; /* crimson ruby */
+                if (std::fmod(std::fabs(p.x) + 0.015f, 0.030f) < 0.006f) return PART_METAL;
+                return PART_PANEL;
+            }
+            if (piece == GEAR_BRACER) {
+                return (std::fmod(p.y + 100.0f, 0.026f) < 0.006f) ? PART_ACCENT : PART_PANEL;
+            }
+        }
+        if (o == 19) {
+            /* Imperial Roman Centurion: burnished bronze/steel lorica, brass medallions & leather pteruges! */
+            if (piece == GEAR_CUIRASS || piece == GEAR_GREAVE || piece == GEAR_BRACER) {
+                if (piece == GEAR_CUIRASS && p.y < m_.y.waistY + 0.010f) return PART_METAL;
+                return PART_METAL; /* burnished Imperial bronze! */
+            }
+            if (piece == GEAR_PAULDRON) {
+                const Chain& c = chain((p.x >= 0.0f) ? 1 : -1);
+                if (std::fmod(maxf(0.0f, c.shoulder.y - p.y) + 100.0f, 0.028f) < 0.0055f) return PART_METAL;
+                return PART_STEEL; /* banded lorica segmentata steel with brass borders! */
+            }
+            if (piece == GEAR_BELT) {
+                if (std::fmod(std::fabs(p.x) + 0.016f, 0.032f) < 0.010f) return PART_METAL;
+                return PART_ACCENT;
+            }
+            if (piece == GEAR_SKIRT) {
+                /* Leather pteruges straps studded with brass medallions! */
+                if (std::fmod(p.y + 100.0f, 0.042f) < 0.012f) return PART_METAL;
+                return PART_ACCENT;
+            }
+        }
+        if (o == 20) {
+            /* Nordic Viking / Valkyrie: wolf-fur shoulder capelet, bronze knotwork buckle & leather harness! */
+            if (piece == GEAR_NECKRING) return PART_PANEL; /* directional wolf/bear fur mantle! */
+            if (piece == GEAR_BELT) {
+                if (p.z < m_.waist.centreZ && sq(p.x) + sq(p.y - m_.y.waistY) < sq(0.026f)) return PART_METAL;
+                return PART_BASE;
+            }
+            if (piece == GEAR_SKIRT) {
+                if (p.y > m_.y.waistY - 0.038f) return PART_PANEL; /* fur kilt trim at waist */
+                if (std::fmod(std::fabs(p.x) + 0.020f, 0.040f) < 0.008f &&
+                    std::fmod(p.y + 100.0f, 0.048f) < 0.010f) return PART_METAL;
+                return PART_BASE;
+            }
+            if (piece == GEAR_CUIRASS || piece == GEAR_BRACER) {
+                if (std::fmod(p.y + 100.0f, 0.042f) < 0.008f) return PART_METAL;
+                return PART_BASE;
+            }
+        }
+        if (o == 22) {
+            /* Velvet Club Bunny: crisp snow-white French tuxedo collar & wrist cuffs + black satin bow-tie! */
+            if (piece == GEAR_CHESTBOX) return PART_PANEL; /* black satin bow-tie */
+            if (piece == GEAR_NECKRING) return PART_SOLE;  /* crisp white wing collar */
+            if (piece == GEAR_BRACER) {
+                const Chain& c = chain((p.x >= 0.0f) ? 1 : -1);
+                if (static_cast<float>(c.side) * (p.x - c.wrist.x) > m_.wristR * 0.45f &&
+                    std::fabs(p.z - c.wrist.z) < 0.012f) return PART_METAL; /* gold/silver cufflink! */
+                return PART_SOLE; /* crisp white French cuff! */
+            }
+        }
+        if (o == 24) {
+            /* Heavy Ballistic Trench Armor (Sappenpanzer): dark gunmetal iron plates + heavy rivets! */
+            if (piece == GEAR_FAULD) {
+                const float lame = std::fmod((m_.y.waistY - p.y) + 100.0f, 0.052f);
+                if (lame < 0.006f) return PART_TRIM;
+                if (std::fabs(std::fabs(p.x) - 0.085f) < 0.009f && lame > 0.018f && lame < 0.032f) return PART_METAL;
+                return PART_STEEL;
+            }
+            if (piece == GEAR_CUIRASS && p.z < m_.chest.centreZ &&
+                std::fabs(std::fabs(p.x) - 0.078f) < 0.014f && p.y > m_.y.bustY + 0.02f) {
+                return PART_ACCENT; /* heavy leather suspension straps over the Sappenpanzer! */
+            }
+            return PART_STEEL;
+        }
+        if (o == 26 || piece == GEAR_HARNESS) {
+            /* O-Ring Leather Body Harness: gleaming silver O-rings at throat, sternum, navel & mid-thighs! */
+            const bool front = p.z < m_.chest.centreZ;
+            const float garterY = m_.y.kneeY + m_.thighLen * 0.44f;
+            if (front) {
+                if (sq(p.x) + sq(p.y - (m_.y.neckBaseY + 0.020f * H)) < sq(0.014f)) return PART_METAL;
+                if (sq(p.x) + sq(p.y - (m_.y.bustY + 0.038f * H)) < sq(0.015f)) return PART_METAL;
+                if (sq(p.x) + sq(p.y - (m_.y.waistY + 0.006f * H)) < sq(0.015f)) return PART_METAL;
+                if (sq(std::fabs(p.x) - m_.legSeparation * 1.02f) + sq(p.y - garterY) < sq(0.014f)) return PART_METAL;
+                if (std::fmod(std::fabs(p.x) + 0.016f, 0.032f) < 0.006f &&
+                    std::fabs(p.y - (m_.y.waistY + 0.006f * H)) < 0.006f) return PART_METAL;
+            }
+            return PART_PANEL; /* rich matte obsidian harness leather! */
+        }
         return PART_BASE;
     }
     if (region == REGION_CLOTH_UPPER) {
@@ -3613,6 +4349,93 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                 }
                 return PART_BASE;
             }
+            case 17: {  /* Harley Jester: split crimson (-X) & obsidian (+X) leather bustier + 4-diamond harlequin motif + silver zip! */
+                if (front && ax < 0.0042f) return PART_METAL; /* front zipper */
+                if (front) {
+                    /* Iconic 4-diamond harlequin cluster on each side of the bustier! */
+                    const float cx = 0.056f, cy = m_.y.bustY + 0.004f * H;
+                    const float d1 = std::fabs(ax - (cx - 0.014f)) + std::fabs(p.y - (cy + 0.016f));
+                    const float d2 = std::fabs(ax - (cx + 0.014f)) + std::fabs(p.y - (cy - 0.016f));
+                    if (minf(d1, d2) < 0.013f) return (p.x < 0.0f) ? PART_BASE : PART_ACCENT;
+                }
+                return (p.x < 0.0f) ? PART_ACCENT : PART_BASE;
+            }
+            case 18: {  /* Devil Succubus: crimson satin corset + obsidian velvet steel boning + silver front criss-cross lacing & Chantilly lace trim! */
+                if (p.y < m_.y.hipY + 0.002f * H) {
+                    const float skirtHem = m_.y.crotchY - m_.thighLen * 0.22f;
+                    if (p.y < skirtHem + 0.024f) return PART_TRIM; /* scalloped black Chantilly lace skirt hem */
+                    return (std::fmod(p.y + 100.0f, 0.034f) < 0.008f) ? PART_TRIM : PART_ACCENT;
+                }
+                if (front && ax < 0.016f) {
+                    const float cross = minf(std::fabs(std::sin((p.y - m_.y.waistY) * 115.0f) * 0.012f - p.x),
+                                             std::fabs(-std::sin((p.y - m_.y.waistY) * 115.0f) * 0.012f - p.x));
+                    if (std::fabs(ax - 0.013f) < 0.0038f && std::fmod(p.y + 100.0f, 0.026f) < 0.008f) return PART_METAL;
+                    if (cross < 0.0032f) return PART_LACE;
+                    return PART_TRIM;
+                }
+                const float angle = std::atan2(p.x, -(p.z - m_.waist.centreZ));
+                if (std::fmod(std::fabs(angle) * 5.73f + 100.0f, 1.0f) < 0.11f) return PART_BASE;
+                return PART_ACCENT;
+            }
+            case 19: {  /* Roman Centurion crimson tunica with gold embroidered sleeve hem! */
+                if (onSleeve && std::fabs(along - (m_.upperArmLen * 0.42f - 0.012f)) < 0.006f) return PART_METAL;
+                return PART_BASE;
+            }
+            case 21: {  /* Victorian Stitched Gothic Doll: white lace Peter-Pan collar, silver corset lacing & patchwork stitches! */
+                if (!onSleeve && p.y > m_.y.neckBaseY - 0.016f * H && ax < m_.neck.rx * 1.85f) return PART_LACE;
+                if (onSleeve && std::fabs(along - (m_.upperArmLen * 0.34f - 0.012f)) < 0.008f) return PART_LACE;
+                if (p.y < m_.y.waistY) {
+                    const float skirtHem = m_.y.kneeY + 0.042f * H;
+                    if (p.y < skirtHem + 0.026f) return PART_TRIM; /* black Chantilly lace petticoat ruffle */
+                    if (front && ax < 0.088f && p.y > skirtHem + 0.045f) {
+                        /* Gothic stitched doll apron panel with cross-stitch border! */
+                        if (ax > 0.078f || p.y < skirtHem + 0.055f) return PART_LACE;
+                        return PART_ACCENT;
+                    }
+                    return PART_BASE;
+                }
+                if (front && ax < 0.014f) {
+                    return (std::fmod(p.y + 100.0f, 0.022f) < 0.006f) ? PART_LACE : PART_TRIM;
+                }
+                return PART_BASE;
+            }
+            case 22: {  /* Velvet Club Bunny: glossy velvet sweetheart bodice + satin princess seams & gold hip buttons! */
+                if (std::fabs(ax - m_.waist.rx * 0.48f) < 0.0045f) return PART_ACCENT;
+                return PART_BASE;
+            }
+            case 23: {  /* Gloss Latex Nurse: crimson lapel/hem piping + chrome zip + red/white medical cross emblem! */
+                if (opening < 0.0070f) return PART_ACCENT; /* crimson lapel piping */
+                if (onSleeve && std::fabs(along - (m_.upperArmLen * 0.28f - 0.010f)) < 0.0065f) return PART_ACCENT;
+                if (p.y < m_.y.waistY + 0.004f * H) {
+                    const float skirtHem = m_.y.crotchY - m_.thighLen * 0.20f;
+                    if (p.y < skirtHem + 0.014f) return PART_ACCENT; /* crimson skirt hem stripe */
+                    /* Medical cross badge on right hip of pleated nurse miniskirt! */
+                    const float bx = p.x - 0.072f, by = p.y - (skirtHem + 0.052f);
+                    if (front && sq(bx) + sq(by) < sq(0.022f)) {
+                        if ((std::fabs(bx) < 0.0055f && std::fabs(by) < 0.015f) ||
+                            (std::fabs(by) < 0.0055f && std::fabs(bx) < 0.015f)) return PART_SHIRT;
+                        return PART_ACCENT;
+                    }
+                    return PART_BASE;
+                }
+                if (front && ax < 0.0040f) return PART_METAL;
+                /* Medical cross emblem over left chest! */
+                if (front) {
+                    const float cx = p.x + 0.058f, cy = p.y - (m_.y.bustY + 0.018f * H);
+                    if ((std::fabs(cx) < 0.0050f && std::fabs(cy) < 0.014f) ||
+                        (std::fabs(cy) < 0.0050f && std::fabs(cx) < 0.014f)) return PART_ACCENT;
+                }
+                return PART_BASE;
+            }
+            case 25: {  /* Sheer Silk Pareo Goddess Gown: gleaming gold halter neck & hip chains! */
+                if (p.y > m_.y.bustY + 0.044f * H) return PART_METAL; /* gold halter chains */
+                if (std::fabs(p.y - (m_.y.waistY - 0.006f * H)) < 0.012f) return PART_METAL; /* gold goddess waist belt */
+                return PART_BASE;
+            }
+            case 26: {  /* Body Harness Bandeau: silver studs along edges */
+                if (front && ax < 0.012f) return PART_METAL;
+                return PART_BASE;
+            }
             default: return PART_BASE;
         }
     }
@@ -3726,6 +4549,47 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                 return PART_ACCENT;
             }
             return PART_SHIRT; /* full-leg diamond fishnet tights! */
+        }
+        if (o == 17) {
+            /* Harley Jester: split obsidian (-X) & crimson (+X) harlequin booty shorts (inverted from top!) + diamond fishnet legs! */
+            const float shortHem = m_.y.crotchY - m_.thighLen * 0.16f;
+            if (p.y > shortHem || m_.sex == AF_SEX_MALE) {
+                if (front && p.y > shortHem + 0.015f) {
+                    const float d1 = std::fabs(ax - 0.068f) + std::fabs(p.y - (m_.y.hipY - 0.010f * H));
+                    if (d1 < 0.016f) return (p.x < 0.0f) ? PART_ACCENT : PART_BASE;
+                }
+                return (p.x < 0.0f) ? PART_BASE : PART_ACCENT; /* inverted split from bustier! */
+            }
+            const float stockingTop = m_.y.kneeY + m_.thighLen * 0.35f;
+            if (p.y > stockingTop - 0.022f) return (p.x < 0.0f) ? PART_ACCENT : PART_BASE;
+            return PART_SHIRT; /* diamond fishnet stockings! */
+        }
+        if (o == 18 || o == 21 || o == 23) {
+            /* Devil Succubus (18), Gothic Doll (21), Latex Nurse (23) thigh-high stockings! */
+            if (m_.sex == AF_SEX_MALE) return PART_BASE;
+            const float stockingTop = m_.y.kneeY + m_.thighLen * ((o == 21) ? 0.30f : 0.35f);
+            if (p.y > stockingTop + 0.02f) return PART_BASE; /* under-skirt shorts */
+            if (p.y > stockingTop - 0.032f) {
+                /* Nurse gets a crimson top welt with medical cross; Succubus/Doll get scalloped black Chantilly lace welt! */
+                return (o == 23) ? PART_ACCENT : PART_TRIM;
+            }
+            return PART_SHIRT;
+        }
+        if (o == 22) {
+            /* Velvet Club Bunny: glossy sweetheart high-cut hip bodysuit + sheer 15-denier dark nylon pantyhose! */
+            const float t = saturate(ax / maxf(1e-3f, m_.hip.rx * 0.96f));
+            const float legY = lerpf(m_.y.crotchY - 0.012f * H, m_.y.hipY + 0.032f * H, std::pow(t, 1.15f));
+            if (p.y > legY) {
+                if (ax > m_.hip.rx * 0.72f && sq(ax - m_.hip.rx * 0.80f) + sq(p.y - (m_.y.hipY + 0.018f * H)) < sq(0.010f)) {
+                    return PART_METAL; /* signature gold/silver side-hip bunny cuffbuttons! */
+                }
+                return PART_BASE;
+            }
+            return PART_SHIRT; /* sheer smoky nylon legs! */
+        }
+        if (o == 25 || o == 26) {
+            if (ax > m_.hip.rx * 0.82f && p.y > m_.y.hipY + 0.014f * H) return PART_METAL;
+            return PART_BASE;
         }
         return PART_BASE;
     }

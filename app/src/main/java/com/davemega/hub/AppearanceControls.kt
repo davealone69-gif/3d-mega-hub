@@ -275,6 +275,16 @@ data class AppearanceSelection(
     val tattoos: Int = 0,
     val facialHair: Int = 0,
     val eyebrowStyle: Int = 0,
+    /** Standalone Mix-and-Match Hosiery / Fishnets layer (0=Off, 1=Fine Diamond, 2=Wide Rebel, 3=Thigh-High Garter, 4=Full Bodystocking, 5=Sheer Lace-Top, 6=Striped Goth). */
+    val hosieryStyle: Int = 0,
+    val customHosieryHex: String? = null,
+    /** 3D Sculpted Headgear & Pointed Elf Ears (0=None, 1=Devil Horns, 2=Roman Galea, 3=Knight Visor, 4=Bunny Ears, 5=Nurse Cap, 6=Rose Crown, 7=Cyber Visor, 8=Elf Ears). */
+    val headgear: Int = 0,
+    /** 3D Sculpted Tails & Wings (0=None, 1=Devil Spade Tail, 2=Bunny Tail, 3=Demon Bat Wings). */
+    val tailStyle: Int = 0,
+    /** Hair Dip-Dye / Split-Dye mode (0=Solid, 1=Ombre Tips, 2=Two-Tone Split) + secondary dye hex. */
+    val hairDipMode: Int = 0,
+    val customHairDipHex: String? = null,
     /** Studio UI & cyber-emissive accent colour (6-char sRGB hex). */
     val accentHex: String = "9D4EDD",
     val seed: Int = 1337,
@@ -285,21 +295,33 @@ data class AppearanceSelection(
     val build: Build get() = bodyType.build
 
     fun hasCosmeticFx(): Boolean =
-        (skinDetail or piercings or scars or makeup or cyberware or facePaint or tattoos or facialHair or eyebrowStyle) != 0
+        (skinDetail or piercings or scars or makeup or cyberware or facePaint or tattoos or
+            facialHair or eyebrowStyle or hosieryStyle or headgear or tailStyle or hairDipMode) != 0
 
     private fun buildEffectivePrompt(): String {
         if (!hasCosmeticFx()) return AppearanceCatalogue.PRESET_PROMPT
         val cleanAc = StudioHexColour.cleanHex(accentHex)
+        val hsPart = if (hosieryStyle > 0) {
+            val hcPart = customHosieryHex?.let { ":hc${StudioHexColour.cleanHex(it, "121016")}" } ?: ""
+            ":hs${hosieryStyle.coerceIn(0, 6)}$hcPart"
+        } else ""
+        val hgPart = if (headgear > 0) ":hg${headgear.coerceIn(0, 8)}" else ""
+        val tlPart = if (tailStyle > 0) ":tl${tailStyle.coerceIn(0, 3)}" else ""
+        val hmPart = if (hairDipMode > 0) {
+            val cleanDip = StudioHexColour.cleanHex(customHairDipHex ?: accentHex, "DC2626")
+            ":hm${hairDipMode.coerceIn(0, 2)}:hd$cleanDip"
+        } else ""
         return "${AppearanceCatalogue.PRESET_PROMPT} " +
             "[afx:cy${cyberware.coerceIn(0, 8)}" +
             ":sc${scars.coerceIn(0, 6)}" +
             ":mk${makeup.coerceIn(0, 6)}" +
             ":fp${facePaint.coerceIn(0, 6)}" +
-            ":tt${tattoos.coerceIn(0, 6)}" +
+            ":tt${tattoos.coerceIn(0, 7)}" +
             ":pr${piercings.coerceIn(0, 4)}" +
             ":sd${skinDetail.coerceIn(0, 3)}" +
             ":fh${facialHair.coerceIn(0, 4)}" +
             ":bw${eyebrowStyle.coerceIn(0, 3)}" +
+            "$hsPart$hgPart$tlPart$hmPart" +
             ":ac$cleanAc]"
     }
 
@@ -386,6 +408,12 @@ data class AppearanceSelection(
         put("tattoos", tattoos)
         put("facialHair", facialHair)
         put("eyebrowStyle", eyebrowStyle)
+        put("hosieryStyle", hosieryStyle)
+        if (customHosieryHex != null) put("customHosieryHex", customHosieryHex)
+        put("headgear", headgear)
+        put("tailStyle", tailStyle)
+        put("hairDipMode", hairDipMode)
+        if (customHairDipHex != null) put("customHairDipHex", customHairDipHex)
         put("accentHex", accentHex)
         put("seed", seed)
         put("adultModeConfirmed", adultModeConfirmed)
@@ -434,13 +462,19 @@ data class AppearanceSelection(
                 customClothHex = obj.optString("customClothHex", "").takeIf { it.length == 6 },
                 skinDetail = obj.optInt("skinDetail", 0).coerceIn(0, 3),
                 piercings = obj.optInt("piercings", 0).coerceIn(0, 4),
-                scars = obj.optInt("scars", 0).coerceIn(0, 4),
-                makeup = obj.optInt("makeup", 0).coerceIn(0, 4),
-                cyberware = obj.optInt("cyberware", 0).coerceIn(0, 4),
-                facePaint = obj.optInt("facePaint", 0).coerceIn(0, 4),
-                tattoos = obj.optInt("tattoos", 0).coerceIn(0, 4),
+                scars = obj.optInt("scars", 0).coerceIn(0, 6),
+                makeup = obj.optInt("makeup", 0).coerceIn(0, 6),
+                cyberware = obj.optInt("cyberware", 0).coerceIn(0, 8),
+                facePaint = obj.optInt("facePaint", 0).coerceIn(0, 6),
+                tattoos = obj.optInt("tattoos", 0).coerceIn(0, 7),
                 facialHair = obj.optInt("facialHair", 0).coerceIn(0, 4),
                 eyebrowStyle = obj.optInt("eyebrowStyle", 0).coerceIn(0, 3),
+                hosieryStyle = obj.optInt("hosieryStyle", 0).coerceIn(0, 6),
+                customHosieryHex = obj.optString("customHosieryHex", "").takeIf { it.length == 6 },
+                headgear = obj.optInt("headgear", 0).coerceIn(0, 8),
+                tailStyle = obj.optInt("tailStyle", 0).coerceIn(0, 3),
+                hairDipMode = obj.optInt("hairDipMode", 0).coerceIn(0, 2),
+                customHairDipHex = obj.optString("customHairDipHex", "").takeIf { it.length == 6 },
                 accentHex = StudioHexColour.cleanHex(obj.optString("accentHex", "9D4EDD")),
                 seed = obj.optInt("seed", 1337).coerceAtLeast(1),
                 adultModeConfirmed = adultConfirmed
@@ -801,6 +835,267 @@ object StudioPresets {
                 piercings = 3,
                 tattoos = 2,
                 accentHex = "D946EF"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "harley_rebel",
+            title = "Harley_Rebel",
+            subtitle = "Split Pigtails · Jester",
+            badgeHex = "EF4444",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.ATHLETIC,
+                bust = BustSize.AVERAGE,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.PIGTAILS,
+                outfit = Outfit.HARLEY_JESTER,
+                footwear = Footwear.BOOT,
+                heightM = 1.70f,
+                skinMelanin = 0.11f,
+                ageYears = 24f,
+                headShapeIndex = 0,
+                face = AppearanceCatalogue.headShapes[0],
+                customHairHex = "FDE047",
+                hairDipMode = 2,
+                customHairDipHex = "DC2626",
+                customEyeHex = "38BDF8",
+                hosieryStyle = 2,
+                makeup = 4,
+                accentHex = "EF4444"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "succubus_queen",
+            title = "Succubus_Queen",
+            subtitle = "Horns · Wings · Fishnets",
+            badgeHex = "DC2626",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.BIG,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.DEVIL_SUCCUBUS,
+                footwear = Footwear.HEEL,
+                heightM = 1.73f,
+                skinMelanin = 0.14f,
+                ageYears = 26f,
+                headShapeIndex = 7,
+                face = AppearanceCatalogue.headShapes[7],
+                customHairHex = "140B12",
+                hairDipMode = 1,
+                customHairDipHex = "DC2626",
+                customEyeHex = "EF4444",
+                headgear = 1,
+                tailStyle = 3,
+                hosieryStyle = 3,
+                makeup = 5,
+                accentHex = "DC2626"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "bunny_vip",
+            title = "Bunny_VIP",
+            subtitle = "Satin Tuxedo · Velvet Ears",
+            badgeHex = "F472B6",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.BIG,
+                hairStyle = HairStyle.PONYTAIL,
+                outfit = Outfit.BUNNY_CLUB,
+                footwear = Footwear.HEEL,
+                heightM = 1.72f,
+                skinMelanin = 0.17f,
+                ageYears = 24f,
+                headShapeIndex = 11,
+                face = AppearanceCatalogue.headShapes[11],
+                customHairHex = "F8FAFC",
+                customEyeHex = "60A5FA",
+                headgear = 4,
+                tailStyle = 2,
+                hosieryStyle = 5,
+                makeup = 3,
+                accentHex = "F472B6"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "gothic_doll",
+            title = "Gothic_Doll",
+            subtitle = "Rose Crown · Stitch Seams",
+            badgeHex = "A855F7",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.SLIM,
+                bust = BustSize.SMALL,
+                glute = GluteSize.SLIM,
+                hairStyle = HairStyle.PIGTAILS,
+                outfit = Outfit.GOTHIC_DOLL,
+                footwear = Footwear.BOOT,
+                heightM = 1.65f,
+                skinMelanin = 0.08f,
+                ageYears = 22f,
+                headShapeIndex = 4,
+                face = AppearanceCatalogue.headShapes[4],
+                customHairHex = "181322",
+                hairDipMode = 1,
+                customHairDipHex = "9333EA",
+                customEyeHex = "C084FC",
+                headgear = 6,
+                hosieryStyle = 6,
+                tattoos = 7,
+                makeup = 4,
+                accentHex = "A855F7"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "elf_goddess",
+            title = "Elf_Goddess",
+            subtitle = "Silk Pareo · Elf Ears",
+            badgeHex = "FBBF24",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.SILK_GODDESS,
+                footwear = Footwear.HEEL,
+                heightM = 1.76f,
+                skinMelanin = 0.16f,
+                ageYears = 25f,
+                headShapeIndex = 1,
+                face = AppearanceCatalogue.headShapes[1],
+                customHairHex = "FDE68A",
+                customEyeHex = "34D399",
+                headgear = 8,
+                makeup = 2,
+                accentHex = "FBBF24"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "roman_centurion",
+            title = "Roman_Centurion",
+            subtitle = "Bronze Lorica · Galea",
+            badgeHex = "F59E0B",
+            selection = AppearanceSelection(
+                sex = Sex.MALE,
+                bodyType = BodyType.MUSCULAR,
+                hairStyle = HairStyle.SHORT,
+                outfit = Outfit.ROMAN_CENTURION,
+                footwear = Footwear.BOOT,
+                heightM = 1.86f,
+                skinMelanin = 0.32f,
+                ageYears = 32f,
+                headShapeIndex = 6,
+                face = AppearanceCatalogue.headShapes[6],
+                customHairHex = "1E1612",
+                customEyeHex = "92400E",
+                headgear = 2,
+                scars = 2,
+                facialHair = 2,
+                accentHex = "F59E0B"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "viking_valkyrie",
+            title = "Viking_Valkyrie",
+            subtitle = "Wolf Fur · Shieldmaiden",
+            badgeHex = "38BDF8",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.ATHLETIC,
+                bust = BustSize.AVERAGE,
+                hairStyle = HairStyle.BRAIDS,
+                outfit = Outfit.VIKING_FUR,
+                footwear = Footwear.BOOT,
+                heightM = 1.77f,
+                skinMelanin = 0.14f,
+                ageYears = 27f,
+                headShapeIndex = 5,
+                face = AppearanceCatalogue.headShapes[5],
+                customHairHex = "FDE68A",
+                customEyeHex = "38BDF8",
+                scars = 2,
+                facePaint = 3,
+                tattoos = 5,
+                accentHex = "38BDF8"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "latex_medic",
+            title = "Latex_Medic",
+            subtitle = "Glossy Dress · Cross Cap",
+            badgeHex = "FB7185",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.BOB,
+                outfit = Outfit.LATEX_NURSE,
+                footwear = Footwear.HEEL,
+                heightM = 1.70f,
+                skinMelanin = 0.15f,
+                ageYears = 25f,
+                headShapeIndex = 11,
+                face = AppearanceCatalogue.headShapes[11],
+                customHairHex = "18121A",
+                customEyeHex = "E11D48",
+                headgear = 5,
+                hosieryStyle = 5,
+                customHosieryHex = "F8FAFC",
+                makeup = 3,
+                accentHex = "FB7185"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "trench_knight",
+            title = "Trench_Knight",
+            subtitle = "Sappenpanzer · Visor Helm",
+            badgeHex = "94A3B8",
+            selection = AppearanceSelection(
+                sex = Sex.MALE,
+                bodyType = BodyType.MUSCULAR,
+                hairStyle = HairStyle.BUZZ,
+                outfit = Outfit.TRENCH_ARMOR,
+                footwear = Footwear.SABATON,
+                heightM = 1.87f,
+                skinMelanin = 0.26f,
+                ageYears = 34f,
+                headShapeIndex = 10,
+                face = AppearanceCatalogue.headShapes[10],
+                headgear = 3,
+                scars = 3,
+                accentHex = "94A3B8"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "harness_noir",
+            title = "Harness_Noir",
+            subtitle = "O-Ring Cage · Bodystocking",
+            badgeHex = "C084FC",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.ATHLETIC,
+                bust = BustSize.BIG,
+                glute = GluteSize.BIG,
+                hairStyle = HairStyle.UNDERCUT,
+                outfit = Outfit.BODY_HARNESS,
+                footwear = Footwear.BOOT,
+                heightM = 1.73f,
+                skinMelanin = 0.19f,
+                ageYears = 25f,
+                headShapeIndex = 7,
+                face = AppearanceCatalogue.headShapes[7],
+                customHairHex = "C084FC",
+                customEyeHex = "E879F9",
+                hosieryStyle = 4,
+                tattoos = 6,
+                piercings = 3,
+                makeup = 4,
+                accentHex = "C084FC"
             )
         )
     )
