@@ -106,6 +106,37 @@ class GlbPreviewRoutingTest {
     }
 
     @Test
+    fun singleTextureAutoRiggedFileStaysInStudioWhileOfferingFilament() {
+        val summary = summarize(
+            """{"asset":{"version":"2.0","generator":"3D Mega Hub AutoRig 0.10.1"},
+               "skins":[{}],"animations":[{},{},{}],
+               "textures":[{"source":0}],
+               "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}]}"""
+        )
+        assertNotNull(summary)
+        assertFalse(GlbPreviewRouting.isAvatarForgeExport(summary))
+        assertTrue(GlbPreviewRouting.isAutoRigExport(summary))
+        assertFalse(GlbPreviewRouting.opensInAnimationPreview(summary))
+        assertTrue(GlbPreviewRouting.mayOfferAnimationPreview(summary))
+    }
+
+    @Test
+    fun multiTextureAutoRiggedFileOpensInFilamentViewer() {
+        val summary = summarize(
+            """{"asset":{"version":"2.0","generator":"3D Mega Hub AutoRig 0.10.1"},
+               "skins":[{}],"animations":[{},{},{}],
+               "textures":[{"source":0},{"source":1}],
+               "materials":[
+                 {"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},
+                 {"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}]}"""
+        )
+        assertNotNull(summary)
+        assertTrue(GlbPreviewRouting.isAutoRigExport(summary))
+        assertTrue(GlbPreviewRouting.opensInAnimationPreview(summary))
+        assertTrue(GlbPreviewRouting.mayOfferAnimationPreview(summary))
+    }
+
+    @Test
     fun foreignModelBuiltFromSeveralTexturedPartsOpensInTheGltfViewer() {
         // The shape of the owner's "Heather" reference: no skeleton, no clips, parts with their own textures.
         val summary = summarize(

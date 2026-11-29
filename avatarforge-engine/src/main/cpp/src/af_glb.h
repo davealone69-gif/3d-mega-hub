@@ -20,6 +20,7 @@
 #define AF_GLB_H
 
 #include "af_body.h"
+#include "af_glb_read.h"
 #include "af_mesh.h"
 #include "af_rig.h"
 #include "af_texture.h"
@@ -78,6 +79,21 @@ struct GlbResult {
 bool writeGlb(const Mesh& mesh, const UVLayout* layout, const Rig* rig, const TextureSet* textures,
               const BodyMetrics& metrics, const af_spec& spec, const GlbOptions& options,
               std::vector<uint8_t>* out, GlbResult* result);
+
+/**
+ * Writes an imported (and optionally auto-rigged) asset back out as a self-contained binary glTF
+ * 2.0 (.glb), preserving its original multi-submesh primitives, PBR materials and embedded RGBA8
+ * textures alongside the skeleton, skin weights and sampled animation clips.
+ */
+bool writeImportedGlb(const std::vector<af_vertex>& vertsRest,
+                      const std::vector<uint32_t>& indices,
+                      const std::vector<af_submesh>& submeshes,
+                      const std::vector<ImportedMaterial>& materials,
+                      const std::vector<ImportedTexture>& textures,
+                      const Rig* rig,
+                      const GlbOptions& options,
+                      std::vector<uint8_t>* out,
+                      GlbResult* result);
 
 } // namespace af
 #endif /* AF_GLB_H */

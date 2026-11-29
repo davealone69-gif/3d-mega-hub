@@ -80,6 +80,7 @@ int Rig::jointIndex(const char* name) const {
 
 bool Rig::build(const BodyField& field, const Mesh& mesh) {
     field_ = &field;
+    autoRigAlign_ = false;
     joints_.clear();
     buildSkeleton(field);
     if (joints_.empty()) return false;
@@ -214,6 +215,7 @@ bool Rig::restore(std::vector<Joint> joints, std::vector<Mat4> inverseBind, std:
     shapeCache_.clear();
     field_ = nullptr;
     radiusScale_ = 1.0f;
+    autoRigAlign_ = false;
     /* Rest-pose world positions, for the skeleton overlay and for joint introspection. */
     std::vector<Quat> rest(joints_.size());
     for (size_t i = 0; i < joints_.size(); ++i) rest[i] = joints_[i].restRotation;
@@ -1213,6 +1215,116 @@ int clipIndexForId(int afClipId) {
     const std::vector<Clip>& lib = builtinClips();
     for (size_t i = 0; i < lib.size(); ++i) if (lib[i].name == want) return static_cast<int>(i);
     return -1;
+}
+
+std::vector<Quat> computeAutoRigCanonicalAlignment(const Rig& rig) {
+    const int n = rig.jointCount();
+    std::vector<Quat> align(static_cast<size_t>(std::max(0, n)), Quat::identity());
+    if (n <= 0 || !rig.autoRigAlign()) return align;
+
+    const std::vector<Joint>& js = rig.joints();
+    auto setIf = [&](const std::string& name, const Quat& q) {
+        const int idx = rig.jointIndex(name.c_str());
+        if (idx >= 0) align[static_cast<size_t>(idx)] = q;
+    };
+
+    for (int s = 0; s < 2; ++s) {
+        const int side = (s == 0) ? 1 : -1;
+        const std::string sfx = (side > 0) ? "_L" : "_R";
+        const Vec3 dirCanonArm(static_cast<float>(side) * std::sin(radians(14.0f)),
+                               -std::cos(radians(14.0f)), 0.0f);
+        const Vec3 dirCanonLeg(static_cast<float>(side) * std::sin(radians(2.0f)),
+                               -std::cos(radians(2.0f)), 0.0f);
+
+        const int u1 = rig.jointIndex(("upperarm_01" + sfx).c_str());
+        const int f1 = rig.jointIndex(("forearm_01" + sfx).c_str());
+        const int hd = rig.jointIndex(("hand" + sfx).c_str());
+        if (u1 >= 0 && f1 >= 0) {
+            const Vec3 dUpper = js[static_cast<size_t>(f1)].worldPosition - js[static_cast<size_t>(u1)].worldPosition;
+            if (dUpper.length() > 1e-4f) {
+                const Quat qUpper = Quat::fromTo(dUpper, dirCanonArm);
+                setIf("upperarm_01" + sfx, qUpper);
+                setIf("upperarm_02" + sfx, qUpper);
+                setIf("upperarm_twist" + sfx, qUpper);
+
+                Quat qFore = qUpper;
+                if (hd >= 0) {
+                    const Vec3 dFore = js[static_cast<size_t>(hd)].worldPosition - js[static_cast<size_t>(f1)].worldPosition;
+                    if (dFore.length() > 1e-4f) qFore = Quat::fromTo(dFore, dirCanonArm);
+                }
+                setIf("forearm_01" + sfx, qFore);
+                setIf("forearm_02" + sfx, qFore);
+                setIf("forearm_twist" + sfx, qFore);
+                setIf("hand" + sfx, qFore);
+                setIf("thumb_00" + sfx, qFore);
+                for (int f = 0; f < 5; ++f) {
+                    for (int seg = 1; seg <= 3; ++seg) {
+                        const std::string fn = std::string(kFingerNames[f]) + "_0" +
+                                               std::to_string(seg) + sfx;
+                        setIf(fn, qFore);
+                    }
+                }
+            }
+        }
+
+        const int th = rig.jointIndex(("thigh" + sfx).c_str());
+        const int sh = rig.jointIndex(("shin" + sfx).c_str());
+        const int ft = rig.jointIndex(("foot" + sfx).c_str());
+        if (th >= 0 && sh >= 0) {
+            const Vec3 dThigh = js[static_cast<size_t>(sh)].worldPosition - js[static_cast<size_t>(th)].worldPosition;
+            if (dThigh.length() > 1e-4f) {
+                const Quat qThigh = Quat::fromTo(dThigh, dirCanonLeg);
+                setIf("thigh" + sfx, qThigh);
+                setIf("thigh_twist" + sfx, qThigh);
+            }
+        }
+        if (sh >= 0 && ft >= 0) {
+            const Vec3 dShin = js[static_cast<size_t>(ft)].worldPosition - js[static_cast<size_t>(sh)].worldPosition;
+            if (dShin.length() > 1e-4f) {
+                const Quat qShin = Quat::fromTo(dShin, Vec3(0.0f, -1.0f, 0.0f));
+                setIf("shin" + sfx, qShin);
+            }
+        }
+    }
+    return align;
+}
+
+void evaluateClipOnRig(const Rig& rig, const Clip& clip, float t,
+                       const std::vector<Quat>& align,
+                       std::vector<Quat>* outLocals,
+                       std::vector<Vec3>* outTranslations) {
+    const int n = rig.jointCount();
+    if (!outLocals || n <= 0) return;
+    outLocals->assign(static_cast<size_t>(n), Quat::identity());
+    if (outTranslations) outTranslations->assign(static_cast<size_t>(n), Vec3(0.0f, 0.0f, 0.0f));
+
+    const float motionScale = rig.motionScale();
+    for (const Track& tr : clip.tracks) {
+        const int j = rig.jointIndex(tr.jointName.c_str());
+        if (j < 0) continue;
+        (*outLocals)[static_cast<size_t>(j)] = tr.sample(t);
+        if (outTranslations) {
+            (*outTranslations)[static_cast<size_t>(j)] = tr.sampleTranslation(t) * motionScale;
+        }
+    }
+
+    if (!rig.autoRigAlign() || static_cast<int>(align.size()) != n) return;
+
+    const std::vector<Joint>& js = rig.joints();
+    std::vector<Quat> canonWorld(static_cast<size_t>(n), Quat::identity());
+    std::vector<Quat> desiredWorld(static_cast<size_t>(n), Quat::identity());
+    for (int i = 0; i < n; ++i) {
+        const int p = js[static_cast<size_t>(i)].parent;
+        const Quat cl = (*outLocals)[static_cast<size_t>(i)];
+        canonWorld[static_cast<size_t>(i)] =
+            (p >= 0) ? (canonWorld[static_cast<size_t>(p)] * cl).normalized() : cl.normalized();
+        desiredWorld[static_cast<size_t>(i)] =
+            (canonWorld[static_cast<size_t>(i)] * align[static_cast<size_t>(i)]).normalized();
+        (*outLocals)[static_cast<size_t>(i)] =
+            (p >= 0)
+                ? (desiredWorld[static_cast<size_t>(p)].conjugate() * desiredWorld[static_cast<size_t>(i)]).normalized()
+                : desiredWorld[static_cast<size_t>(i)];
+    }
 }
 
 } // namespace af

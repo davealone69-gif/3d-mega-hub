@@ -12,6 +12,7 @@ set(AF_KERNEL_FLAGS ${AF_OPT_FLAGS} -fno-math-errno -fno-finite-math-only -ffp-c
 add_library(afcore SHARED
     src/af_anatomy.cpp
     src/af_anim_player.cpp
+    src/af_autorig.cpp
     src/af_body.cpp
     src/render/af_avatar_lod.cpp
     src/af_engine.cpp
@@ -253,5 +254,19 @@ if(BUILD_TESTING AND NOT ANDROID)
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(af_host_render PRIVATE afcore)
+
+    add_executable(af_autorig_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/autorig_regression_test.cpp)
+    target_include_directories(af_autorig_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(af_autorig_test PRIVATE afcore)
+    add_test(NAME autorig_regression COMMAND af_autorig_test)
+
+    add_executable(af_autorig_cli
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/autorig_cli.cpp)
+    target_include_directories(af_autorig_cli PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(af_autorig_cli PRIVATE afcore)
 endif()
 

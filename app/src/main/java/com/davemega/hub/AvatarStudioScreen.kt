@@ -234,8 +234,16 @@ fun AvatarStudioScreen(
     var lastExportedMp4 by remember(avatarUri) { mutableStateOf<File?>(null) }
 
     var generationJob by remember { mutableStateOf<Job?>(null) }
+    var isAutoRigging by remember { mutableStateOf(false) }
+    var autoRigStatus by remember { mutableStateOf("") }
+    var autoPlayAfterRig by remember { mutableStateOf(false) }
     val generating = generationJob?.isActive == true
     val controlsEnabled = !generating && !isImporting && !mp4Exporting
+    val isDiagnosticActive = pixelDiagnosticPath != null && avatarUri?.path == pixelDiagnosticPath
+    val isStaticImportedMesh = importedFile != null &&
+        (fileSummary?.skinCount ?: 0) == 0 &&
+        liveJointCount == 0 &&
+        !isDiagnosticActive
     val palette = remember(appearance.accentHex) { CyberPalette.fromHex(appearance.accentHex) }
 
     val motionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -297,6 +305,51 @@ fun AvatarStudioScreen(
             context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
         }.onFailure { failure ->
             generationStatus = "Could not share ${file.name}: ${failure.message ?: failure.javaClass.simpleName}"
+        }
+    }
+
+    fun triggerAutoRigImported() {
+        val source = importedFile ?: return
+        if (!engineHealth.usable || !controlsEnabled) return
+        generationJob = scope.launch {
+            isAutoRigging = true
+            val startStatus = "Auto-rigging ${source.name} (71 joints + geodesic weights + 17 clips)…"
+            autoRigStatus = startStatus
+            generationStatus = startStatus
+            try {
+                pixelDiagnosticPath = null
+                val result = AvatarForgeEngine.autoRig(
+                    context = context,
+                    sourceGlb = source,
+                )
+                val summary = result.summaryLine()
+                autoRigStatus = summary
+                generationStatus = summary
+                autoPlayAfterRig = true
+                onGenerated(Uri.fromFile(result.file), result.file.name)
+            } catch (cancelled: CancellationException) {
+                autoRigStatus = "Auto-rigging cancelled."
+                generationStatus = "Auto-rigging cancelled."
+            } catch (failure: Exception) {
+                val msg = "Auto-rig failed: ${failure.message ?: failure.javaClass.simpleName}"
+                autoRigStatus = msg
+                generationStatus = msg
+            } finally {
+                isAutoRigging = false
+                generationJob = null
+            }
+        }
+    }
+
+    LaunchedEffect(avatarClips, animationCount, useFilamentAnimationPreview, autoPlayAfterRig) {
+        if (!autoPlayAfterRig) return@LaunchedEffect
+        if (!useFilamentAnimationPreview && avatarClips.isNotEmpty()) {
+            autoPlayAfterRig = false
+            playAvatarClip(avatarClips.first().index)
+        } else if (useFilamentAnimationPreview && animationCount > 0) {
+            autoPlayAfterRig = false
+            filamentPreviewView?.selectAnimation(0)
+            filamentPreviewView?.setAnimationPlaying(true)
         }
     }
 
@@ -619,6 +672,27 @@ fun AvatarStudioScreen(
                 }
             }
 
+            if (isLandscape && isStaticImportedMesh && !generating) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep)))
+                        .clickable(enabled = engineHealth.usable && controlsEnabled) {
+                            triggerAutoRigImported()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "\u26A1 AUTO-RIG HUMANOID (A/T-POSE)",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
             if (generating) {
                 Box(
                     modifier = Modifier
@@ -631,7 +705,12 @@ fun AvatarStudioScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.accent)
-                        Text("SYNTHESIZING 3D…", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (isAutoRigging) "AUTO-RIGGING 71 JOINTS…" else "SYNTHESIZING 3D…",
+                            color = palette.textPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -986,7 +1065,10 @@ fun AvatarStudioScreen(
                     onLaunchMotionPicker = { motionPicker.launch(arrayOf("*/*")) },
                     motionImportStatus = motionImportStatus,
                     controlsEnabled = controlsEnabled,
-                    importedFile = importedFile
+                    importedFile = importedFile,
+                    canAutoRig = importedFile != null && !GlbPreviewRouting.isAvatarForgeExport(fileSummary) && engineHealth.usable,
+                    isAutoRigging = isAutoRigging,
+                    onAutoRig = ::triggerAutoRigImported
                 )
             }
         }
@@ -1036,6 +1118,69 @@ fun AvatarStudioScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (isImporting) "Downloading GLB…" else "Download & Render URL")
+            }
+            if (importedFile != null && !GlbPreviewRouting.isAvatarForgeExport(fileSummary)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.bgCard)
+                        .border(1.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val skinTag = if ((fileSummary?.skinCount ?: 0) > 0 || liveJointCount > 0) {
+                        "Rigged (${maxOf(liveJointCount, 71)} joints · ${maxOf(fileSummary?.animationCount ?: 0, avatarClips.size)} clips)"
+                    } else {
+                        "Unrigged static mesh (0 joints — ready for A/T-pose auto-rigging)"
+                    }
+                    Text("ON-DEVICE HUMANOID AUTO-RIGGER", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(skinTag, color = palette.textMuted, fontSize = 10.5.sp)
+                    if (autoRigStatus.isNotBlank()) {
+                        Text(autoRigStatus, color = palette.accent, fontSize = 10.5.sp)
+                    }
+                    Button(
+                        onClick = ::triggerAutoRigImported,
+                        enabled = engineHealth.usable && controlsEnabled,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (isAutoRigging) "Auto-Rigging 71 Joints & 17 Clips…"
+                            else "\u26A1 Auto-Rig Humanoid (A/T-Pose \u2192 71 Joints + 17 Clips)"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    AvatarForgeEngine.saveGlbToDownloads(context, importedFile, importedFile.name)
+                                }.fold(
+                                    onSuccess = {
+                                        autoRigStatus = "Saved ${importedFile.name} to Downloads/3D Mega Hub/"
+                                    },
+                                    onFailure = { err ->
+                                        autoRigStatus = "Save failed: ${err.message ?: err.javaClass.simpleName}"
+                                    }
+                                )
+                            },
+                            enabled = controlsEnabled,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Save to Downloads", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { shareAppFile(importedFile, "model/gltf-binary", "Export Rigged GLB") },
+                            enabled = controlsEnabled,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Share .GLB", fontSize = 11.sp)
+                        }
+                    }
+                }
             }
             if (importedFile != null && GlbPreviewRouting.mayOfferAnimationPreview(fileSummary)) {
                 OutlinedButton(
@@ -1533,6 +1678,27 @@ fun AvatarStudioScreen(
                                 }
                             }
                         }
+                    } else if (isStaticImportedMesh && !generating) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Brush.horizontalGradient(listOf(palette.accent.copy(alpha = 0.28f), palette.accentDeep.copy(alpha = 0.34f))))
+                                .border(1.dp, palette.accent, RoundedCornerShape(12.dp))
+                                .clickable(enabled = engineHealth.usable && controlsEnabled) {
+                                    triggerAutoRigImported()
+                                }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "\u26A1 Static Mesh Detected · Tap to Auto-Rig (71 Joints + 17 Clips)",
+                                color = palette.textPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
                     }
 
                     when (topTab) {
@@ -1685,7 +1851,10 @@ private fun MotionAndVideoPanel(
     onLaunchMotionPicker: () -> Unit,
     motionImportStatus: String,
     controlsEnabled: Boolean,
-    importedFile: File?
+    importedFile: File?,
+    canAutoRig: Boolean = false,
+    isAutoRigging: Boolean = false,
+    onAutoRig: () -> Unit = {}
 ) {
     if (useFilamentAnimationPreview) {
         if (animationCount > 0) {
@@ -1732,6 +1901,18 @@ private fun MotionAndVideoPanel(
                 listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { speed ->
                     CreatorChip("${speed}x", animationSpeed == speed) { onSetFilamentSpeed(speed) }
                 }
+            }
+        } else if (canAutoRig) {
+            Text(
+                "Static multi-material humanoid mesh (0 embedded animations). Auto-rig on-device to bind 71 joints + 17 animations while keeping every texture.",
+                fontSize = 11.sp
+            )
+            Button(
+                onClick = onAutoRig,
+                enabled = controlsEnabled,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isAutoRigging) "Auto-Rigging 71 Joints…" else "\u26A1 Auto-Rig Humanoid (71 Joints + 17 Clips)")
             }
         }
         Row(
@@ -1828,10 +2009,21 @@ private fun MotionAndVideoPanel(
         Text(
             if (importedFile == null) {
                 "Tap CREATE / RENDER AVATAR first to unlock built-in 71-joint animations, ARKit expressions, and motion retargeting."
+            } else if (canAutoRig) {
+                "Static humanoid mesh detected (0 joints). Tap below to fit the 71-joint skeleton and bake all 17 animations offline."
             } else {
                 "No GLES skeletal animations on this model. Open the glTF viewer under IMPORT if it carries embedded clips."
             },
             fontSize = 11.sp
         )
+        if (importedFile != null && canAutoRig) {
+            Button(
+                onClick = onAutoRig,
+                enabled = controlsEnabled,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isAutoRigging) "Auto-Rigging 71 Joints…" else "\u26A1 Auto-Rig Humanoid (A/T-Pose \u2192 71 Joints + 17 Clips)")
+            }
+        }
     }
 }

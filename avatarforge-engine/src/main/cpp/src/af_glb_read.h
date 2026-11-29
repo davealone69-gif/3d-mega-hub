@@ -117,6 +117,7 @@ struct ImportedSkin {
     std::vector<int> joints;                 /* node indices */
     std::vector<Mat4> inverseBindMatrices;   /* parallel to joints; identity when absent */
     int skeletonRoot = -1;
+    bool autoRigAlign = false;
 };
 
 /* One animation channel: target node + path + keyframes. Values are stored as vec4 for

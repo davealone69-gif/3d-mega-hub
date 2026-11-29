@@ -19,6 +19,7 @@
 #include "../include/afcore.h"
 
 #include "af_anatomy.h"
+#include "af_autorig.h"
 #include "af_body.h"
 #include "af_field.h"
 #include "af_glb.h"
@@ -176,6 +177,8 @@ struct af_engine {
     /* Which joints each af_joint_mask covers: bit m of jointMasks[j] is set when joint j is in mask m. */
     std::vector<uint8_t> jointMasks;
     bool importedRig = false;              /* the rig was restored from a file, not built here */
+    std::vector<ImportedMaterial> importedMaterials;
+    std::vector<ImportedTexture> importedTextures;
     std::vector<Vec3> deformed;
     std::vector<uint8_t> glbBytes;
 
@@ -774,6 +777,9 @@ int32_t af_engine_build_geometry(af_engine* engine) {
         engine->peakFieldBytes = need;
         engine->mesh = std::move(built);
         engine->restMesh = engine->mesh;
+        engine->importedRig = false;
+        engine->importedMaterials.clear();
+        engine->importedTextures.clear();
         engine->tGeometry = nowMs() - t0;
         engine->geometryReady = true;
         engine->dirty = DIRTY_ALL & ~(DIRTY_METRICS | DIRTY_GEOMETRY);
@@ -933,6 +939,9 @@ int32_t af_engine_bake_animation(af_engine* engine) {
         const int jointCount = engine->rig.jointCount();
         const float hz = 30.0f;
         const float motionScale = engine->rig.motionScale();
+        const bool useAutoRigAlign = engine->rig.autoRigAlign();
+        const std::vector<Quat> align = useAutoRigAlign ? computeAutoRigCanonicalAlignment(engine->rig)
+                                                        : std::vector<Quat>{};
         engine->clipCache.assign(clips.size(), {});
         engine->clipOffsetCache.assign(clips.size(), {});
         engine->clipFrameCount.assign(clips.size(), 0);
@@ -951,24 +960,51 @@ int32_t af_engine_bake_animation(af_engine* engine) {
                 if (j >= 0) bound.emplace_back(j, &tr);
             }
             boundTotal += static_cast<int>(bound.size());
-            for (int f = 0; f < frames; ++f) {
-                const float t = clip.duration * static_cast<float>(f) / static_cast<float>(frames - 1);
-                for (int j = 0; j < jointCount; ++j) {
-                    cache[(static_cast<size_t>(f) * jointCount + j) * 4 + 3] = 1.0f;   /* identity */
+            if (useAutoRigAlign) {
+                std::vector<Quat> locals;
+                std::vector<Vec3> trans;
+                for (int f = 0; f < frames; ++f) {
+                    const float t = clip.duration * static_cast<float>(f) / static_cast<float>(frames - 1);
+                    evaluateClipOnRig(engine->rig, clip, t, align, &locals, &trans);
+                    for (int j = 0; j < jointCount; ++j) {
+                        Quat q = locals[static_cast<size_t>(j)];
+                        if (f > 0) {
+                            const float* prev = &cache[(static_cast<size_t>(f - 1) * jointCount + j) * 4];
+                            if (prev[0] * q.x + prev[1] * q.y + prev[2] * q.z + prev[3] * q.w < 0.0f) {
+                                q = q * -1.0f;
+                            }
+                        }
+                        float* dst = &cache[(static_cast<size_t>(f) * jointCount + j) * 4];
+                        dst[0] = q.x; dst[1] = q.y; dst[2] = q.z; dst[3] = q.w;
+                        const Vec3& tv = trans[static_cast<size_t>(j)];
+                        if (std::fabs(tv.x) > 1e-6f || std::fabs(tv.y) > 1e-6f || std::fabs(tv.z) > 1e-6f) {
+                            std::vector<float>& off = engine->clipOffsetCache[ci];
+                            if (off.empty()) off.assign(static_cast<size_t>(frames) * jointCount * 3, 0.0f);
+                            float* o = &off[(static_cast<size_t>(f) * jointCount + j) * 3];
+                            o[0] = tv.x; o[1] = tv.y; o[2] = tv.z;
+                        }
+                    }
                 }
-                for (const auto& bt : bound) {
-                    const Quat q = bt.second->sample(t);
-                    float* dst = &cache[(static_cast<size_t>(f) * jointCount + bt.first) * 4];
-                    dst[0] = q.x; dst[1] = q.y; dst[2] = q.z; dst[3] = q.w;
-                    /* A track may also move its joint (the jump lifts the root). The exporter has
-                       always written that as a translation channel; the engine's own playback
-                       ignored it, so the same clip jumped in a glTF viewer and stood still here. */
-                    const Vec3 tv = bt.second->sampleTranslation(t) * motionScale;
-                    if (std::fabs(tv.x) > 1e-6f || std::fabs(tv.y) > 1e-6f || std::fabs(tv.z) > 1e-6f) {
-                        std::vector<float>& off = engine->clipOffsetCache[ci];
-                        if (off.empty()) off.assign(static_cast<size_t>(frames) * jointCount * 3, 0.0f);
-                        float* o = &off[(static_cast<size_t>(f) * jointCount + bt.first) * 3];
-                        o[0] = tv.x; o[1] = tv.y; o[2] = tv.z;
+            } else {
+                for (int f = 0; f < frames; ++f) {
+                    const float t = clip.duration * static_cast<float>(f) / static_cast<float>(frames - 1);
+                    for (int j = 0; j < jointCount; ++j) {
+                        cache[(static_cast<size_t>(f) * jointCount + j) * 4 + 3] = 1.0f;   /* identity */
+                    }
+                    for (const auto& bt : bound) {
+                        const Quat q = bt.second->sample(t);
+                        float* dst = &cache[(static_cast<size_t>(f) * jointCount + bt.first) * 4];
+                        dst[0] = q.x; dst[1] = q.y; dst[2] = q.z; dst[3] = q.w;
+                        /* A track may also move its joint (the jump lifts the root). The exporter has
+                           always written that as a translation channel; the engine's own playback
+                           ignored it, so the same clip jumped in a glTF viewer and stood still here. */
+                        const Vec3 tv = bt.second->sampleTranslation(t) * motionScale;
+                        if (std::fabs(tv.x) > 1e-6f || std::fabs(tv.y) > 1e-6f || std::fabs(tv.z) > 1e-6f) {
+                            std::vector<float>& off = engine->clipOffsetCache[ci];
+                            if (off.empty()) off.assign(static_cast<size_t>(frames) * jointCount * 3, 0.0f);
+                            float* o = &off[(static_cast<size_t>(f) * jointCount + bt.first) * 3];
+                            o[0] = tv.x; o[1] = tv.y; o[2] = tv.z;
+                        }
                     }
                 }
             }
@@ -1749,11 +1785,30 @@ namespace {
 int32_t exportToVector(af_engine* e, std::vector<uint8_t>* out) {
     if (!e->geometryReady) return static_cast<int32_t>(AF_ERR_NOT_READY);
     GlbOptions go;
-    go.embedTextures = e->textures.width > 0;
+    go.embedTextures = (e->textures.width > 0) || !e->importedTextures.empty();
     go.includeMorphTargets = e->rig.jointCount() > 0;
     go.includeAnimations = !e->clipCache.empty();
     go.groundToZero = true;
     GlbResult res;
+    if (e->restMesh.positions.empty() && !e->vertsRest.empty()) {
+        if (!writeImportedGlb(e->vertsRest, e->indices, e->submeshes,
+                              e->importedMaterials, e->importedTextures,
+                              e->rig.jointCount() > 0 ? &e->rig : nullptr,
+                              go, out, &res)) {
+            e->lastError = "imported GLB export failed";
+            return static_cast<int32_t>(AF_ERR_INTERNAL);
+        }
+        e->tExport = res.millis;
+        char buf[512];
+        std::snprintf(buf, sizeof(buf),
+                      "exported imported GLB %.2f MB (json %.0f KB, bin %.2f MB), %d primitives, "
+                      "%d materials, %d images, %d joints, %d animations",
+                      res.byteSize / 1048576.0, res.jsonBytes / 1024.0, res.binBytes / 1048576.0,
+                      res.primitives, res.materials, res.images, res.joints, res.animations);
+        e->log(AF_LOG_INFO, buf);
+        updateStats(e);
+        return static_cast<int32_t>(AF_OK);
+    }
     /* Export the BIND pose: the current mesh may be posed, and a glTF skin is defined against the
        bind pose plus joint rotations. Sending a posed mesh with a rest skeleton would double the
        deformation. */
@@ -1966,6 +2021,7 @@ bool adoptImportedRig(af_engine* e, const GlbAsset& asset) {
     }
     Rig rig;
     if (!rig.restore(std::move(joints), skin.inverseBindMatrices, std::move(weights))) return false;
+    rig.setAutoRigAlign(skin.autoRigAlign);
 
     /* Is it this engine's rig? The clip library is bound by joint name, and EVERY joint the
        library moves has to be present. One shared name is not enough: a foreign skeleton that
@@ -2223,6 +2279,8 @@ int32_t importIntoEngine(af_engine* e, const uint8_t* bytes, size_t size) {
     e->indices.swap(indices);
     e->submeshes.swap(submeshes);
     e->materials.swap(materials);
+    e->importedMaterials = asset.materials;
+    e->importedTextures = asset.textures;
 
     /* The generated state that no longer describes this geometry. Cleared rather than left stale:
        a rig built for a different mesh would skin the new one with nonsense weights. */
@@ -2410,6 +2468,7 @@ int32_t importIntoEngine(af_engine* e, const uint8_t* bytes, size_t size) {
             }
         }
         if (anyTransformed) {
+            e->vertsRest = e->verts;
             for (auto& sm : e->submeshes) {
                 Vec3 mn(1e30f, 1e30f, 1e30f), mx(-1e30f, -1e30f, -1e30f);
                 const size_t ib = static_cast<size_t>(std::max(0, sm.index_offset));
@@ -2485,6 +2544,73 @@ int32_t af_engine_import_glb(af_engine* engine, const char* absolute_path) {
             return static_cast<int32_t>(AF_ERR_IO);
         }
         return importIntoEngine(engine, bytes.data(), bytes.size());
+    });
+}
+
+int32_t af_engine_autorig(af_engine* engine, af_autorig_report* out_report) {
+    return guard(engine, "autorig", [&]() {
+        if (!engine->geometryReady || engine->vertsRest.empty() || engine->indices.size() < 36) {
+            engine->lastError = "autorig: no imported or generated mesh is loaded";
+            return static_cast<int32_t>(AF_ERR_NOT_READY);
+        }
+        engine->stage = AF_STAGE_RIG;
+        engine->progress(AF_STAGE_RIG, 0.1f, "detecting humanoid landmarks & fitting 71-joint skeleton");
+        const float t0 = nowMs();
+
+        std::vector<af_vertex> newRest = engine->vertsRest;
+        std::vector<af_submesh> newSubmeshes = engine->submeshes;
+        Rig newRig;
+        af_autorig_report rep{};
+        std::string err;
+        if (!autoRigHumanoid(&newRest, engine->indices, &newSubmeshes, &newRig, &rep, &err)) {
+            engine->lastError = err.empty() ? "autorig: skeleton fitting failed" : err;
+            return static_cast<int32_t>(AF_ERR_UNSUPPORTED);
+        }
+
+        engine->vertsRest.swap(newRest);
+        engine->verts = engine->vertsRest;
+        engine->submeshes.swap(newSubmeshes);
+        /* Clear procedural restMesh so CPU skinning and GLB export use the imported vertex/material path. */
+        if (!engine->restMesh.positions.empty()) {
+            engine->mesh = Mesh();
+            engine->restMesh = Mesh();
+        }
+        engine->rig = std::move(newRig);
+        engine->importedRig = true;
+
+        const int n = engine->rig.jointCount();
+        engine->poseQuats.assign(static_cast<size_t>(n) * 4, 0.0f);
+        for (int j = 0; j < n; ++j) engine->poseQuats[static_cast<size_t>(j) * 4 + 3] = 1.0f;
+        engine->poseOffsets.assign(static_cast<size_t>(n) * 3, 0.0f);
+        engine->jointMatrices.assign(static_cast<size_t>(n) * 16, 0.0f);
+        {
+            std::vector<Quat> rest(static_cast<size_t>(n), Quat::identity());
+            const std::vector<Mat4> world = engine->rig.computeWorld(rest);
+            for (int j = 0; j < n; ++j) {
+                std::memcpy(&engine->jointMatrices[static_cast<size_t>(j) * 16],
+                            world[static_cast<size_t>(j)].m, 16 * sizeof(float));
+            }
+        }
+        rebuildJointInfo(engine);
+        engine->tRig = nowMs() - t0;
+
+        const int32_t animRc = af_engine_bake_animation(engine);
+        if (animRc != AF_OK) return animRc;
+
+        rep.animation_count = static_cast<int32_t>(engine->animations.size());
+        if (out_report) *out_report = rep;
+
+        engine->stage = AF_STAGE_DONE;
+        engine->dirty = 0;
+        updateStats(engine);
+        char msg[256];
+        std::snprintf(msg, sizeof(msg),
+                      "auto-rigged %s mesh: %d joints, %d animations, arm angles L=%.1f R=%.1f deg, scale %.3fx (%.0f ms)",
+                      rep.pose_label, rep.joint_count, rep.animation_count,
+                      rep.left_arm_angle_deg, rep.right_arm_angle_deg, rep.applied_scale, engine->tRig);
+        engine->log(AF_LOG_INFO, msg);
+        engine->progress(AF_STAGE_DONE, 1.0f, "humanoid auto-rig complete");
+        return static_cast<int32_t>(AF_OK);
     });
 }
 

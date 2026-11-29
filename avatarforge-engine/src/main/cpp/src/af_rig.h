@@ -101,6 +101,11 @@ public:
     const FaceRig& faceRig() const { return faceRig_; }
     void setFaceRig(FaceRig rig) { faceRig_ = std::move(rig); }
 
+    /** True when the rig was auto-fitted to an arbitrary A-pose / T-pose imported mesh whose limb
+        bind angles differ from the clip library's 14-degree hanging-arm / 2-degree leg frame. */
+    bool autoRigAlign() const { return autoRigAlign_; }
+    void setAutoRigAlign(bool v) { autoRigAlign_ = v; }
+
 private:
     void buildSkeleton(const BodyField& field);
     void computeWeights(const BodyField& field, const Mesh& mesh);
@@ -113,6 +118,7 @@ private:
     mutable std::vector<std::vector<Vec3>> shapeCache_;
     FaceRig faceRig_;
     float radiusScale_ = 1.0f;
+    bool autoRigAlign_ = false;
     const BodyField* field_ = nullptr;
 };
 
@@ -150,6 +156,18 @@ int clipIndexForId(int afClipId);           /* af_clip -> library index, -1 if n
     The ABI enum, this table and the clip library are cross-checked by the test harness so the
     three cannot drift apart. */
 const char* clipNameForId(int afClipId);
+
+/** Per-joint world alignment rotations mapping an auto-rigged mesh's bind limb axes onto the
+    canonical 14-degree arm / 2-degree leg frame expected by `builtinClips()`. Returns identity
+    for every joint when `!rig.autoRigAlign()`. */
+std::vector<Quat> computeAutoRigCanonicalAlignment(const Rig& rig);
+
+/** Evaluates `clip` at `t` onto `rig`, compensating for arbitrary A-pose / T-pose limb bind
+    angles when `rig.autoRigAlign()` is true. */
+void evaluateClipOnRig(const Rig& rig, const Clip& clip, float t,
+                       const std::vector<Quat>& align,
+                       std::vector<Quat>* outLocals,
+                       std::vector<Vec3>* outTranslations);
 
 } // namespace af
 #endif /* AF_RIG_H */

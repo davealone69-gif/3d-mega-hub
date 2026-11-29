@@ -1416,6 +1416,7 @@ int importGlbImpl(const uint8_t* data, size_t size, GlbAsset* out, std::string* 
             skin.joints.push_back(static_cast<int>(idx));
         }
         skin.skeletonRoot = s.find("skeleton") ? s["skeleton"].asInt(-1) : -1;
+        skin.autoRigAlign = s["extras"]["autoRigAlign"].asBool(false);
         skin.inverseBindMatrices.resize(skin.joints.size(), Mat4::identity());
         if (s.find("inverseBindMatrices")) {
             std::vector<float> mats;

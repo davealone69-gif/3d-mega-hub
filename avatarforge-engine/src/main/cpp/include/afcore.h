@@ -421,6 +421,27 @@ void    af_arena_free(void* ptr);
 int32_t af_engine_import_glb(af_engine* engine, const char* absolute_path);
 int32_t af_engine_import_glb_from_memory(af_engine* engine, const uint8_t* bytes, size_t size);
 
+/* ------------------------------------------------------------------ humanoid auto-rig ---- */
+typedef struct af_autorig_report {
+    int32_t joint_count;            /* 71 when rigged                                        */
+    int32_t animation_count;        /* playable built-in clips bound to the new skeleton     */
+    float   detected_height_m;      /* raw vertical bounding span prior to metric scaling    */
+    float   applied_scale;          /* uniform scale applied when normalising unit/cm meshes */
+    float   left_arm_angle_deg;     /* detected bind abduction from -Y (~30-55 A, ~80-95 T)  */
+    float   right_arm_angle_deg;
+    int32_t flipped_facing_z;       /* 1 when rotated 180 deg around Y from +Z to -Z         */
+    int32_t converted_z_up;         /* 1 when rotated from +Z-up to +Y-up                    */
+    char    pose_label[32];         /* "A-pose", "T-pose", or "Relaxed"                      */
+} af_autorig_report;
+
+/* Automatically rigs a static (or foreign-rigged) humanoid mesh currently loaded in `engine`
+   via `af_engine_import_glb*`: normalises orientation/grounding/scale, fits the canonical
+   71-joint AvatarForge skeleton to the mesh's A-pose or T-pose silhouette, computes welded-
+   surface geodesic + capsule top-4 LBS skin weights, and bakes the built-in animation library
+   so the model can immediately play animations, retarget external motion GLBs, and export as a
+   self-contained rigged .glb via `af_engine_export_glb*`. `out_report` may be NULL. */
+int32_t af_engine_autorig(af_engine* engine, af_autorig_report* out_report);
+
 /* ------------------------------------------------------------------ skeletal animation -- */
 /*
  * Playback data of the model the engine currently holds, whichever way it got there:

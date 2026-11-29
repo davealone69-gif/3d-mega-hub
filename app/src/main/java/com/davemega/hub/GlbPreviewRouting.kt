@@ -138,9 +138,13 @@ object GlbPreviewRouting {
         )
     }
 
-    /** True when the engine in this app wrote the file (its exporter stamps the generator). */
+    /** True when the engine in this app wrote a procedural avatar (its exporter stamps the generator). */
     fun isAvatarForgeExport(summary: Summary?): Boolean =
         summary?.generator?.startsWith("AvatarForge", ignoreCase = true) == true
+
+    /** True when the on-device humanoid auto-rigger wrote the rigged GLB (0 morph targets, 17 clips). */
+    fun isAutoRigExport(summary: Summary?): Boolean =
+        summary?.generator?.startsWith("3D Mega Hub AutoRig", ignoreCase = true) == true
 
     /**
      * Why the Filament gltfio preview must not be given this file, in words for the user; null
@@ -171,7 +175,7 @@ object GlbPreviewRouting {
     /** True: open in the Filament gltfio preview, which plays the file's clips and draws all its materials. */
     fun opensInAnimationPreview(summary: Summary?): Boolean =
         summary != null && animationPreviewRefusal(summary) == null &&
-            (summary.animationCount > 0 || needsGltfViewer(summary))
+            (needsGltfViewer(summary) || (summary.animationCount > 0 && !isAutoRigExport(summary)))
 
     /** True: the user may be offered the animation preview for this file by hand. */
     fun mayOfferAnimationPreview(summary: Summary?): Boolean =
