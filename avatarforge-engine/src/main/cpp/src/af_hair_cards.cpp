@@ -63,20 +63,27 @@ Vec3 pushClearOfBody(const BodyField& field, Vec3 p, float clearance) {
     return p;
 }
 
-/** Projects a scalp anchor onto the outer hair/skull surface so roots nest cleanly into the cap. */
+/** Projects a scalp anchor onto the outer cranium surface so roots nest cleanly into the cap
+    without ever latching onto the lateral ear pinna. */
 Vec3 anchorOnScalp(const BodyField& field, const Vec3& headCenter, const Vec3& dir, float lift) {
     const BodyMetrics& m = field.metrics();
     const float headH = m.y.crownY - m.y.chinY;
-    const Vec3 radii(m.head.rx * 1.02f, headH * 0.50f, m.head.rz * 1.02f);
+    const Vec3 radii(m.head.rx * 0.99f, headH * 0.48f, m.head.rz * 0.99f);
     Vec3 p(headCenter.x + dir.x * radii.x,
            headCenter.y + dir.y * radii.y,
            headCenter.z + dir.z * radii.z);
-    /* Refine onto the actual head SDF + lift. */
+    /* Clamp low lateral anchors above the ear helix so short/buzz cards never perch on the ear. */
+    const float earTopY = field.earCentre_[0].y + m.earLength * 0.56f;
+    if (p.y < earTopY && std::fabs(p.z - field.earCentre_[0].z) < m.head.rz * 0.45f) {
+        p.x = clampf(p.x, -m.head.rx * 0.98f, m.head.rx * 0.98f);
+    }
+    /* Refine onto the actual head SDF + lift, capped radially so ears cannot push roots outward. */
     for (int iter = 0; iter < 3; ++iter) {
         const float d = field.head(p);
         const Vec3 n = collisionNormal(field, p);
         p += n * (lift - d);
     }
+    p.x = clampf(p.x, -(m.head.rx * 1.04f + lift), m.head.rx * 1.04f + lift);
     return p;
 }
 
@@ -352,64 +359,55 @@ HairCardReport appendProceduralHairCards(const BodyField& field, float floorShif
 
     auto nextVariant = [&]() -> int {
         cardSeed = cardSeed * 1664525u + 1013904223u;
-        return static_cast<int>((cardSeed >> 24) % static_cast<uint32_t>(kHairCardVariants));
+        return static_cast<int>((cardSeed >> 24) % 3u);
     };
 
     switch (style) {
-        case 1: { /* BUZZ: directional short cropped crown/temple cards */
-            const int rings = 3;
-            for (int r = 0; r < rings; ++r) {
-                const float elev = lerpf(0.75f, 0.28f, static_cast<float>(r) / static_cast<float>(rings - 1));
-                const int count = 10 + r * 4;
-                for (int i = 0; i < count; ++i) {
-                    const uint32_t h = static_cast<uint32_t>(r * 131 + i * 17 + 3);
-                    const float az = -kPi * 0.85f + (static_cast<float>(i) + 0.5f) / static_cast<float>(count) * (kPi * 1.70f);
-                    const Vec3 dir(std::sin(az) * std::cos(elev),
-                                   std::sin(elev),
-                                   std::cos(az) * std::cos(elev));
-                    RibbonParams rp{};
-                    rp.rootWidth = m.head.rx * 0.24f;
-                    rp.midWidth = m.head.rx * 0.26f;
-                    rp.tipWidth = m.head.rx * 0.08f;
-                    rp.thickness = 0.0012f;
-                    rp.archHeight = 0.0018f;
-                    rp.variant = nextVariant();
-                    buildDrapedCard(field, headCenter, dir, headH * (0.14f + 0.03f * hash01(h)),
-                                    0.0045f + 0.0015f * static_cast<float>(r),
-                                    0.25f, std::sin(az) * 0.15f, 0.02f, 0.5f, hash01(h + 9) * kTwoPi,
-                                    4, rp, floorShiftY, mesh, &report);
-                }
+        case 1: { /* BUZZ: subtle crown micro-cards sitting flush with the top of the scalp */
+            const int count = 14;
+            for (int i = 0; i < count; ++i) {
+                const uint32_t h = static_cast<uint32_t>(i * 31 + 7);
+                const float az = -kPi * 0.55f + (static_cast<float>(i) + 0.5f) / static_cast<float>(count) * (kPi * 1.10f);
+                const float elev = 0.82f;
+                const Vec3 dir(std::sin(az) * std::cos(elev), std::sin(elev), std::cos(az) * std::cos(elev));
+                RibbonParams rp{};
+                rp.rootWidth = m.head.rx * 0.22f;
+                rp.midWidth = m.head.rx * 0.24f;
+                rp.tipWidth = m.head.rx * 0.08f;
+                rp.thickness = 0.0010f;
+                rp.archHeight = 0.0014f;
+                rp.variant = nextVariant();
+                buildDrapedCard(field, headCenter, dir, headH * (0.11f + 0.02f * hash01(h)),
+                                0.0035f, 0.22f, 0.0f, 0.01f, 0.5f, hash01(h + 9) * kTwoPi,
+                                4, rp, floorShiftY, mesh, &report);
             }
             break;
         }
 
-        case 2: { /* SHORT: layered textured crown + side-swept fringe + tapered nape */
-            const int tiers = 3;
+        case 2: { /* SHORT: top-crown & swept-fringe texture cards flush with the short hair cap */
+            const int tiers = 2;
             for (int tier = 0; tier < tiers; ++tier) {
-                const float elev = lerpf(0.78f, 0.18f, static_cast<float>(tier) / static_cast<float>(tiers - 1));
-                const int count = 12 + tier * 5;
+                const float elev = (tier == 0) ? 0.88f : 0.72f;
+                const int count = 10 + tier * 2;
                 for (int i = 0; i < count; ++i) {
                     const uint32_t h = static_cast<uint32_t>(tier * 211 + i * 29 + 11);
                     const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
-                    /* Full wrap around back and temples, leaving face open below brow. */
-                    const float az = -kPi * 0.78f + u * (kPi * 1.56f);
+                    const float az = -kPi * 0.46f + u * (kPi * 0.92f);
                     const Vec3 dir(std::sin(az) * std::cos(elev),
                                    std::sin(elev),
                                    std::cos(az) * std::cos(elev));
-                    const bool isFrontSide = std::fabs(az) > kPi * 0.52f;
-                    const float len = headH * (isFrontSide ? 0.30f : 0.36f) * (0.85f + 0.30f * hash01(h));
+                    const float len = headH * 0.20f * (0.90f + 0.16f * hash01(h));
                     RibbonParams rp{};
-                    rp.rootWidth = m.head.rx * 0.28f;
-                    rp.midWidth = m.head.rx * 0.32f;
-                    rp.tipWidth = m.head.rx * 0.06f;
-                    rp.thickness = 0.0016f;
-                    rp.archHeight = 0.0028f;
+                    rp.rootWidth = m.head.rx * 0.26f;
+                    rp.midWidth = m.head.rx * 0.28f;
+                    rp.tipWidth = m.head.rx * 0.07f;
+                    rp.thickness = 0.0012f;
+                    rp.archHeight = 0.0016f;
                     rp.variant = nextVariant();
                     buildDrapedCard(field, headCenter, dir, len,
-                                    0.007f + 0.003f * static_cast<float>(tier),
-                                    0.32f, std::sin(az) * 0.28f + 0.08f * hashSigned(h + 3),
-                                    0.08f, 1.0f, hash01(h + 7) * kTwoPi,
-                                    6, rp, floorShiftY, mesh, &report);
+                                    0.0095f + 0.0015f * static_cast<float>(tier),
+                                    0.36f, 0.0f, 0.015f, 0.8f, hash01(h + 7) * kTwoPi,
+                                    5, rp, floorShiftY, mesh, &report);
                 }
             }
             break;
@@ -697,8 +695,215 @@ HairCardReport appendProceduralHairCards(const BodyField& field, float floorShif
             break;
         }
 
+        case 10:   /* BOB: sleek chin/jaw-length rounded bob with inward-curled tips */
+        case 11: { /* BANGS: shoulder-length layered locks + structured forehead fringe */
+            const bool withBangs = (style == 11);
+            const float baseLen = withBangs ? headH * 0.92f : headH * 0.58f;
+            for (int layer = 0; layer < 2; ++layer) {
+                const float elev = (layer == 0) ? 0.30f : 0.68f;
+                const int count = (layer == 0) ? 18 : 16;
+                const float lift = 0.007f + 0.005f * static_cast<float>(layer);
+                for (int i = 0; i < count; ++i) {
+                    const uint32_t h = static_cast<uint32_t>(layer * 271 + i * 47 + 91);
+                    const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+                    const float az = -kPi * 0.74f + u * (kPi * 1.48f);
+                    const float azJ = az + 0.035f * hashSigned(h);
+                    const Vec3 dir(std::sin(azJ) * std::cos(elev), std::sin(elev), std::cos(azJ) * std::cos(elev));
+                    const float frontFactor = smoothstepf(0.45f * kPi, 0.75f * kPi, std::fabs(azJ));
+                    const float len = baseLen * lerpf(0.94f, 0.86f, frontFactor) * (0.92f + 0.14f * hash01(h + 2));
+                    RibbonParams rp{};
+                    rp.rootWidth = m.head.rx * 0.27f;
+                    rp.midWidth  = m.head.rx * 0.34f;
+                    rp.tipWidth  = m.head.rx * (withBangs ? 0.07f : 0.14f);
+                    rp.thickness = 0.0016f;
+                    rp.archHeight = 0.0030f;
+                    rp.variant = nextVariant();
+                    buildDrapedCard(field, headCenter, dir, len, lift,
+                                    lerpf(0.28f, 0.08f, frontFactor), std::sin(azJ) * 0.18f,
+                                    withBangs ? 0.07f : 0.04f, 0.85f, hash01(h + 9) * kTwoPi,
+                                    7, rp, floorShiftY, mesh, &report);
+                }
+            }
+            if (withBangs) {
+                /* Forehead fringe curtain (-Z anterior, staying cleanly above browY). */
+                constexpr int kFringe = 9;
+                for (int i = 0; i < kFringe; ++i) {
+                    const uint32_t h = static_cast<uint32_t>(i * 73 + 503);
+                    const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(kFringe);
+                    const float az = kPi + (u - 0.5f) * (kPi * 0.52f);
+                    const Vec3 dir(std::sin(az) * std::cos(0.62f), std::sin(0.62f), std::cos(az) * std::cos(0.62f));
+                    const float len = headH * 0.30f * (0.90f + 0.16f * hash01(h + 1));
+                    RibbonParams rp{};
+                    rp.rootWidth = m.head.rx * 0.20f;
+                    rp.midWidth  = m.head.rx * 0.24f;
+                    rp.tipWidth  = m.head.rx * 0.06f;
+                    rp.thickness = 0.0014f;
+                    rp.archHeight = 0.0024f;
+                    rp.variant = nextVariant();
+                    buildDrapedCard(field, headCenter, dir, len, 0.006f, -0.18f,
+                                    (u - 0.5f) * 0.12f, 0.03f, 0.8f, hash01(h + 5) * kTwoPi,
+                                    5, rp, floorShiftY, mesh, &report);
+                }
+            }
+            break;
+        }
+
+        case 12: { /* CURLY: voluminous multi-tier spiral ringlets */
+            for (int layer = 0; layer < 3; ++layer) {
+                const float elev = (layer == 0) ? 0.20f : ((layer == 1) ? 0.54f : 0.82f);
+                const int count = (layer == 0) ? 18 : ((layer == 1) ? 20 : 16);
+                const float lift = 0.011f + 0.007f * static_cast<float>(layer);
+                for (int i = 0; i < count; ++i) {
+                    const uint32_t h = static_cast<uint32_t>(layer * 331 + i * 59 + 137);
+                    const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+                    const float az = -kPi * 0.76f + u * (kPi * 1.52f) + 0.05f * hashSigned(h);
+                    const Vec3 dir(std::sin(az) * std::cos(elev), std::sin(elev), std::cos(az) * std::cos(elev));
+                    const float frontFactor = smoothstepf(0.45f * kPi, 0.76f * kPi, std::fabs(az));
+                    const float len = headH * 1.15f * lerpf(1.0f, 0.72f, frontFactor) * (0.85f + 0.28f * hash01(h + 3));
+                    RibbonParams rp{};
+                    rp.rootWidth = m.head.rx * 0.24f;
+                    rp.midWidth  = m.head.rx * 0.32f;
+                    rp.tipWidth  = m.head.rx * 0.08f;
+                    rp.thickness = 0.0020f;
+                    rp.archHeight = 0.0042f;
+                    rp.variant = nextVariant();
+                    buildDrapedCard(field, headCenter, dir, len, lift,
+                                    lerpf(0.34f, 0.14f, frontFactor), std::sin(az) * 0.30f,
+                                    0.28f + 0.08f * hash01(h + 5), 2.85f + 0.55f * hash01(h + 7),
+                                    hash01(h + 11) * kTwoPi, 10, rp, floorShiftY, mesh, &report);
+                }
+            }
+            break;
+        }
+
+        case 13: { /* BOX_BRAIDS: distinct thick arched braid cords draping past shoulders */
+            for (int layer = 0; layer < 2; ++layer) {
+                const float elev = (layer == 0) ? 0.28f : 0.68f;
+                const int count = (layer == 0) ? 20 : 18;
+                const float lift = 0.008f + 0.005f * static_cast<float>(layer);
+                for (int i = 0; i < count; ++i) {
+                    const uint32_t h = static_cast<uint32_t>(layer * 389 + i * 67 + 211);
+                    const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+                    const float az = -kPi * 0.72f + u * (kPi * 1.44f) + 0.025f * hashSigned(h);
+                    const Vec3 dir(std::sin(az) * std::cos(elev), std::sin(elev), std::cos(az) * std::cos(elev));
+                    const float frontFactor = smoothstepf(0.45f * kPi, 0.74f * kPi, std::fabs(az));
+                    const float len = headH * 2.05f * lerpf(1.0f, 0.78f, frontFactor) * (0.92f + 0.14f * hash01(h + 2));
+                    RibbonParams rp{};
+                    rp.rootWidth = m.head.rx * 0.13f;
+                    rp.midWidth  = m.head.rx * 0.13f;
+                    rp.tipWidth  = m.head.rx * 0.045f;
+                    rp.thickness = 0.0032f;
+                    rp.archHeight = 0.0038f;
+                    rp.variant = nextVariant();
+                    buildDrapedCard(field, headCenter, dir, len, lift,
+                                    lerpf(0.36f, 0.14f, frontFactor), std::sin(az) * 0.22f,
+                                    0.05f, 3.6f, hash01(h + 13) * kTwoPi,
+                                    10, rp, floorShiftY, mesh, &report);
+                }
+            }
+            break;
+        }
+
+        case 14: { /* UNDERCUT: shaved -X temple fade + dramatic side-swept crown & +X punk locks */
+            /* Layered asymmetric crown & side-swept bang locks sweeping from the left part
+               across the crown and cascading down the +X cheek & jaw (shaved -X side stays flush). */
+            for (int layer = 0; layer < 3; ++layer) {
+                const float elev = (layer == 0) ? 0.38f : ((layer == 1) ? 0.64f : 0.84f);
+                const int count = (layer == 0) ? 10 : ((layer == 1) ? 12 : 10);
+                const float lift = 0.006f + 0.0045f * static_cast<float>(layer);
+                for (int i = 0; i < count; ++i) {
+                    const uint32_t h = static_cast<uint32_t>(layer * 277 + i * 59 + 1409);
+                    const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+                    /* Root span: from crown part (-0.08*pi) around back & across to right front (+0.78*pi). */
+                    const float az = -kPi * 0.08f + u * (kPi * 0.86f) + 0.025f * hashSigned(h);
+                    const Vec3 dir(std::sin(az) * std::cos(elev),
+                                   std::sin(elev),
+                                   std::cos(az) * std::cos(elev));
+                    const float frontRight = smoothstepf(0.35f * kPi, 0.78f * kPi, az);
+                    const float len = headH * lerpf(0.72f, 1.04f, frontRight) * (0.90f + 0.20f * hash01(h + 5));
+                    RibbonParams rp{};
+                    rp.rootWidth = m.head.rx * 0.27f;
+                    rp.midWidth  = m.head.rx * 0.34f;
+                    rp.tipWidth  = m.head.rx * 0.048f;
+                    rp.thickness = 0.0018f;
+                    rp.archHeight = 0.0034f;
+                    rp.variant = (layer == 2 && frontRight > 0.5f) ? 3 : nextVariant();
+                    const float sideSweep = lerpf(0.28f, 0.56f, frontRight);
+                    const float backBias = lerpf(0.34f, -0.12f, frontRight);
+                    buildDrapedCard(field, headCenter, dir, len, lift, backBias, sideSweep,
+                                    0.07f, 1.15f, hash01(h + 11) * kTwoPi,
+                                    9, rp, floorShiftY, mesh, &report);
+                }
+            }
+            break;
+        }
+
         default:
             break;
+    }
+
+    /* Temple & lateral-hairline framing locks (variant 3 feathered multi-strand sheet):
+       emerges from inside the lateral hairline (|phi| in [24..58] deg) and drapes naturally down
+       past the temples/cheekbones to frame the face without placing crisscross strips on the
+       center of the forehead. */
+    if (style >= 3 && style != 8) {
+        const float browY = field.browRidge_.y;
+        for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+            if (style == 14 && sideIdx == 1) continue; /* keep shaved -X temple clean on Undercut */
+            const float signX = (sideIdx == 0) ? 1.0f : -1.0f;
+            const int perSide = 6;
+            for (int i = 0; i < perSide; ++i) {
+                const uint32_t h = static_cast<uint32_t>(sideIdx * 191 + i * 97 + style * 313 + 53);
+                const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(perSide);
+                const float absPhi = lerpf(26.0f, 58.0f, u) + 1.5f * hashSigned(h);
+                const float phiDeg = signX * absPhi;
+                const float lineY = browY + headH * lerpf(0.215f, 0.115f, clampf((absPhi - 22.0f) / 36.0f, 0.0f, 1.0f));
+                const float az = kPi - radians(phiDeg);
+                Vec3 rootGuess(std::sin(az) * m.head.rx * 0.98f,
+                               lineY + headH * 0.045f,
+                               m.head.centreZ + std::cos(az) * m.head.rz * 0.98f);
+                for (int it = 0; it < 3; ++it) {
+                    const float d = field.head(rootGuess);
+                    const Vec3 n = collisionNormal(field, rootGuess);
+                    rootGuess += n * (0.0022f - d);
+                }
+
+                const float templeFactor = clampf((absPhi - 24.0f) / 34.0f, 0.0f, 1.0f);
+                const float wispLen = headH * lerpf(0.24f, 0.44f, templeFactor) * (0.90f + 0.18f * hash01(h + 5));
+                const int segs = 6;
+                std::vector<Vec3> spine;
+                std::vector<Vec3> outs;
+                spine.reserve(static_cast<size_t>(segs + 1));
+                outs.reserve(static_cast<size_t>(segs + 1));
+
+                Vec3 cur = rootGuess;
+                Vec3 sweepDir(signX * lerpf(0.34f, 0.16f, templeFactor),
+                              -1.0f,
+                              lerpf(0.08f, 0.24f, templeFactor));
+                sweepDir = sweepDir.normalizedOr(Vec3(0.0f, -1.0f, 0.0f));
+                for (int s = 0; s <= segs; ++s) {
+                    if (s > 0) {
+                        const float frac = static_cast<float>(s) / static_cast<float>(segs);
+                        Vec3 n = collisionNormal(field, cur);
+                        Vec3 tang = (sweepDir - n * sweepDir.dot(n) * 0.85f).normalizedOr(sweepDir);
+                        cur = cur + tang * (wispLen / static_cast<float>(segs));
+                        const float clear = 0.0020f + 0.0018f * frac;
+                        cur = pushClearOfBody(field, cur, clear);
+                    }
+                    spine.push_back(cur);
+                    outs.push_back(collisionNormal(field, cur));
+                }
+
+                RibbonParams rp{};
+                rp.rootWidth = m.head.rx * 0.11f;
+                rp.midWidth  = m.head.rx * 0.12f;
+                rp.tipWidth  = m.head.rx * 0.024f;
+                rp.thickness = 0.0011f;
+                rp.archHeight = 0.0016f;
+                rp.variant = 3;
+                appendWatertightRibbon(mesh, spine, outs, rp, floorShiftY, &report);
+            }
+        }
     }
 
     return report;
@@ -805,34 +1010,52 @@ HairCardReport appendProceduralFacialHairCards(const BodyField& field, float flo
             ++report.browCardCount;
         }
 
-        /* ---- 2. 3D Curved Upper Eyelash Fan (5 overlapping lash clusters per eye) ---------
-           Rooted snugly along the upper palpebral margin (matching af_rig.cpp lidUpper anchor
-           so eyeBlink* and eyeWide* blendshapes carry the eyelashes naturally over the globe). */
-        constexpr int kUpperLashCards = 5;
+        /* ---- 2. 3D Curved Upper Eyelash Fan (8 overlapping clusters per eye rooted on the true palpebral margin) ---- */
+        constexpr int kUpperLashCards = 8;
         constexpr int kLashSegs = 4;
+        const float slant = radians((feminine ? 6.0f : 3.0f) + 5.0f * m.face[AF_FACE_EYE_TILT]) * sx;
+        const float cosSl = std::cos(slant), sinSl = std::sin(slant);
         for (int l = 0; l < kUpperLashCards; ++l) {
-            const float u = lerpf(0.14f, 0.92f, static_cast<float>(l) / static_cast<float>(kUpperLashCards - 1));
+            const float u = lerpf(0.10f, 0.92f, static_cast<float>(l) / static_cast<float>(kUpperLashCards - 1));
+            const float lx = lerpf(-r * 0.92f, r * 0.98f, u) * sx;
+            const float nu = clampf(lx / (r * 1.14f), -0.98f, 0.98f);
+            const float ly = r * 0.43f * (1.0f + 0.30f * m.face[AF_FACE_EYE_OPENNESS]) * (1.0f - nu * nu);
+            const float wx = lx * cosSl - ly * sinSl;
+            const float wy = lx * sinSl + ly * cosSl;
             const float archSin = std::sin(kPi * u);
-            /* Upper lid margin coordinates matching af_rig.cpp's lidUpperL/R anchor frame. */
             Vec3 root(
-                eye.x + sx * lerpf(-r * 0.82f, r * 0.92f, u),
-                eye.y + r * (0.44f + 0.24f * archSin),
-                eye.z - r * (1.04f + 0.16f * archSin)
+                eye.x + sx * r * 0.04f + wx,
+                eye.y - r * 0.08f + wy,
+                eye.z - r * (1.20f + 0.08f * archSin)
             );
-            /* Ensure root sits just outside the corneal dome so lashes never poke inside the eye. */
+            /* Seat the lash root right on the anterior outer eyelid skin surface so all 8 lash
+               clusters emerge evenly from inner to outer canthus without burying inside the lid. */
+            {
+                float zFront = eye.z - r * 1.52f;
+                float zBack  = root.z;
+                for (int it = 0; it < 10; ++it) {
+                    const float zMid = 0.5f * (zFront + zBack);
+                    if (field.head(Vec3(root.x, root.y, zMid)) > 0.0f) {
+                        zFront = zMid;
+                    } else {
+                        zBack = zMid;
+                    }
+                }
+                root.z = zBack - 0.0002f;
+            }
             const Vec3 fromEye = root - eye;
-            const float minEyeClear = r * 1.14f;
-            const float eyeDist = fromEye.length();
+            const Vec3 fromEyeScaled(fromEye.x, fromEye.y, fromEye.z * 0.92f);
+            const float minEyeClear = r * 1.06f;
+            const float eyeDist = fromEyeScaled.length();
             if (eyeDist < minEyeClear && eyeDist > 1e-5f) {
                 root = eye + fromEye * (minEyeClear / eyeDist);
             }
 
             /* Lashes lengthen gracefully toward the outer third (cat-eye taper on female). */
-            const float lenProfile = lerpf(0.72f, feminine ? 1.18f : 0.96f, u);
-            const float lashLen = r * (feminine ? 0.62f : 0.44f) * lenProfile;
-            /* Fan outward laterally away from the nose and curl upward toward the tips. */
-            const Vec3 fanDir = Vec3(sx * lerpf(-0.12f, 0.48f, u), 0.18f, -1.0f).normalizedOr(Vec3(0, 0, -1));
-            const Vec3 curlUp = Vec3(sx * 0.12f * u, 1.0f, 0.12f).normalizedOr(Vec3(0, 1, 0));
+            const float lenProfile = lerpf(0.68f, feminine ? 1.12f : 0.88f, u);
+            const float lashLen = r * (feminine ? 0.44f : 0.30f) * lenProfile;
+            const Vec3 fanDir = Vec3(sx * lerpf(-0.08f, 0.42f, u), 0.14f, -1.0f).normalizedOr(Vec3(0, 0, -1));
+            const Vec3 curlUp = Vec3(sx * 0.10f * u, 1.0f, 0.14f).normalizedOr(Vec3(0, 1, 0));
 
             std::vector<Vec3> spine;
             std::vector<Vec3> outs;
@@ -840,61 +1063,18 @@ HairCardReport appendProceduralFacialHairCards(const BodyField& field, float flo
             outs.reserve(kLashSegs + 1);
             for (int s = 0; s <= kLashSegs; ++s) {
                 const float frac = static_cast<float>(s) / static_cast<float>(kLashSegs);
-                const float curl = frac * frac * (feminine ? 0.62f : 0.42f);
+                const float curl = frac * frac * (feminine ? 0.54f : 0.36f);
                 const Vec3 pt = root + fanDir * (lashLen * frac) + curlUp * (lashLen * curl);
                 spine.push_back(pt);
-                outs.push_back(Vec3(sx * 0.15f * u, 0.92f, -0.35f).normalizedOr(Vec3(0, 1, 0)));
+                outs.push_back(Vec3(sx * 0.12f * u, 0.94f, -0.30f).normalizedOr(Vec3(0, 1, 0)));
             }
 
             RibbonParams rp{};
-            rp.rootWidth = r * 0.34f;
-            rp.midWidth  = r * 0.38f;
-            rp.tipWidth  = r * 0.10f;
-            rp.thickness = 0.00032f;
-            rp.archHeight = 0.00045f;
-            rp.variant = nextVariant();
-            appendWatertightRibbon(mesh, spine, outs, rp, floorShiftY, &report);
-            ++report.lashCardCount;
-        }
-
-        /* ---- 3. 3D Delicate Lower Eyelash Fringe (3 shorter cards per eye) ---------------- */
-        constexpr int kLowerLashCards = 3;
-        for (int l = 0; l < kLowerLashCards; ++l) {
-            const float u = lerpf(0.24f, 0.84f, static_cast<float>(l) / static_cast<float>(kLowerLashCards - 1));
-            const float archSin = std::sin(kPi * u);
-            Vec3 root(
-                eye.x + sx * lerpf(-r * 0.68f, r * 0.78f, u),
-                eye.y - r * (0.48f + 0.14f * archSin),
-                eye.z - r * (1.02f + 0.12f * archSin)
-            );
-            const Vec3 fromEye = root - eye;
-            const float minEyeClear = r * 1.13f;
-            const float eyeDist = fromEye.length();
-            if (eyeDist < minEyeClear && eyeDist > 1e-5f) {
-                root = eye + fromEye * (minEyeClear / eyeDist);
-            }
-
-            const float lashLen = r * (feminine ? 0.28f : 0.22f) * lerpf(0.82f, 1.08f, u);
-            const Vec3 fanDir = Vec3(sx * lerpf(-0.08f, 0.32f, u), -0.32f, -0.94f).normalizedOr(Vec3(0, 0, -1));
-            const Vec3 droop  = Vec3(0.0f, -1.0f, 0.15f).normalizedOr(Vec3(0, -1, 0));
-
-            std::vector<Vec3> spine;
-            std::vector<Vec3> outs;
-            spine.reserve(kLashSegs + 1);
-            outs.reserve(kLashSegs + 1);
-            for (int s = 0; s <= kLashSegs; ++s) {
-                const float frac = static_cast<float>(s) / static_cast<float>(kLashSegs);
-                const Vec3 pt = root + fanDir * (lashLen * frac) + droop * (lashLen * 0.22f * frac * frac);
-                spine.push_back(pt);
-                outs.push_back(Vec3(0.0f, -0.85f, -0.52f).normalizedOr(Vec3(0, -1, 0)));
-            }
-
-            RibbonParams rp{};
-            rp.rootWidth = r * 0.36f;
-            rp.midWidth  = r * 0.32f;
-            rp.tipWidth  = r * 0.08f;
+            rp.rootWidth = r * 0.44f;
+            rp.midWidth  = r * 0.42f;
+            rp.tipWidth  = r * 0.12f;
             rp.thickness = 0.00028f;
-            rp.archHeight = 0.00032f;
+            rp.archHeight = 0.00038f;
             rp.variant = nextVariant();
             appendWatertightRibbon(mesh, spine, outs, rp, floorShiftY, &report);
             ++report.lashCardCount;

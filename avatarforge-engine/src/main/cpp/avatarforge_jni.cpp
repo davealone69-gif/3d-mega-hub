@@ -147,7 +147,7 @@ bool decodeViaAndroidBitmapFactory(const uint8_t* data, std::size_t size,
     return ok;
 }
 constexpr jsize kSpecIntCount = 7;
-constexpr jsize kSpecFloatCount = 33;
+constexpr jsize kSpecFloatCount = 45;
 
 void throwJava(JNIEnv* env, const char* className, const std::string& message) {
     jclass type = env->FindClass(className);
@@ -329,6 +329,10 @@ bool readSpec(JNIEnv* env, jintArray ints, jfloatArray floats, jstring prompt, a
     for (int c = 0; c < 3; ++c) out->gear_tone[c] = fv[i++];
     out->cloth_roughness = fv[i++];
     out->gear_metalness = fv[i++];
+    out->glute = fv[i++];
+    for (int c = 0; c < 3; ++c) out->eye_tone[c] = fv[i++];
+    for (int c = 0; c < AF_FACE_PARAM_COUNT; ++c) out->face[c] = fv[i++];
+    static_assert(33 + 1 + 3 + AF_FACE_PARAM_COUNT == kSpecFloatCount, "spec packing drifted");
 
     UtfChars promptChars(env, prompt);
     if (promptChars.get() == nullptr) return false;
@@ -474,6 +478,268 @@ Java_com_davemega_hub_avatarforge_NativeMethods_generate(
         static_cast<jlong>(stats.peak_field_bytes),
         static_cast<jlong>(promptMatched),
         static_cast<jlong>(1),  // Post-skinning vertices and indexed submesh bounds passed validation.
+    };
+    jlongArray out = env->NewLongArray(static_cast<jsize>(sizeof(values) / sizeof(values[0])));
+    if (out != nullptr) env->SetLongArrayRegion(out, 0, static_cast<jsize>(sizeof(values) / sizeof(values[0])), values);
+    return out;
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_davemega_hub_avatarforge_NativeMethods_autoRig(
+    JNIEnv* env,
+    jobject,
+    jstring inputPath,
+    jstring outputPath,
+    jlong memoryBudgetBytes,
+    jobject cancellationToken,
+    jboolean preserveLiveRig) {
+    if (inputPath == nullptr || outputPath == nullptr || cancellationToken == nullptr || memoryBudgetBytes <= 0) {
+        throwIllegalArgument(env, "input path, output path, cancellation token, and positive memory budget are required");
+        return nullptr;
+    }
+
+    UtfChars inChars(env, inputPath);
+    UtfChars outChars(env, outputPath);
+    if (inChars.get() == nullptr || outChars.get() == nullptr) return nullptr;
+    const std::string inPath(inChars.get());
+    const std::string outPath(outChars.get());
+    if (inPath.empty() || outPath.empty()) {
+        throwIllegalArgument(env, "input and output paths must not be empty");
+        return nullptr;
+    }
+
+    jclass tokenClass = env->GetObjectClass(cancellationToken);
+    if (tokenClass == nullptr) return nullptr;
+    const jmethodID cancelMethod = env->GetMethodID(tokenClass, "shouldCancel", "()Z");
+    env->DeleteLocalRef(tokenClass);
+    if (cancelMethod == nullptr) return nullptr;
+
+    CancelContext cancelContext{};
+    cancelContext.ownerEnv = env;
+    cancelContext.method = cancelMethod;
+    if (env->GetJavaVM(&cancelContext.vm) != JNI_OK) {
+        throwJava(env, "java/lang/IllegalStateException", "Unable to obtain JavaVM for cancellation callbacks");
+        return nullptr;
+    }
+    cancelContext.token = env->NewGlobalRef(cancellationToken);
+    if (cancelContext.token == nullptr) return nullptr;
+
+    af_callbacks callbacks{};
+    callbacks.user = &cancelContext;
+    callbacks.should_cancel = shouldCancel;
+
+    af_spec spec{};
+    af_spec_init(&spec);
+    af_engine* rawEngine = nullptr;
+    int32_t result = af_engine_create(&spec, &callbacks, &rawEngine);
+    std::unique_ptr<af_engine, decltype(&af_engine_destroy)> engine(rawEngine, &af_engine_destroy);
+    if (result != AF_OK || engine == nullptr) {
+        throwEngineFailure(env, "af_engine_create", result, engine.get());
+        return nullptr;
+    }
+
+    result = af_engine_set_memory_budget(engine.get(), static_cast<uint64_t>(memoryBudgetBytes));
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_set_memory_budget", result, engine.get());
+        return nullptr;
+    }
+
+    result = af_engine_import_glb(engine.get(), inPath.c_str());
+    if (env->ExceptionCheck()) return nullptr;
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_import_glb", result, engine.get());
+        return nullptr;
+    }
+
+    af_autorig_report rep{};
+    result = af_engine_autorig(engine.get(), &rep);
+    if (env->ExceptionCheck()) return nullptr;
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_autorig", result, engine.get());
+        return nullptr;
+    }
+
+    result = af_engine_apply_clip(engine.get(), AF_CLIP_REST, 0.0f);
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_apply_clip(AF_CLIP_REST)", result, engine.get());
+        return nullptr;
+    }
+    char meshReport[2048] = {};
+    result = af_engine_validate_deformed_mesh(
+        engine.get(), meshReport, static_cast<int32_t>(sizeof(meshReport)));
+    if (result != AF_OK) {
+        throwJava(env, "java/lang/IllegalStateException",
+                  meshReport[0] ? meshReport : "Auto-rigged deformed mesh validation failed");
+        return nullptr;
+    }
+
+    result = af_engine_export_glb(engine.get(), outPath.c_str());
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_export_glb", result, engine.get());
+        return nullptr;
+    }
+
+    af_stats stats{};
+    result = af_engine_stats(engine.get(), &stats);
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_stats", result, engine.get());
+        return nullptr;
+    }
+
+    if (preserveLiveRig == JNI_TRUE) {
+        af_engine_clear_callbacks(engine.get());
+        af::LiveRigRegistry::stageGenerated(
+            std::shared_ptr<af_engine>(engine.release(), &af_engine_destroy));
+    } else {
+        af::LiveRigRegistry::clear();
+    }
+
+    int64_t poseKind = 0;
+    if (std::strcmp(rep.pose_label, "A-pose") == 0) poseKind = 1;
+    else if (std::strcmp(rep.pose_label, "T-pose") == 0) poseKind = 2;
+    const int64_t flags = (rep.flipped_facing_z ? 1 : 0) | (rep.converted_z_up ? 2 : 0);
+
+    const jlong values[] = {
+        static_cast<jlong>(stats.vertex_count),
+        static_cast<jlong>(stats.index_count),
+        static_cast<jlong>(stats.triangle_count),
+        static_cast<jlong>(stats.submesh_count),
+        static_cast<jlong>(rep.joint_count),
+        static_cast<jlong>(rep.animation_count),
+        static_cast<jlong>(std::llround(static_cast<double>(rep.detected_height_m) * 1000.0)),
+        static_cast<jlong>(std::llround(static_cast<double>(rep.applied_scale) * 1000.0)),
+        static_cast<jlong>(std::llround(static_cast<double>(rep.left_arm_angle_deg) * 10.0)),
+        static_cast<jlong>(std::llround(static_cast<double>(rep.right_arm_angle_deg) * 10.0)),
+        static_cast<jlong>(poseKind),
+        static_cast<jlong>(flags),
+        static_cast<jlong>(1),
+    };
+    jlongArray out = env->NewLongArray(static_cast<jsize>(sizeof(values) / sizeof(values[0])));
+    if (out != nullptr) env->SetLongArrayRegion(out, 0, static_cast<jsize>(sizeof(values) / sizeof(values[0])), values);
+    return out;
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_davemega_hub_avatarforge_NativeMethods_importMotionsOntoGlb(
+    JNIEnv* env,
+    jobject,
+    jstring targetGlbPath,
+    jstring motionGlbPath,
+    jstring outputPath,
+    jlong memoryBudgetBytes,
+    jobject cancellationToken,
+    jboolean preserveLiveRig) {
+    if (targetGlbPath == nullptr || motionGlbPath == nullptr || outputPath == nullptr ||
+        cancellationToken == nullptr || memoryBudgetBytes <= 0) {
+        throwIllegalArgument(env, "target GLB path, motion GLB path, output path, cancellation token, and positive memory budget are required");
+        return nullptr;
+    }
+
+    UtfChars targetChars(env, targetGlbPath);
+    UtfChars motionChars(env, motionGlbPath);
+    UtfChars outChars(env, outputPath);
+    if (targetChars.get() == nullptr || motionChars.get() == nullptr || outChars.get() == nullptr) return nullptr;
+    const std::string inPath(targetChars.get());
+    const std::string motPath(motionChars.get());
+    const std::string outPath(outChars.get());
+    if (inPath.empty() || motPath.empty() || outPath.empty()) {
+        throwIllegalArgument(env, "GLB paths must not be empty");
+        return nullptr;
+    }
+
+    jclass tokenClass = env->GetObjectClass(cancellationToken);
+    if (tokenClass == nullptr) return nullptr;
+    const jmethodID cancelMethod = env->GetMethodID(tokenClass, "shouldCancel", "()Z");
+    env->DeleteLocalRef(tokenClass);
+    if (cancelMethod == nullptr) return nullptr;
+
+    CancelContext cancelContext{};
+    cancelContext.ownerEnv = env;
+    cancelContext.method = cancelMethod;
+    if (env->GetJavaVM(&cancelContext.vm) != JNI_OK) {
+        throwJava(env, "java/lang/IllegalStateException", "Unable to obtain JavaVM for cancellation callbacks");
+        return nullptr;
+    }
+    cancelContext.token = env->NewGlobalRef(cancellationToken);
+    if (cancelContext.token == nullptr) return nullptr;
+
+    af_callbacks callbacks{};
+    callbacks.user = &cancelContext;
+    callbacks.should_cancel = shouldCancel;
+
+    af_spec spec{};
+    af_spec_init(&spec);
+    af_engine* rawEngine = nullptr;
+    int32_t result = af_engine_create(&spec, &callbacks, &rawEngine);
+    std::unique_ptr<af_engine, decltype(&af_engine_destroy)> engine(rawEngine, &af_engine_destroy);
+    if (result != AF_OK || engine == nullptr) {
+        throwEngineFailure(env, "af_engine_create", result, engine.get());
+        return nullptr;
+    }
+
+    result = af_engine_set_memory_budget(engine.get(), static_cast<uint64_t>(memoryBudgetBytes));
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_set_memory_budget", result, engine.get());
+        return nullptr;
+    }
+
+    result = af_engine_import_glb(engine.get(), inPath.c_str());
+    if (env->ExceptionCheck()) return nullptr;
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_import_glb", result, engine.get());
+        return nullptr;
+    }
+
+    int64_t autoRigged = 0;
+    if (af_engine_joint_count(engine.get()) <= 0) {
+        af_autorig_report autoRep{};
+        result = af_engine_autorig(engine.get(), &autoRep);
+        if (env->ExceptionCheck()) return nullptr;
+        if (result != AF_OK) {
+            throwEngineFailure(env, "af_engine_autorig", result, engine.get());
+            return nullptr;
+        }
+        autoRigged = 1;
+    }
+
+    af_motion_import_report motRep{};
+    result = af_engine_import_motions(engine.get(), motPath.c_str(), &motRep);
+    if (env->ExceptionCheck()) return nullptr;
+    if (result != AF_OK || motRep.animations_added <= 0) {
+        throwJava(env, "java/lang/IllegalArgumentException",
+                  motRep.message[0] ? motRep.message : "Could not retarget motions from the selected GLB.");
+        return nullptr;
+    }
+
+    result = af_engine_apply_clip(engine.get(), AF_CLIP_REST, 0.0f);
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_apply_clip(AF_CLIP_REST)", result, engine.get());
+        return nullptr;
+    }
+
+    result = af_engine_export_glb(engine.get(), outPath.c_str());
+    if (result != AF_OK) {
+        throwEngineFailure(env, "af_engine_export_glb", result, engine.get());
+        return nullptr;
+    }
+
+    const int32_t totalAnimations = af_engine_animation_count(engine.get());
+    if (preserveLiveRig == JNI_TRUE) {
+        af_engine_clear_callbacks(engine.get());
+        af::LiveRigRegistry::stageGenerated(
+            std::shared_ptr<af_engine>(engine.release(), &af_engine_destroy));
+    } else {
+        af::LiveRigRegistry::clear();
+    }
+
+    const jlong values[] = {
+        static_cast<jlong>(motRep.source_joints),
+        static_cast<jlong>(motRep.recognised_joints),
+        static_cast<jlong>(motRep.mapped_joints),
+        static_cast<jlong>(motRep.animations_in_file),
+        static_cast<jlong>(motRep.animations_added),
+        static_cast<jlong>(totalAnimations),
+        autoRigged,
     };
     jlongArray out = env->NewLongArray(static_cast<jsize>(sizeof(values) / sizeof(values[0])));
     if (out != nullptr) env->SetLongArrayRegion(out, 0, static_cast<jsize>(sizeof(values) / sizeof(values[0])), values);

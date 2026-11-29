@@ -25,7 +25,10 @@ internal object RemoteGlbUrl {
         val trimmed = raw.trim()
         require(trimmed.isNotEmpty()) { "Enter an HTTPS or Dropbox .glb link." }
         val match = urlTokenRegex.find(trimmed)
-        return (match?.value ?: trimmed).trimEnd('.', ',', ';', ')', ']')
+        return (match?.value ?: trimmed)
+            .replace("&amp;", "&", ignoreCase = true)
+            .replace("\\_", "_")
+            .trimEnd('.', ',', ';', ')', ']')
     }
 
     fun normalizeDownloadUrl(raw: String): URI {

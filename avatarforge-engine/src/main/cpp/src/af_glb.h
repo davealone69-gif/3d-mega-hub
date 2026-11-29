@@ -20,6 +20,7 @@
 #define AF_GLB_H
 
 #include "af_body.h"
+#include "af_glb_read.h"
 #include "af_mesh.h"
 #include "af_rig.h"
 #include "af_texture.h"
@@ -30,29 +31,24 @@
 
 namespace af {
 
+struct ExportedExtraClip {
+    std::string name;
+    float duration = 0.0f;
+    bool looping = false;
+    int frames = 0;
+    const float* quats = nullptr;    /* frames * jointCount * 4 local quaternions (xyzw) */
+    const float* offsets = nullptr;  /* optional frames * jointCount * 3 translation offsets */
+};
+
 struct GlbOptions {
     bool embedTextures = true;      /* false writes a geometry-only file (fast, for tests)       */
     bool includeMorphTargets = true;
     bool includeAnimations = true;
     bool includeTangents = true;
-    /*
-     * Animation sampling rate. The clips are authored as key data and sampled here: glTF can carry
-     * either. Sampling keeps the file player-agnostic (no dependency on how a viewer interpolates
-     * cubics) and costs nothing at these sizes - 30 Hz over a 2.4 s clip is 73 quaternions per
-     * joint.
-     */
     float animationSampleHz = 30.0f;
-    /*
-     * Places the exported avatar on y = 0.
-     *
-     * This is the one place a translation is legitimate, because it is a placement decision for a
-     * FILE rather than a deformation of a model: the mesh is in bind space, so shifting it means
-     * shifting the skeleton's root and post-multiplying every inverse bind matrix by the same
-     * translation. Inside the engine nothing is ever moved this way - the field grounds the model
-     * itself - and the offset is recorded in extras so a consumer can undo it.
-     */
     bool groundToZero = true;
     bool prettyExtras = false;
+    const std::vector<ExportedExtraClip>* extraClips = nullptr;
 };
 
 struct GlbResult {
@@ -78,6 +74,21 @@ struct GlbResult {
 bool writeGlb(const Mesh& mesh, const UVLayout* layout, const Rig* rig, const TextureSet* textures,
               const BodyMetrics& metrics, const af_spec& spec, const GlbOptions& options,
               std::vector<uint8_t>* out, GlbResult* result);
+
+/**
+ * Writes an imported (and optionally auto-rigged) asset back out as a self-contained binary glTF
+ * 2.0 (.glb), preserving its original multi-submesh primitives, PBR materials and embedded RGBA8
+ * textures alongside the skeleton, skin weights and sampled animation clips.
+ */
+bool writeImportedGlb(const std::vector<af_vertex>& vertsRest,
+                      const std::vector<uint32_t>& indices,
+                      const std::vector<af_submesh>& submeshes,
+                      const std::vector<ImportedMaterial>& materials,
+                      const std::vector<ImportedTexture>& textures,
+                      const Rig* rig,
+                      const GlbOptions& options,
+                      std::vector<uint8_t>* out,
+                      GlbResult* result);
 
 } // namespace af
 #endif /* AF_GLB_H */

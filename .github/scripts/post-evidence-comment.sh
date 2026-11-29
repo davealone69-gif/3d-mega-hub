@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Posts decisive runtime-gate failure extracts to the pull request so reviewers can diagnose
-# failures without downloading Azure-hosted job logs or artifacts. Runs only on failure.
+# Posts the runtime gate's decisive evidence to the pull request as a comment so reviewers can
+# diagnose failures without downloading external job logs or artifacts. Runs only on failure,
+# only for pull-request events, and never changes the test verdict.
 set -uo pipefail
 OUT="artifacts/avatarforge/runtime-captures"
 [ -n "${PR_NUMBER:-}" ] || { echo "not a pull-request event; nothing to comment"; exit 0; }
@@ -10,7 +11,7 @@ OUT="artifacts/avatarforge/runtime-captures"
   echo '```'
   echo "--- evidence manifest ---"
   head -n 25 "$OUT/evidence-manifest.txt" 2>/dev/null || echo "missing"
-  echo "--- renderer verdict / telemetry lines ---"
+  echo "--- renderer verdict / telemetry lines (logcat tag AvatarForge) ---"
   grep -E "TELEMETRY |EVIDENCE|PixelCopy attempt|FRAME_PRESENTED|Renderer failed|REAL \+ VERIFIED|FAILED:|SLOW_START|STALL " "$OUT/avatarforge-logcat.txt" 2>/dev/null | tail -n 25 || echo "none"
   echo "--- crashes / ANRs ---"
   grep -E "FATAL EXCEPTION|Fatal signal|ANR in" "$OUT/logcat.txt" 2>/dev/null | tail -n 8 || echo "none"

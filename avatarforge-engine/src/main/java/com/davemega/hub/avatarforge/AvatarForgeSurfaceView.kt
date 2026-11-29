@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.opengl.GLES20
+import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -13,6 +15,16 @@ import android.view.PixelCopy
 import android.view.ScaleGestureDetector
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import com.davemega.hub.avatarforge.animation.AnimationController
+import com.davemega.hub.avatarforge.animation.AnimationEntry
+import com.davemega.hub.avatarforge.animation.AnimationEvent
+import com.davemega.hub.avatarforge.animation.AnimationEventTracker
+import com.davemega.hub.avatarforge.animation.AnimationLibrary
+import com.davemega.hub.avatarforge.animation.AnimationPlaybackState
+import com.davemega.hub.avatarforge.animation.BlinkController
+import com.davemega.hub.avatarforge.animation.ExpressionPreset
+import com.davemega.hub.avatarforge.animation.ExpressionPresets
+import com.davemega.hub.avatarforge.animation.JointMask
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -20,17 +32,24 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.max
 
-/** One render worker owns the AvatarForge engine, renderer and ANativeWindow lifetime. */
+/**
+ * One render worker owns the AvatarForge engine, renderer and ANativeWindow lifetime.
+ *
+ * [onTelemetry] receives a measured [RendererTelemetry] snapshot about once per second, on the
+ * render thread. [onStatus] receives human-readable state changes; a failure message is the final
+ * status of a failed session and is never replaced by a generic "stopped" line.
+ */
 class AvatarForgeSurfaceView(
     context: Context,
     private val glbFile: File,
     private val verifyVisiblePixels: Boolean = false,
-    private val preferVulkan: Boolean = true,
+    private val preferVulkan: Boolean = false,
     private val allowLiveRig: Boolean = true,
     private val onCapabilities: (jointCount: Int, blendshapeCount: Int, isLiveRig: Boolean) -> Unit = { _, _, _ -> },
     private val onRegionPicked: (regionId: Int, distanceM: Float) -> Unit = { _, _ -> },
+    private val onTelemetry: ((RendererTelemetry) -> Unit)? = null,
     private val onStatus: (String) -> Unit
-) : SurfaceView(context), SurfaceHolder.Callback {
+) : SurfaceView(context), SurfaceHolder.Callback, AnimationController {
     private val running = AtomicBoolean(false)
     private val startPending = AtomicBoolean(false)
     private val pixelCopyPending = AtomicBoolean(false)
@@ -38,16 +57,246 @@ class AvatarForgeSurfaceView(
     private val pixelCopyAttempts = AtomicInteger(0)
     private val pixelCopyActiveAttempt = AtomicInteger(0)
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var assetDigest = ""
     @Volatile private var surfaceReady = false
     @Volatile private var surfaceWidth = 0
     @Volatile private var surfaceHeight = 0
     @Volatile private var renderThread: Thread? = null
 
+    /** One animation the renderer can play on the model in this view. */
+    data class AnimationClip(val index: Int, val name: String, val durationSeconds: Float)
+
+    /** Result of retargeting humanoid motion clips from an external GLB onto the loaded avatar. */
+    data class MotionImportResult(
+        val rc: Int,
+        val sourceJoints: Int,
+        val recognisedJoints: Int,
+        val mappedJoints: Int,
+        val animationsInFile: Int,
+        val animationsAdded: Int,
+        val compatible: Boolean,
+        val message: String
+    ) {
+        val succeeded: Boolean get() = rc == 0 && animationsAdded > 0
+    }
+
+    /**
+     * Built-in animation. Requests are recorded here on the UI thread and carried out by the
+     * render thread before its next frame, because the native renderer belongs to that thread.
+     */
+    private data class CrossFadeRequest(
+        val index: Int,
+        val fadeSeconds: Float,
+        val loop: Boolean,
+        val speed: Float
+    )
+    private data class OverlayRequest(
+        val index: Int,
+        val mask: Int,
+        val weight: Float,
+        val speed: Float,
+        val loop: Boolean,
+        val fadeSeconds: Float
+    )
+    private data class MotionImportRequest(
+        val path: String,
+        val onResult: (MotionImportResult) -> Unit
+    )
+
+    private val animationLock = Any()
+    private var requestedAnimation = NO_ANIMATION
+    private var animationRequestPending = false
+    private var pendingCrossFade: CrossFadeRequest? = null
+    private var pendingOverlay: OverlayRequest? = null
+    private val pendingMotionImports = ArrayDeque<MotionImportRequest>()
+    private var requestedSpeed = 1f
+    private var requestedLoop = true
+    private var requestedPaused = false
+    private var playbackRequestPending = false
+    private var requestedSeekSeconds = Float.NaN
+    private var activeExpressionPreset: ExpressionPreset? = null
+    private var customFaceWeights: Map<String, Float>? = null
+    private var faceWeightsDirty = false
+    private var autoBlink = true
+    private val blinkController = BlinkController(seed = 1337L)
+    private val eventTracker = AnimationEventTracker()
+    @Volatile private var animationListener: ((List<AnimationClip>) -> Unit)? = null
+    @Volatile private var animationLibraryListener: ((AnimationLibrary) -> Unit)? = null
+    @Volatile private var playbackStateListener: ((AnimationPlaybackState) -> Unit)? = null
+    @Volatile private var animationEventsListener: ((List<AnimationEvent>) -> Unit)? = null
+    @Volatile private var faceChannelsListener: ((List<String>) -> Unit)? = null
+
+    /** The animations of the loaded model; empty until the renderer has started, or if it has none. */
+    @Volatile
+    var animationClips: List<AnimationClip> = emptyList()
+        private set
+
+    /** Categorised, searchable library built from [nativeGetAnimations] + [nativeGetAnimationInfo]. */
+    @Volatile
+    var animationLibrary: AnimationLibrary = AnimationLibrary.EMPTY
+        private set
+
+    /** Latest renderer playback & active face-kernel state read via [nativeGetAnimationState]. */
+    @Volatile
+    var playbackState: AnimationPlaybackState = AnimationPlaybackState()
+        private set
+
+    /** The 52 ARKit face channel names reported by [nativeGetFaceChannels], or empty if unsupported. */
+    @Volatile
+    var faceChannels: List<String> = emptyList()
+        private set
+
+    /** The animation now playing ([NO_ANIMATION] at rest) and where it is, as the renderer reports them. */
+    @Volatile
+    var playingAnimation: Int = NO_ANIMATION
+        private set
+    @Volatile
+    var animationPositionSeconds: Float = 0f
+        private set
+
+    /** Frames presented while an animation was applied; instrumentation waits on this. */
+    val animatedFramesPresented = AtomicInteger(0)
+
+    /** Called on the main thread once the renderer knows which animations the model has. */
+    fun setAnimationListener(listener: ((List<AnimationClip>) -> Unit)?) {
+        animationListener = listener
+        val known = animationClips
+        if (listener != null && known.isNotEmpty()) mainHandler.post { listener(known) }
+    }
+
+    fun setAnimationLibraryListener(listener: ((AnimationLibrary) -> Unit)?) {
+        animationLibraryListener = listener
+        val known = animationLibrary
+        if (listener != null && !known.isEmpty()) mainHandler.post { listener(known) }
+    }
+
+    fun setPlaybackStateListener(listener: ((AnimationPlaybackState) -> Unit)?) {
+        playbackStateListener = listener
+    }
+
+    fun setAnimationEventsListener(listener: ((List<AnimationEvent>) -> Unit)?) {
+        animationEventsListener = listener
+    }
+
+    fun setFaceChannelsListener(listener: ((List<String>) -> Unit)?) {
+        faceChannelsListener = listener
+        val known = faceChannels
+        if (listener != null && known.isNotEmpty()) mainHandler.post { listener(known) }
+    }
+
+    /** Plays the animation at [index] from its start; [NO_ANIMATION] returns the model to rest. */
+    fun playAnimation(index: Int) {
+        synchronized(animationLock) {
+            requestedAnimation = index
+            requestedPaused = false
+            pendingCrossFade = null
+            animationRequestPending = true
+        }
+    }
+
+    override fun crossFadeTo(index: Int, fadeSeconds: Float, loop: Boolean, speed: Float) {
+        synchronized(animationLock) {
+            val safeSpeed = if (speed.isFinite()) speed.coerceIn(0.1f, 3.0f) else 1f
+            val safeFade = if (fadeSeconds.isFinite()) fadeSeconds.coerceIn(0f, 5f) else 0.25f
+            requestedAnimation = index
+            requestedLoop = loop
+            requestedSpeed = safeSpeed
+            requestedPaused = false
+            animationRequestPending = false
+            pendingCrossFade = CrossFadeRequest(index, safeFade, loop, safeSpeed)
+        }
+    }
+
+    override fun setOverlay(
+        index: Int,
+        mask: JointMask,
+        weight: Float,
+        loop: Boolean,
+        fadeSeconds: Float,
+        speed: Float
+    ) {
+        synchronized(animationLock) {
+            val safeWeight = if (weight.isFinite()) weight.coerceIn(0f, 1f) else 1f
+            val safeSpeed = if (speed.isFinite()) speed.coerceIn(0.1f, 3.0f) else 1f
+            val safeFade = if (fadeSeconds.isFinite()) fadeSeconds.coerceIn(0f, 5f) else 0.2f
+            pendingOverlay = OverlayRequest(index, mask.id, safeWeight, safeSpeed, loop, safeFade)
+        }
+    }
+
+    override fun clearOverlay(fadeSeconds: Float) {
+        synchronized(animationLock) {
+            val safeFade = if (fadeSeconds.isFinite()) fadeSeconds.coerceIn(0f, 5f) else 0.2f
+            pendingOverlay = OverlayRequest(NO_ANIMATION, JointMask.FULL_BODY.id, 0f, 1f, false, safeFade)
+        }
+    }
+
+    fun setAnimationPaused(paused: Boolean) {
+        synchronized(animationLock) {
+            requestedPaused = paused
+            playbackRequestPending = true
+        }
+    }
+
+    override fun setAnimationSpeed(speed: Float) {
+        synchronized(animationLock) {
+            requestedSpeed = if (speed.isFinite()) speed.coerceIn(0.1f, 3.0f) else 1f
+            playbackRequestPending = true
+        }
+    }
+
+    fun setAnimationLoop(loop: Boolean) {
+        synchronized(animationLock) {
+            requestedLoop = loop
+            playbackRequestPending = true
+        }
+    }
+
+    fun seekAnimation(seconds: Float) {
+        synchronized(animationLock) {
+            requestedSeekSeconds = seconds
+        }
+    }
+
+    /** Applies a GPU 54-kernel [ExpressionPreset]; [ExpressionPresets.NEUTRAL] or null restores micro-life. */
+    fun setExpressionPreset(preset: ExpressionPreset?) {
+        synchronized(animationLock) {
+            activeExpressionPreset = preset?.takeUnless { it.weights.isEmpty() }
+            customFaceWeights = null
+            faceWeightsDirty = true
+        }
+    }
+
+    /** Applies explicit ARKit channel weights on the GPU FaceRig; null restores micro-life. */
+    fun setCustomFaceWeights(weights: Map<String, Float>?) {
+        synchronized(animationLock) {
+            customFaceWeights = weights?.takeIf { it.isNotEmpty() }
+            if (customFaceWeights == null) activeExpressionPreset = null
+            faceWeightsDirty = true
+        }
+    }
+
+    fun setAutoBlink(enabled: Boolean) {
+        synchronized(animationLock) {
+            autoBlink = enabled
+            faceWeightsDirty = true
+        }
+    }
+
+    /** Retargets humanoid animations from [file] onto the active avatar via [nativeImportMotions]. */
+    fun importMotionsFromGlb(file: File, onResult: (MotionImportResult) -> Unit) {
+        synchronized(animationLock) {
+            pendingMotionImports.addLast(MotionImportRequest(file.absolutePath, onResult))
+        }
+    }
+
     private val cameraLock = Any()
     private var pendingYawDeg = 0f
     private var pendingPitchDeg = 0f
     private var pendingZoomScale = 1f
+    private var pendingPanRightFrac = 0f
+    private var pendingPanUpFrac = 0f
     private var pendingCameraReset = false
+    private var pendingCameraFocus: Int? = null
     private var pendingCameraPresetId: Int? = null
     private var pendingLightingPresetId: Int? = null
     private var pendingLightRotationDeg: Float? = null
@@ -64,6 +313,7 @@ class AvatarForgeSurfaceView(
     private var pendingClearHighlight = false
     @Volatile private var autoTurntable = false
     @Volatile private var userInteracting = false
+    @Volatile var viewportDragMode: ViewportDragMode = ViewportDragMode.ROTATE
     private var lastTouchX = 0f
     private var lastTouchY = 0f
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -74,7 +324,20 @@ class AvatarForgeSurfaceView(
             pendingPitchDeg = 0f
             pendingZoomScale = 1f
             pendingCameraReset = false
+            pendingCameraFocus = null
             pendingCameraPresetId = preset.nativeId
+        }
+    }
+
+    /** Frames the face box via [nativeFocusCamera] when [faceOnly] is true, or full body when false. */
+    fun focusCamera(faceOnly: Boolean) {
+        synchronized(cameraLock) {
+            pendingYawDeg = 0f
+            pendingPitchDeg = 0f
+            pendingZoomScale = 1f
+            pendingCameraReset = false
+            pendingCameraPresetId = null
+            pendingCameraFocus = if (faceOnly) 1 else 0
         }
     }
 
@@ -182,6 +445,36 @@ class AvatarForgeSurfaceView(
         }
     }
 
+    /** Puts the camera back where it started. The same as a double tap on the view. */
+    fun resetView() {
+        synchronized(cameraLock) {
+            pendingCameraPresetId = null
+            pendingCameraFocus = null
+            pendingCameraReset = true
+        }
+    }
+
+    /** Moves the camera closer ([factor] below 1) or further away (above 1). */
+    fun zoomBy(factor: Float) {
+        if (!factor.isFinite() || factor <= 0f) return
+        synchronized(cameraLock) { pendingZoomScale = (pendingZoomScale * factor).coerceIn(0.25f, 4.0f) }
+    }
+
+    /** Turns the camera round the model by [degrees]. */
+    fun turnBy(degrees: Float) {
+        if (!degrees.isFinite()) return
+        synchronized(cameraLock) { pendingYawDeg += degrees }
+    }
+
+    /** Pans the camera target in screen space ([rightFrac], [upFrac]). */
+    fun panBy(rightFrac: Float, upFrac: Float) {
+        if (!rightFrac.isFinite() || !upFrac.isFinite()) return
+        synchronized(cameraLock) {
+            pendingPanRightFrac += rightFrac
+            pendingPanUpFrac += upFrac
+        }
+    }
+
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -262,8 +555,20 @@ class AvatarForgeSurfaceView(
                         lastTouchY = y
                         val viewSpan = max(1, minOf(width, height)).toFloat()
                         synchronized(cameraLock) {
-                            pendingYawDeg -= (dx / viewSpan) * 180.0f
-                            pendingPitchDeg += (dy / viewSpan) * 120.0f
+                            when (viewportDragMode) {
+                                ViewportDragMode.ROTATE -> {
+                                    pendingYawDeg -= (dx / viewSpan) * 180.0f
+                                    pendingPitchDeg += (dy / viewSpan) * 120.0f
+                                }
+                                ViewportDragMode.ZOOM -> {
+                                    val zoomDelta = (1.0f + (dy / viewSpan) * 1.4f).coerceIn(0.6f, 1.6f)
+                                    pendingZoomScale = (pendingZoomScale * zoomDelta).coerceIn(0.25f, 4.0f)
+                                }
+                                ViewportDragMode.PAN -> {
+                                    pendingPanRightFrac -= (dx / viewSpan) * 0.9f
+                                    pendingPanUpFrac += (dy / viewSpan) * 0.9f
+                                }
+                            }
                         }
                     }
                 }
@@ -321,6 +626,12 @@ class AvatarForgeSurfaceView(
         // surfaceDestroyed/surfaceCreated are dispatched on the main thread. The render
         // worker owns EGL, ANativeWindow and engine teardown, so only signal it here.
         // startRenderer() serializes any replacement session behind worker completion.
+        //
+        // The UI thread deliberately does not wait for the worker, not even briefly. On a slow
+        // GPU a frame can take seconds, and anything that holds the UI thread while the GPU is
+        // busy moves the app towards an input-dispatch ANR. The native session keeps its own
+        // ANativeWindow reference, so the worker can finish after the Surface is gone; the frame
+        // Android cuts off is then reported as a cut-off frame, not as a renderer error.
         running.set(false)
     }
 
@@ -358,7 +669,8 @@ class AvatarForgeSurfaceView(
         if (!running.compareAndSet(false, true)) return
         val worker = Thread({
             var nativeHandle = 0L
-            var failureStatus: String? = null
+            var terminalFailure: String? = null
+            var session: TelemetrySession? = null
             try {
                 recordSmokeResult("STARTING")
                 onStatus("Starting AvatarForge renderer and importing ${glbFile.name}…")
@@ -388,13 +700,31 @@ class AvatarForgeSurfaceView(
                 val apiVersion = descriptor.apiVersion
                 val firstPresentBudgetNanos = RendererFrameBudget.firstPresentBudgetNanos(rendererInfo)
                 val firstPresentBudgetSeconds = firstPresentBudgetNanos / 1_000_000_000L
+                val telemetry = TelemetrySession(
+                    backend = backendLabel,
+                    apiVersion = apiVersion,
+                    deviceName = rendererInfo.substringAfter('|').substringAfter('|', "")
+                )
+                session = telemetry
                 recordSmokeResult("RENDERER_ACTIVE", apiVersion = apiVersion, backend = descriptor.backend.id)
                 Log.i(TAG, "RENDERER_ACTIVE backend=${descriptor.backend.id} device=${descriptor.deviceSummary} api=${descriptor.apiVersion}")
                 onStatus("AvatarForge $backendLabel renderer active · ${descriptor.deviceSummary} · ${glbFile.name}")
+                refreshAnimationsAndFaceRig(nativeHandle)
+                synchronized(animationLock) {
+                    eventTracker.reset()
+                    if (requestedAnimation != NO_ANIMATION && pendingCrossFade == null) {
+                        animationRequestPending = true
+                    }
+                    if (activeExpressionPreset != null || customFaceWeights != null) {
+                        faceWeightsDirty = true
+                    }
+                }
                 var lastFrame = System.nanoTime()
                 var lastWidth = surfaceWidth
                 var lastHeight = surfaceHeight
                 var reportedFrame = false
+                var slowStartReported = false
+                var stallReported = false
                 val frameWaitStarted = System.nanoTime()
                 while (running.get() && surfaceReady) {
                     val width = surfaceWidth
@@ -407,7 +737,10 @@ class AvatarForgeSurfaceView(
                     var deltaYaw = 0f
                     var deltaPitch = 0f
                     var zoomScale = 1f
+                    var panRightNow = 0f
+                    var panUpNow = 0f
                     var resetCam = false
+                    var cameraFocusNow: Int? = null
                     var cameraPresetId: Int? = null
                     var lightingPresetId: Int? = null
                     var lightRotationNow: Float? = null
@@ -426,7 +759,10 @@ class AvatarForgeSurfaceView(
                         deltaYaw = pendingYawDeg
                         deltaPitch = pendingPitchDeg
                         zoomScale = pendingZoomScale
+                        panRightNow = pendingPanRightFrac
+                        panUpNow = pendingPanUpFrac
                         resetCam = pendingCameraReset
+                        cameraFocusNow = pendingCameraFocus
                         cameraPresetId = pendingCameraPresetId
                         lightingPresetId = pendingLightingPresetId
                         lightRotationNow = pendingLightRotationDeg
@@ -444,7 +780,10 @@ class AvatarForgeSurfaceView(
                         pendingYawDeg = 0f
                         pendingPitchDeg = 0f
                         pendingZoomScale = 1f
+                        pendingPanRightFrac = 0f
+                        pendingPanUpFrac = 0f
                         pendingCameraReset = false
+                        pendingCameraFocus = null
                         pendingCameraPresetId = null
                         pendingLightingPresetId = null
                         pendingLightRotationDeg = null
@@ -456,9 +795,97 @@ class AvatarForgeSurfaceView(
                         pendingPickNormY = null
                         pendingClearHighlight = false
                     }
+                    var startAnimation = false
+                    var animationIndex = NO_ANIMATION
+                    var crossFadeNow: CrossFadeRequest? = null
+                    var overlayNow: OverlayRequest? = null
+                    var importRequestsNow: List<MotionImportRequest> = emptyList()
+                    var playbackChanged = false
+                    var speed = 1f
+                    var loop = true
+                    var paused = false
+                    var seekSeconds = Float.NaN
+                    var exprPresetNow: ExpressionPreset? = null
+                    var customWeightsNow: Map<String, Float>? = null
+                    var applyFaceNow = false
+                    var blinkEnabledNow = true
+                    synchronized(animationLock) {
+                        startAnimation = animationRequestPending
+                        animationIndex = requestedAnimation
+                        crossFadeNow = pendingCrossFade
+                        overlayNow = pendingOverlay
+                        if (pendingMotionImports.isNotEmpty()) {
+                            importRequestsNow = pendingMotionImports.toList()
+                            pendingMotionImports.clear()
+                        }
+                        playbackChanged = playbackRequestPending
+                        speed = requestedSpeed
+                        loop = requestedLoop
+                        paused = requestedPaused
+                        seekSeconds = requestedSeekSeconds
+                        exprPresetNow = activeExpressionPreset
+                        customWeightsNow = customFaceWeights
+                        applyFaceNow = faceWeightsDirty
+                        blinkEnabledNow = autoBlink
+                        animationRequestPending = false
+                        pendingCrossFade = null
+                        pendingOverlay = null
+                        playbackRequestPending = false
+                        requestedSeekSeconds = Float.NaN
+                        faceWeightsDirty = false
+                    }
+                    if (importRequestsNow.isNotEmpty()) {
+                        var addedAny = false
+                        for (req in importRequestsNow) {
+                            val parsed = parseMotionImport(nativeImportMotions(nativeHandle, req.path))
+                            if (parsed.animationsAdded > 0) addedAny = true
+                            mainHandler.post { req.onResult(parsed) }
+                        }
+                        if (addedAny) refreshAnimationsAndFaceRig(nativeHandle)
+                    }
+                    if (crossFadeNow != null) {
+                        val cf = crossFadeNow!!
+                        val accepted = cf.index == NO_ANIMATION || cf.index in animationClips.indices
+                        if (accepted && nativeCrossFadeAnimation(nativeHandle, cf.index, cf.fadeSeconds, cf.speed, cf.loop)) {
+                            playingAnimation = cf.index
+                        } else {
+                            Log.w(TAG, "CrossFade ${cf.index} was refused by the renderer (${animationClips.size} available)")
+                        }
+                    } else if (startAnimation) {
+                        val accepted = animationIndex == NO_ANIMATION || animationIndex in animationClips.indices
+                        if (accepted && nativeSetAnimation(nativeHandle, animationIndex, speed, loop)) {
+                            playingAnimation = animationIndex
+                            nativeSetAnimationPlayback(nativeHandle, speed, loop, paused)
+                        } else {
+                            playingAnimation = NO_ANIMATION
+                            Log.w(TAG, "Animation $animationIndex was refused by the renderer (${animationClips.size} available)")
+                        }
+                    } else if (playbackChanged) {
+                        nativeSetAnimationPlayback(nativeHandle, speed, loop, paused)
+                    }
+                    if (overlayNow != null) {
+                        val ov = overlayNow!!
+                        nativeSetAnimationOverlay(nativeHandle, ov.index, ov.mask, ov.weight, ov.speed, ov.loop, ov.fadeSeconds)
+                    }
+                    if (seekSeconds.isFinite()) nativeSeekAnimation(nativeHandle, seekSeconds)
                     val now = System.nanoTime()
                     val delta = ((now - lastFrame).toDouble() / 1_000_000_000.0).coerceIn(0.001, 0.1).toFloat()
                     lastFrame = now
+                    val channelsNow = faceChannels
+                    val activeFaceMap = customWeightsNow ?: exprPresetNow?.weights
+                    if (channelsNow.isNotEmpty()) {
+                        if (activeFaceMap != null) {
+                            val blinkVal = if (blinkEnabledNow) blinkController.advance(delta) else 0f
+                            val arr = FloatArray(channelsNow.size) { idx ->
+                                val ch = channelsNow[idx]
+                                val base = (activeFaceMap[ch] ?: 0f).coerceIn(0f, 1f)
+                                if (ch == "eyeBlinkLeft" || ch == "eyeBlinkRight") maxOf(base, blinkVal) else base
+                            }
+                            nativeSetFaceWeights(nativeHandle, arr)
+                        } else if (applyFaceNow) {
+                            nativeSetFaceWeights(nativeHandle, null)
+                        }
+                    }
                     if (lightingPresetId != null) {
                         nativeSetLightingPreset(nativeHandle, lightingPresetId!!)
                     }
@@ -477,7 +904,9 @@ class AvatarForgeSurfaceView(
                     if (exprIdNow != null) {
                         nativeApplyExpression(nativeHandle, exprIdNow!!)
                     }
-                    if (cameraPresetId != null) {
+                    if (cameraFocusNow != null) {
+                        nativeFocusCamera(nativeHandle, cameraFocusNow!!)
+                    } else if (cameraPresetId != null) {
                         nativeSetCameraPreset(nativeHandle, cameraPresetId!!)
                     } else if (resetCam) {
                         nativeResetCamera(nativeHandle)
@@ -487,6 +916,9 @@ class AvatarForgeSurfaceView(
                         }
                         if (deltaYaw != 0f || deltaPitch != 0f || zoomScale != 1f) {
                             nativeOrbitCamera(nativeHandle, deltaYaw, deltaPitch, zoomScale)
+                        }
+                        if (panRightNow != 0f || panUpNow != 0f) {
+                            nativePanCamera(nativeHandle, panRightNow, panUpNow)
                         }
                     }
                     if (clearHighlightNow) {
@@ -501,6 +933,23 @@ class AvatarForgeSurfaceView(
                         }
                     }
                     val presentedThisFrame = nativeRender(nativeHandle, delta)
+                    val rawState = nativeGetAnimationState(nativeHandle)
+                    if (rawState != null) {
+                        val state = AnimationPlaybackState.fromNative(rawState)
+                        playbackState = state
+                        playingAnimation = state.animation
+                        animationPositionSeconds = state.timeSeconds
+                        if (state.playing && presentedThisFrame) animatedFramesPresented.incrementAndGet()
+                        playbackStateListener?.let { listener -> mainHandler.post { listener(state) } }
+                        val events = eventTracker.update(state)
+                        if (events.isNotEmpty()) {
+                            animationEventsListener?.let { listener -> mainHandler.post { listener(events) } }
+                        }
+                    } else if (playingAnimation != NO_ANIMATION) {
+                        animationPositionSeconds = nativeGetAnimationTime(nativeHandle)
+                        if (presentedThisFrame) animatedFramesPresented.incrementAndGet()
+                    }
+                    val renderReturned = System.nanoTime()
                     val stats = nativeGetStats(nativeHandle)
                     check(stats.size == 9) { "AvatarForge returned ${stats.size} renderer statistics; expected 9." }
                     val frames = stats[0]
@@ -512,68 +961,301 @@ class AvatarForgeSurfaceView(
                     val outsideCorners = stats[6]
                     val glError = stats[7]
                     val eglError = stats[8]
+                    /* Android can take the Surface away while a frame is in flight. A swap that
+                       fails after the stop signal is the end of the session, not a renderer error:
+                       count it as a cut-off frame and leave the loop. Any swap failure while the
+                       session is still supposed to be rendering stays an error. */
+                    if (!(presentedThisFrame && framePresented) && eglError != 0 && (!running.get() || !surfaceReady)) {
+                        telemetry.recordShutdownCutOff(eglError)
+                        Log.i(TAG, "SHUTDOWN_CUTOFF frames=$frames presented=$presentedFrames eglError=0x${eglError.toString(16)} renderCallMs=${(renderReturned - now) / 1_000_000L}")
+                        break
+                    }
+                    /* A valid frame is one that was presented AND drew in-frustum model geometry. */
+                    val validFrame = presentedThisFrame && framePresented && drawCalls > 0 && triangles > 0 && boundsInFrustum
+                    telemetry.recordFrame(now, renderReturned, presentedThisFrame && framePresented, validFrame)
+                    val sinceStartNs = renderReturned - frameWaitStarted
                     if (!reportedFrame) {
-                        if (presentedThisFrame && framePresented && presentedFrames >= 3 && drawCalls > 0 && triangles > 0 && boundsInFrustum) {
+                        if (validFrame && presentedFrames >= 3) {
                             reportedFrame = true
                             recordSmokeResult("FRAME_PRESENTED", apiVersion, frames, drawCalls, triangles,
                                 presentedFrames, boundsInFrustum, outsideCorners, glError, eglError)
                             Log.i(TAG, "FRAME_PRESENTED api=$apiVersion frames=$frames presented=$presentedFrames draws=$drawCalls triangles=$triangles boundsInFrustum=$boundsInFrustum")
-                            onStatus("$backendLabel frame presented · $presentedFrames swaps · $drawCalls draws · $triangles tris")
-                        } else if (System.nanoTime() - frameWaitStarted > firstPresentBudgetNanos) {
+                            onStatus("$backendLabel frame presented · $presentedFrames successful swaps · $drawCalls draw calls · $triangles triangles")
+                        } else if (telemetry.validFrames == 0L && sinceStartNs > firstPresentBudgetNanos) {
+                            /* Frames are coming back from the renderer but none of them is a valid,
+                               presented model frame within the backend's startup budget. */
                             error("No drawable $backendLabel-presented model frame within $firstPresentBudgetSeconds seconds " +
                                 "(frames=$frames presented=$presentedFrames framePresented=$framePresented " +
                                 "draws=$drawCalls triangles=$triangles boundsInFrustum=$boundsInFrustum " +
                                 "outsideCorners=$outsideCorners glError=0x${glError.toString(16)} eglError=0x${eglError.toString(16)})")
+                        } else if (!slowStartReported && sinceStartNs > NO_VALID_FRAME_TIMEOUT_NS) {
+                            /* Valid frames exist but fewer than three arrived in the first window.
+                               The renderer works and is slow; say so with the measured numbers and
+                               keep rendering instead of tearing a working session down. */
+                            slowStartReported = true
+                            val lastMs = (renderReturned - now) / 1_000_000L
+                            Log.w(TAG, "SLOW_START validFrames=${telemetry.validFrames} elapsedMs=${sinceStartNs / 1_000_000L} lastRenderCallMs=$lastMs")
+                            onStatus("Renderer is presenting slowly: ${telemetry.validFrames} valid frame(s) in " +
+                                "${sinceStartNs / 1_000_000_000L} s, last render call $lastMs ms · $drawCalls draw calls · $triangles triangles. Still rendering.")
                         }
+                    } else if (telemetry.nanosSinceLastValidFrame(renderReturned) > STALL_TIMEOUT_NS) {
+                        if (!stallReported) {
+                            stallReported = true
+                            telemetry.stallEvents++
+                            val stalledSeconds = telemetry.nanosSinceLastValidFrame(renderReturned) / 1_000_000_000L
+                            Log.e(TAG, "STALL no valid frame for ${stalledSeconds}s frames=$frames presented=$presentedFrames draws=$drawCalls glError=0x${glError.toString(16)} eglError=0x${eglError.toString(16)}")
+                            onStatus("FAILED: no valid frame presented for $stalledSeconds s " +
+                                "(framePresented=$framePresented draws=$drawCalls triangles=$triangles boundsInFrustum=$boundsInFrustum " +
+                                "glError=0x${glError.toString(16)} eglError=0x${eglError.toString(16)}). Renderer is still retrying.")
+                        }
+                    } else if (stallReported && validFrame) {
+                        stallReported = false
+                        onStatus("Renderer recovered: valid frames are being presented again · $drawCalls draw calls · $triangles triangles")
+                    }
+                    if (telemetry.shouldPublish(renderReturned)) {
+                        val metrics = nativeGetMetrics(nativeHandle)
+                        val snapshot = telemetry.snapshot(renderReturned, metrics)
+                        latestTelemetry = snapshot
+                        /* A diagnostics listener must never be able to stop the renderer. */
+                        runCatching { onTelemetry?.invoke(snapshot) }
+                            .onFailure { Log.e(TAG, "Telemetry listener failed", it) }
                     }
                     if (verifyVisiblePixels && presentedThisFrame && presentedFrames >= 3 &&
                         drawCalls > 0 && triangles > 0 && boundsInFrustum && !pixelCopyComplete.get()) {
-                        // Finish GPU work for the presented frame and hold the next frame until
-                        // PixelCopy completes. On software SwiftShader emulators, submitting new
-                        // frames back-to-back starves SurfaceFlinger's PixelCopy readback until
-                        // the 15s timeout fires.
+                        /* Drain both GLES command queues and backend idle barriers before PixelCopy
+                           so SurfaceFlinger's 500 ms readback window never races an in-flight frame
+                           on slow software emulators or tiled mobile GPUs. */
+                        GLES20.glFinish()
                         nativeWaitIdle(nativeHandle)
                         requestVisiblePixelCopy(apiVersion, frames, drawCalls, triangles, presentedFrames,
                             boundsInFrustum, outsideCorners, glError, eglError)
-                        while (pixelCopyPending.get() && running.get() && surfaceReady) {
-                            Thread.sleep(5)
-                        }
+                        while (pixelCopyPending.get() && running.get() && surfaceReady) Thread.sleep(5)
                     }
                     val remaining = 16_666_667L - (System.nanoTime() - now)
                     if (remaining > 0L) Thread.sleep(remaining / 1_000_000L, (remaining % 1_000_000L).toInt())
                 }
             } catch (failure: Throwable) {
-                val message = failure.message ?: failure.javaClass.simpleName
-                failureStatus = "AvatarForge renderer failed: $message"
+                /* Say so when the Surface had already been taken away: an exception that arrives
+                   after the stop signal is a start or a frame that Android interrupted. */
+                val interrupted = !running.get() || !surfaceReady
+                val message = (if (interrupted) "Surface was released while the renderer was starting or drawing: " else "") +
+                    (failure.message ?: failure.javaClass.simpleName)
                 recordSmokeResult("FAILED", error = message)
                 Log.e(TAG, "Renderer failed: $message", failure)
+                terminalFailure = "AvatarForge renderer failed: $message"
+                onStatus("AvatarForge renderer failed: $message")
             } finally {
-                val cleanupFailure = if (nativeHandle != 0L) {
-                    runCatching { nativeDestroy(nativeHandle) }.exceptionOrNull()
-                } else {
-                    null
+                /* Take the final measured snapshot while the native session still exists. */
+                val finalSnapshot = if (nativeHandle != 0L) {
+                    runCatching {
+                        session?.snapshot(System.nanoTime(), nativeGetMetrics(nativeHandle))
+                    }.getOrNull()
+                } else null
+                var cleanupFailure: String? = null
+                if (nativeHandle != 0L) runCatching { nativeDestroy(nativeHandle) }
+                    .onFailure { cleanupFailure = "AvatarForge cleanup failed: ${it.message ?: it.javaClass.simpleName}" }
+                /* The first real cause and a teardown failure are reported together. Neither may
+                   replace the other, and neither may be replaced by the generic stopped state. */
+                val terminalStatus = listOfNotNull(terminalFailure, cleanupFailure)
+                    .joinToString("; ")
+                    .takeIf { it.isNotEmpty() }
+                if (finalSnapshot != null) {
+                    latestTelemetry = finalSnapshot
+                    runCatching { onTelemetry?.invoke(finalSnapshot) }
+                    persistTelemetry(finalSnapshot, terminalStatus)
                 }
                 running.set(false)
                 if (renderThread === Thread.currentThread()) renderThread = null
-
-                // Do not overwrite the actual renderer failure with the generic stopped state.
-                // The instrumentation gate and the app status panel need the first real cause.
-                val terminalMessages = mutableListOf<String>()
-                failureStatus?.let(terminalMessages::add)
-                cleanupFailure?.let {
-                    terminalMessages.add("AvatarForge cleanup failed: ${it.message ?: it.javaClass.simpleName}")
-                }
-                val finalStatus = when {
-                    terminalMessages.isNotEmpty() -> terminalMessages.joinToString("; ")
-                    surfaceReady -> "AvatarForge renderer stopped."
-                    else -> "AvatarForge surface released."
-                }
-                onStatus(finalStatus)
+                /* The reason a session ended must remain the last status. Reporting a generic
+                   "stopped" line here used to overwrite the failure message, which is how the
+                   production-surface CI test came to fail with no visible cause. */
+                onStatus(
+                    terminalStatus
+                        ?: if (surfaceReady) "AvatarForge renderer stopped." else "AvatarForge surface released."
+                )
             }
         }, "AvatarForge-GLES-Render")
         worker.priority = Thread.NORM_PRIORITY
         renderThread = worker
         worker.start()
+    }
+
+    /** Render-thread-only accumulator behind [RendererTelemetry]. */
+    private inner class TelemetrySession(
+        private val backend: String,
+        private val apiVersion: String,
+        private val deviceName: String
+    ) {
+        private val startedNs = System.nanoTime()
+        private val presentIntervals = FrameSampleWindow(FRAME_WINDOW)
+        private val renderCalls = FrameSampleWindow(FRAME_WINDOW)
+        private var lastPresentNs = 0L
+        private var lastValidNs = 0L
+        private var lastPublishNs = 0L
+        private var framesRequested = 0L
+        private var framesPresented = 0L
+        private var framesNotPresented = 0L
+        private var framesWithoutValidContent = 0L
+        private var framesCutOffByShutdown = 0
+        private var shutdownEglError = 0
+        var validFrames = 0L
+            private set
+        var stallEvents = 0
+
+        /** The frame whose swap failed because Android released the Surface during shutdown. */
+        fun recordShutdownCutOff(eglError: Int) {
+            framesRequested++
+            framesCutOffByShutdown++
+            shutdownEglError = eglError
+        }
+
+        fun recordFrame(callStartNs: Long, callEndNs: Long, presented: Boolean, valid: Boolean) {
+            framesRequested++
+            renderCalls.add(callEndNs - callStartNs)
+            if (presented) {
+                framesPresented++
+                if (lastPresentNs != 0L) presentIntervals.add(callEndNs - lastPresentNs)
+                lastPresentNs = callEndNs
+            } else {
+                framesNotPresented++
+            }
+            if (valid) {
+                validFrames++
+                lastValidNs = callEndNs
+            } else {
+                framesWithoutValidContent++
+            }
+        }
+
+        fun nanosSinceLastValidFrame(nowNs: Long): Long =
+            if (lastValidNs == 0L) nowNs - startedNs else nowNs - lastValidNs
+
+        fun shouldPublish(nowNs: Long): Boolean {
+            if (lastPublishNs != 0L && nowNs - lastPublishNs < TELEMETRY_PERIOD_NS) return false
+            lastPublishNs = nowNs
+            return true
+        }
+
+        fun snapshot(nowNs: Long, metrics: LongArray?): RendererTelemetry {
+            check(metrics != null && metrics.size == METRIC_COUNT && metrics[0] == METRIC_LAYOUT_VERSION) {
+                "AvatarForge returned an unexpected renderer metric layout (size=${metrics?.size}, version=${metrics?.getOrNull(0)})."
+            }
+            fun millis(index: Int): Double = if (metrics[index] < 0L) -1.0 else metrics[index] / 1000.0
+            val runtime = Runtime.getRuntime()
+            return RendererTelemetry(
+                backend = backend,
+                apiVersion = apiVersion,
+                deviceName = deviceName,
+                assetName = glbFile.name,
+                assetBytes = glbFile.length(),
+                surfaceWidth = surfaceWidth,
+                surfaceHeight = surfaceHeight,
+                uptimeMs = (nowNs - startedNs) / 1_000_000L,
+                framesRequested = framesRequested,
+                framesPresented = framesPresented,
+                framesNotPresented = framesNotPresented,
+                framesWithoutValidContent = framesWithoutValidContent,
+                stallEvents = stallEvents,
+                framesCutOffByShutdown = framesCutOffByShutdown,
+                shutdownEglError = shutdownEglError,
+                frameSamples = presentIntervals.count(),
+                fps = presentIntervals.ratePerSecond(),
+                frameIntervalP50Ms = presentIntervals.percentileMs(50.0),
+                frameIntervalP95Ms = presentIntervals.percentileMs(95.0),
+                frameIntervalP99Ms = presentIntervals.percentileMs(99.0),
+                frameIntervalMaxMs = presentIntervals.maxMs(),
+                renderCallP50Ms = renderCalls.percentileMs(50.0),
+                renderCallP95Ms = renderCalls.percentileMs(95.0),
+                renderCallMaxMs = renderCalls.maxMs(),
+                lastCpuMs = millis(6),
+                lastSwapMs = millis(7),
+                drawCalls = metrics[11].toInt(),
+                trianglesDrawn = metrics[10].toInt(),
+                verticesUploaded = metrics[9].toInt(),
+                modelVertices = metrics[26].toInt(),
+                modelTriangles = metrics[27].toInt(),
+                submeshes = metrics[28].toInt(),
+                joints = metrics[29].toInt(),
+                glbImportMs = millis(1),
+                initialPoseMs = millis(2),
+                rendererInitMs = millis(3),
+                nativeCreateMs = millis(4),
+                firstFrameMs = millis(5),
+                textureBytes = metrics[12],
+                geometryBytes = metrics[13],
+                renderTargetBytes = metrics[14],
+                msaaSamples = metrics[15].toInt(),
+                shadowMapSize = metrics[16].toInt(),
+                bloomLevels = metrics[17].toInt(),
+                qualityLevel = metrics[18].toInt(),
+                glErrorFrames = metrics[19].toInt(),
+                lastGlError = metrics[20].toInt(),
+                /* The native counter includes the swap that failed on the cut-off frame. That frame
+                   is reported in framesCutOffByShutdown, so it is not counted twice as an error. */
+                eglErrorFrames = (metrics[21].toInt() - framesCutOffByShutdown).coerceAtLeast(0),
+                failedDrawCalls = metrics[22].toInt(),
+                cameraYawDeg = metrics[23] / 1000.0,
+                cameraPitchDeg = metrics[24] / 1000.0,
+                cameraDistanceM = metrics[25] / 1_000_000.0,
+                nativeHeapBytes = Debug.getNativeHeapAllocatedSize(),
+                javaHeapBytes = runtime.totalMemory() - runtime.freeMemory(),
+                nativeSessionsCreated = metrics[30],
+                nativeSessionsDestroyed = metrics[31]
+            )
+        }
+    }
+
+    /**
+     * Writes the final measured snapshot of a render session next to the renderer report:
+     * app-private external files (readable with adb / run-as) and the public Downloads
+     * diagnostics folder. A write failure is logged and never hides the session result.
+     */
+    private fun persistTelemetry(snapshot: RendererTelemetry, failure: String?) {
+        val report = snapshot.toJson()
+            .put("updatedAtEpochMs", System.currentTimeMillis())
+            .put("sessionResult", if (failure == null) "ENDED" else "FAILED")
+            .put("failure", failure ?: "")
+            .put("assetSha256", evidenceAssetSha256())
+            .put("build", evidenceBuild())
+        val text = runCatching { report.toString(2) }.getOrElse { failure2 ->
+            Log.e(TAG, "Could not serialise renderer telemetry", failure2)
+            return
+        }
+        runCatching {
+            context.getExternalFilesDir(null)?.let { directory ->
+                File(directory, TELEMETRY_FILE).writeText(text, Charsets.UTF_8)
+            }
+        }.onFailure { Log.e(TAG, "Could not save renderer telemetry to app files", it) }
+        runCatching {
+            DiagnosticDownloads.save(context, TELEMETRY_FILE, "application/json") { output ->
+                output.write(text.toByteArray(Charsets.UTF_8))
+            }
+        }.onFailure { Log.e(TAG, "Could not save renderer telemetry to Downloads", it) }
+        Log.i(TAG, "TELEMETRY " + report.toString())
+    }
+
+    /* Build, device and asset identity for the saved reports (see EvidenceIdentity). Hashing reads
+       whole files, so the UI thread only ever receives values that the render thread has already
+       computed; the render thread computes them with its first report, before the import. */
+    private fun onUiThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
+
+    private fun evidenceBuild(): Any {
+        val identity = runCatching {
+            if (onUiThread()) EvidenceIdentity.buildIfReady() else EvidenceIdentity.build(context)
+        }.getOrNull()
+        return identity ?: org.json.JSONObject.NULL
+    }
+
+    /* The digest is kept for the life of the view, so the final report still carries it when the
+       file has been removed in the meantime. */
+    private fun evidenceAssetSha256(): String {
+        val known = assetDigest
+        if (known.isNotEmpty()) return known
+        val computed = runCatching {
+            if (onUiThread()) EvidenceIdentity.assetSha256IfReady(glbFile) else EvidenceIdentity.assetSha256(glbFile)
+        }.getOrDefault("")
+        if (computed.isNotEmpty()) assetDigest = computed
+        return computed
     }
 
     private fun recordSmokeResult(
@@ -619,6 +1301,8 @@ class AvatarForgeSurfaceView(
             .put("updatedAtEpochMs", System.currentTimeMillis())
             .put("asset", glbFile.name)
             .put("assetBytes", glbFile.length())
+            .put("assetSha256", evidenceAssetSha256())
+            .put("build", evidenceBuild())
             .put("status", status)
             .put("backend", "OpenGL ES")
             .put("apiVersion", apiVersion)
@@ -638,6 +1322,8 @@ class AvatarForgeSurfaceView(
             .put("screenshotDownloadsUri", preferences.getString("downloads_screenshot_uri", null))
             .put("error", error)
             .put("downloadsDirectory", DiagnosticDownloads.locationLabel())
+            /* Latest measured snapshot (at most about one second old); null before the first frame. */
+            .put("telemetry", latestTelemetry?.toJson() ?: org.json.JSONObject.NULL)
         runCatching {
             val uri = DiagnosticDownloads.save(
                 context,
@@ -746,6 +1432,7 @@ class AvatarForgeSurfaceView(
                                 presentedFrames, boundsInFrustum, outsideCorners, glError, eglError, error = message)
                             onStatus(message)
                         } else {
+                            Log.w(TAG, "PixelCopy attempt $attempt failed (result=$copyResult); retrying after next presented frame")
                             onStatus("PixelCopy attempt $attempt failed (result=$copyResult); retrying after next presented frame")
                         }
                         return@request
@@ -868,6 +1555,7 @@ class AvatarForgeSurfaceView(
     ): Long
     private external fun nativeResize(handle: Long, width: Int, height: Int)
     private external fun nativeOrbitCamera(handle: Long, deltaYawDeg: Float, deltaPitchDeg: Float, zoomScale: Float)
+    private external fun nativePanCamera(handle: Long, deltaRightFrac: Float, deltaUpFrac: Float)
     private external fun nativeResetCamera(handle: Long)
     private external fun nativeSetCameraPreset(handle: Long, presetId: Int)
     private external fun nativeSetLightingPreset(handle: Long, presetId: Int)
@@ -879,11 +1567,81 @@ class AvatarForgeSurfaceView(
     private external fun nativeApplyExpression(handle: Long, expressionId: Int)
     private external fun nativePickRegion(handle: Long, normX: Float, normY: Float): FloatArray
     private external fun nativeClearHighlight(handle: Long)
+    private external fun nativeFocusCamera(handle: Long, focus: Int): Boolean
     private external fun nativeRender(handle: Long, deltaSeconds: Float): Boolean
     private external fun nativeWaitIdle(handle: Long)
     private external fun nativeGetInfo(handle: Long): String
     private external fun nativeGetStats(handle: Long): IntArray
+    private external fun nativeGetMetrics(handle: Long): LongArray?
+    private external fun nativeGetAnimations(handle: Long): Array<String>?
+    private external fun nativeGetAnimationInfo(handle: Long): IntArray?
+    private external fun nativeSetAnimation(handle: Long, animation: Int, speed: Float, loop: Boolean): Boolean
+    private external fun nativeCrossFadeAnimation(handle: Long, animation: Int, fadeSeconds: Float, speed: Float, loop: Boolean): Boolean
+    private external fun nativeSetAnimationOverlay(handle: Long, animation: Int, mask: Int, weight: Float, speed: Float, loop: Boolean, fadeSeconds: Float): Boolean
+    private external fun nativeGetAnimationState(handle: Long): FloatArray?
+    private external fun nativeSetAnimationPlayback(handle: Long, speed: Float, loop: Boolean, paused: Boolean)
+    private external fun nativeSeekAnimation(handle: Long, seconds: Float)
+    private external fun nativeGetAnimationTime(handle: Long): Float
+    private external fun nativeGetFaceChannels(handle: Long): Array<String>?
+    private external fun nativeSetFaceWeights(handle: Long, weights: FloatArray?): Boolean
+    private external fun nativeImportMotions(handle: Long, path: String): String?
     private external fun nativeDestroy(handle: Long)
+
+    private fun refreshAnimationsAndFaceRig(handle: Long) {
+        val clips = parseAnimations(nativeGetAnimations(handle))
+        val infoInts = nativeGetAnimationInfo(handle)
+        val entries = clips.mapIndexed { idx, clip ->
+            val base = idx * 5
+            if (infoInts != null && base + 4 < infoInts.size) {
+                AnimationEntry(
+                    index = clip.index,
+                    name = clip.name,
+                    durationSeconds = clip.durationSeconds,
+                    looping = infoInts[base] != 0,
+                    imported = infoInts[base + 1] != 0,
+                    movesRoot = infoInts[base + 2] != 0,
+                    travels = infoInts[base + 3] != 0
+                )
+            } else {
+                AnimationEntry(index = clip.index, name = clip.name, durationSeconds = clip.durationSeconds)
+            }
+        }
+        val library = AnimationLibrary(entries)
+        val channels = nativeGetFaceChannels(handle)?.toList().orEmpty()
+        animationClips = clips
+        animationLibrary = library
+        faceChannels = channels
+        Log.i(TAG, "ANIMATIONS count=${clips.size} faceChannels=${channels.size} names=${clips.joinToString(",") { it.name }}")
+        animationListener?.let { listener -> mainHandler.post { listener(clips) } }
+        animationLibraryListener?.let { listener -> mainHandler.post { listener(library) } }
+        faceChannelsListener?.let { listener -> mainHandler.post { listener(channels) } }
+    }
+
+    private fun parseMotionImport(line: String?): MotionImportResult {
+        if (line.isNullOrBlank()) {
+            return MotionImportResult(-1, 0, 0, 0, 0, 0, false, "No motion import response from native engine.")
+        }
+        val parts = line.split('|', limit = 8)
+        return MotionImportResult(
+            rc = parts.getOrNull(0)?.toIntOrNull() ?: -1,
+            sourceJoints = parts.getOrNull(1)?.toIntOrNull() ?: 0,
+            recognisedJoints = parts.getOrNull(2)?.toIntOrNull() ?: 0,
+            mappedJoints = parts.getOrNull(3)?.toIntOrNull() ?: 0,
+            animationsInFile = parts.getOrNull(4)?.toIntOrNull() ?: 0,
+            animationsAdded = parts.getOrNull(5)?.toIntOrNull() ?: 0,
+            compatible = (parts.getOrNull(6)?.toIntOrNull() ?: 0) != 0,
+            message = parts.getOrNull(7)?.ifBlank { "Completed." } ?: "Completed."
+        )
+    }
+
+    private fun parseAnimations(entries: Array<String>?): List<AnimationClip> =
+        entries.orEmpty().mapIndexed { index, entry ->
+            AnimationClip(
+                index = index,
+                name = entry.substringBeforeLast('|').ifBlank { "animation ${index + 1}" },
+                durationSeconds = entry.substringAfterLast('|', "0").toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+            )
+        }
 
     companion object {
         private const val TAG = "AvatarForge"
@@ -891,6 +1649,28 @@ class AvatarForgeSurfaceView(
         private const val MIN_VISIBLE_PIXELS = 5_000
         private const val MAX_PIXEL_COPY_ATTEMPTS = 3
         private const val PIXEL_COPY_TIMEOUT_MS = 15_000L
+        /** Fail only when frames return for this long without a single valid presented frame. */
+        private const val NO_VALID_FRAME_TIMEOUT_NS = 15_000_000_000L
+        /** After a session has rendered, report (not kill) a gap this long with no valid frame. */
+        private const val STALL_TIMEOUT_NS = 15_000_000_000L
+        private const val TELEMETRY_PERIOD_NS = 1_000_000_000L
+        private const val FRAME_WINDOW = 240
+        /** Must match nativeGetMetrics in avatarforge_renderer_jni.cpp. */
+        private const val METRIC_COUNT = 32
+        private const val METRIC_LAYOUT_VERSION = 1L
+        const val TELEMETRY_FILE = "renderer_telemetry.json"
+        /** "No animation": the model stands in its rest pose. */
+        const val NO_ANIMATION = -1
+
+        /**
+         * Most recent measured snapshot from any AvatarForge render session in this process,
+         * including the final snapshot of a session that has ended. Null until a renderer has
+         * produced one. Diagnostics screens and instrumentation read this instead of guessing.
+         */
+        @Volatile
+        var latestTelemetry: RendererTelemetry? = null
+            private set
+
         init { System.loadLibrary("mega_hub_avatarforge") }
     }
 }

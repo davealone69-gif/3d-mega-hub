@@ -25,6 +25,17 @@ enum class LightingPreset(val nativeId: Int, val label: String) {
     DRAMATIC_RIM(2, "Dramatic Rim"),
     NOIR_RIM(5, "Noir Rim"),
     OVERCAST(3, "Overcast"),
+    CYBER_NEON(6, "Cyber Neon"),
+}
+
+/**
+ * Single-finger viewport drag interaction mode in the Studio HUD.
+ * Two-finger pinch-to-zoom remains active in every mode.
+ */
+enum class ViewportDragMode(val label: String) {
+    ROTATE("Rotate"),
+    ZOOM("Zoom"),
+    PAN("Pan"),
 }
 
 /**
@@ -118,6 +129,7 @@ data class AvatarCustomizationState(
             Build.ATHLETIC -> "athletic build"
             Build.MUSCULAR -> "muscular build"
             Build.HEAVY -> "heavy build"
+            Build.CURVY -> "curvy build"
         }
         val hairWord = when (hairStyle) {
             HairStyle.NONE -> "bald"
@@ -130,6 +142,11 @@ data class AvatarCustomizationState(
             HairStyle.BRAIDS -> "braided hair"
             HairStyle.AFRO -> "afro hair"
             HairStyle.MOHAWK -> "mohawk hair"
+            HairStyle.BOB -> "bob hair"
+            HairStyle.BANGS -> "long hair with bangs"
+            HairStyle.CURLY -> "curly hair"
+            HairStyle.BOX_BRAIDS -> "box braids hair"
+            HairStyle.UNDERCUT -> "undercut hair"
         }
         val outfitWord = when (outfit) {
             Outfit.NONE -> "base anatomy"
@@ -142,6 +159,7 @@ data class AvatarCustomizationState(
             Outfit.SPACESUIT -> "spacesuit"
             Outfit.ATHLETIC -> "athletic wear"
             Outfit.COAT -> "long coat"
+            Outfit.SWIMWEAR -> "swimwear"
         }
         parts += sexWord
         parts += buildWord
@@ -160,8 +178,9 @@ data class AvatarCustomizationState(
             Outfit.ARMOR_PLATE -> Footwear.SABATON
             Outfit.ARMOR_LEATHER, Outfit.SPACESUIT, Outfit.COAT -> Footwear.BOOT
             Outfit.TSHIRT, Outfit.JEANS_JACKET, Outfit.ATHLETIC -> Footwear.SNEAKER
-            Outfit.DRESS, Outfit.SUIT -> Footwear.BOOT
-            Outfit.NONE -> Footwear.NONE
+            Outfit.DRESS -> Footwear.HEEL
+            Outfit.SUIT -> Footwear.BOOT
+            Outfit.NONE, Outfit.SWIMWEAR -> Footwear.NONE
         }
         return AvatarSpec(
             sex = sex,
@@ -183,6 +202,7 @@ data class AvatarCustomizationState(
             Outfit.DRESS,
             Outfit.SUIT,
             Outfit.ATHLETIC,
+            Outfit.SWIMWEAR,
             Outfit.COAT,
             Outfit.ARMOR_PLATE,
             Outfit.ARMOR_LEATHER,
@@ -200,6 +220,11 @@ data class AvatarCustomizationState(
             HairStyle.BRAIDS -> "Braids"
             HairStyle.AFRO -> "Afro"
             HairStyle.MOHAWK -> "Mohawk"
+            HairStyle.BOB -> "Bob"
+            HairStyle.BANGS -> "Bangs"
+            HairStyle.CURLY -> "Curly"
+            HairStyle.BOX_BRAIDS -> "Box Braids"
+            HairStyle.UNDERCUT -> "Undercut"
         }
 
         fun displayName(outfit: Outfit): String = when (outfit) {
@@ -213,6 +238,7 @@ data class AvatarCustomizationState(
             Outfit.SPACESUIT -> "Spacesuit"
             Outfit.ATHLETIC -> "Athletic"
             Outfit.COAT -> "Coat"
+            Outfit.SWIMWEAR -> "Swimwear"
         }
 
         fun displayName(build: Build): String = when (build) {
@@ -221,6 +247,7 @@ data class AvatarCustomizationState(
             Build.ATHLETIC -> "Athletic"
             Build.MUSCULAR -> "Muscular"
             Build.HEAVY -> "Heavy"
+            Build.CURVY -> "Curvy"
         }
 
         fun displayName(sex: Sex): String = when (sex) {

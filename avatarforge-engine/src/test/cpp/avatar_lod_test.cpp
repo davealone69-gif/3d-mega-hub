@@ -70,6 +70,30 @@ int main() {
           !rejected.build(vertices.data(), vertices.size(), indices.data(), indices.size() - 1,
                           &submesh, 1));
     check("failed build leaves no partial levels", rejected.levelCount() == 0);
+
+    {
+        std::vector<uint32_t> pairedIndices = indices;
+        pairedIndices.insert(pairedIndices.end(), indices.begin(), indices.end());
+        af_submesh skinAndHair[2]{};
+        skinAndHair[0] = submesh;
+        skinAndHair[0].region = 0; /* skin */
+        skinAndHair[1] = submesh;
+        skinAndHair[1].region = 15; /* hair card */
+        skinAndHair[1].index_offset = static_cast<int32_t>(indices.size());
+
+        af::AvatarLodSet regionLod;
+        check("multi-region indexed mesh builds",
+              regionLod.build(vertices.data(), vertices.size(), pairedIndices.data(),
+                              pairedIndices.size(), skinAndHair, 2));
+        check("hair-card submesh keeps denser silhouette than skin at LOD1",
+              regionLod.levelCount() >= 2 &&
+              regionLod.level(1).submeshes.size() == 2 &&
+              regionLod.level(1).submeshes[1].indexCount > regionLod.level(1).submeshes[0].indexCount);
+        check("hair-card submesh still simplifies below LOD0",
+              regionLod.levelCount() >= 2 &&
+              regionLod.level(1).submeshes[1].indexCount < indices.size());
+    }
+
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED",
                 failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

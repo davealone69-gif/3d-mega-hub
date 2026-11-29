@@ -1,5 +1,6 @@
 /*
- * af_avatar_lod.cpp -- deterministic index-only clustering for the single-avatar render path.
+ * Deterministic index-only clustering for the single-avatar render path, plus the rest-pose
+ * surface-area measurement each level needs for screen-space LOD selection (af_lod_select.h).
  */
 #include "af_avatar_lod.h"
 
@@ -13,11 +14,79 @@
 namespace af {
 namespace {
 
-/* Mobile-first simplification targets: approximately 12% and 5% of source triangles.
-   These are targets, not guarantees: topology, UV seams and skin-weight boundaries can
-   limit simplification, so runtime selection must always use measured generated counts. */
+/*
+ * Sums the areas of the triangles an index range selects, from the rest-pose positions.
+ *
+ * This is a measurement of the level as built, not an estimate from its bounding box: a bbox says
+ * nothing about how much surface is folded inside it, and the whole point of the number is to
+ * relate triangle size to pixel size. Returns false -- and leaves *outAreaM2 untouched -- when an
+ * index is out of range or a coordinate is not finite, so a caller can never report an area it did
+ * not actually measure.
+ */
+bool measureIndexRangeAreaM2(const af_vertex* vertices, size_t vertexCount,
+                             const uint32_t* indices, size_t first, size_t count,
+                             float* outAreaM2) {
+    if (!vertices || !indices || !outAreaM2) return false;
+    if (count % 3 != 0) return false;
+    if (first > std::numeric_limits<size_t>::max() - count) return false;
+    double area = 0.0;
+    for (size_t t = first; t + 2 < first + count; t += 3) {
+        const uint32_t i0 = indices[t], i1 = indices[t + 1], i2 = indices[t + 2];
+        if (i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount) return false;
+        const float* a = vertices[i0].pos;
+        const float* b = vertices[i1].pos;
+        const float* c = vertices[i2].pos;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(a[axis]) || !std::isfinite(b[axis]) || !std::isfinite(c[axis])) {
+                return false;
+            }
+        }
+        const double ux = double(b[0]) - double(a[0]);
+        const double uy = double(b[1]) - double(a[1]);
+        const double uz = double(b[2]) - double(a[2]);
+        const double vx = double(c[0]) - double(a[0]);
+        const double vy = double(c[1]) - double(a[1]);
+        const double vz = double(c[2]) - double(a[2]);
+        const double cx = uy * vz - uz * vy;
+        const double cy = uz * vx - ux * vz;
+        const double cz = ux * vy - uy * vx;
+        area += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
+    }
+    if (!std::isfinite(area) || area < 0.0) return false;
+    *outAreaM2 = static_cast<float>(area);
+    return true;
+}
+
+/* Mobile-first simplification targets: approximately 12% and 5% of source triangles for general
+   surface submeshes. Hair, lash, hair-card, and facial detail submeshes carry silhouettes made of
+   many narrow shapes rather than smooth sheets; a 5% cluster grid merges neighbouring strands into
+   thin spikes, so those regions keep higher fractions when simplified. */
 constexpr float kLodFractions[2] = {0.12f, 0.05f};
+constexpr float kFibreLodFractions[2] = {0.55f, 0.28f};
+constexpr float kDetailLodFractions[2] = {0.75f, 0.50f};
 constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
+
+constexpr int32_t kRegionEyeL     = 1;
+constexpr int32_t kRegionEyeR     = 2;
+constexpr int32_t kRegionTeeth    = 3;
+constexpr int32_t kRegionLips     = 5;
+constexpr int32_t kRegionHair     = 6;
+constexpr int32_t kRegionLash     = 7;
+constexpr int32_t kRegionCorneaL  = 13;
+constexpr int32_t kRegionCorneaR  = 14;
+constexpr int32_t kRegionHairCard = 15;
+
+float lodFractionForRegion(int32_t region, size_t pass) {
+    if (region == kRegionHair || region == kRegionLash || region == kRegionHairCard) {
+        return kFibreLodFractions[pass];
+    }
+    if (region == kRegionEyeL || region == kRegionEyeR ||
+        region == kRegionCorneaL || region == kRegionCorneaR ||
+        region == kRegionLips || region == kRegionTeeth) {
+        return kDetailLodFractions[pass];
+    }
+    return kLodFractions[pass];
+}
 
 struct EdgeKey {
     uint32_t a;
@@ -218,6 +287,8 @@ std::vector<uint32_t> simplifySubmesh(const af_vertex* vertices, size_t vertexCo
 void AvatarLodSet::clear() {
     indices_.clear();
     levels_.clear();
+    levelAreaM2_.clear();
+    areasValid_ = false;
 }
 
 const AvatarLodLevel& AvatarLodSet::level(int index) const {
@@ -228,6 +299,19 @@ const AvatarLodLevel& AvatarLodSet::level(int index) const {
 
 int AvatarLodSet::triangleCount(int index) const {
     return static_cast<int>(level(index).indexCount / 3);
+}
+
+float AvatarLodSet::surfaceAreaM2(int index) const {
+    if (!areasValid_ || index < 0 || static_cast<size_t>(index) >= levelAreaM2_.size()) return 0.0f;
+    return levelAreaM2_[static_cast<size_t>(index)];
+}
+
+float AvatarLodSet::meanTriangleAreaM2(int index) const {
+    const int triangles = triangleCount(index);
+    if (!areasValid_ || triangles <= 0) return 0.0f;
+    const float area = surfaceAreaM2(index);
+    if (!(area > 0.0f)) return 0.0f;
+    return area / static_cast<float>(triangles);
 }
 
 bool AvatarLodSet::build(const af_vertex* restVertices, size_t vertexCount,
@@ -278,7 +362,7 @@ bool AvatarLodSet::build(const af_vertex* restVertices, size_t vertexCount,
         levels_.push_back(std::move(full));
         if (indexCount == 0 || vertexCount == 0) return true;
 
-        for (float fraction : kLodFractions) {
+        for (size_t pass = 0; pass < 2; ++pass) {
             AvatarLodLevel candidate;
             candidate.firstIndex = static_cast<uint32_t>(indices_.size());
             candidate.submeshes.resize(submeshCount);
@@ -287,6 +371,7 @@ bool AvatarLodSet::build(const af_vertex* restVertices, size_t vertexCount,
             for (size_t i = 0; i < submeshCount; ++i) {
                 const size_t first = static_cast<size_t>(submeshes[i].index_offset);
                 const size_t count = static_cast<size_t>(submeshes[i].index_count);
+                const float fraction = lodFractionForRegion(submeshes[i].region, pass);
                 simplifiedSubmeshes[i] = simplifySubmesh(restVertices, vertexCount, sourceIndices,
                                                            first, count, fraction);
                 candidateCount += simplifiedSubmeshes[i].size();
@@ -304,6 +389,28 @@ bool AvatarLodSet::build(const af_vertex* restVertices, size_t vertexCount,
             }
             candidate.indexCount = static_cast<uint32_t>(candidateCount);
             levels_.push_back(std::move(candidate));
+        }
+
+        /* Measure every level's rest-pose surface area while the source geometry is still in hand.
+           The renderer uses these to pick a level from the size its triangles land on the screen
+           (af_lod_select.h). A level whose area cannot be measured makes the whole set unusable for
+           screen-space selection: the renderer would have to compare a measured level against an
+           unmeasured one, so it is told "no areas" instead and keeps its existing behaviour. */
+        std::vector<float> areas;
+        areas.reserve(levels_.size());
+        bool measured = true;
+        for (const AvatarLodLevel& item : levels_) {
+            float area = 0.0f;
+            if (!measureIndexRangeAreaM2(restVertices, vertexCount, indices_.data(),
+                                         item.firstIndex, item.indexCount, &area)) {
+                measured = false;
+                break;
+            }
+            areas.push_back(area);
+        }
+        if (measured) {
+            levelAreaM2_ = std::move(areas);
+            areasValid_ = true;
         }
         return true;
     } catch (...) {

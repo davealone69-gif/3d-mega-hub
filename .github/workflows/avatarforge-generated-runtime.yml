@@ -62,9 +62,9 @@ jobs:
           emulator-options: -memory 6144 -cores 4 -no-window -no-audio -no-boot-anim -gpu swangle -camera-back none -no-snapshot -wipe-data
           emulator-boot-timeout: 900
           disable-animations: true
-          script: bash .github/scripts/run-generated-runtime.sh
+          script: bash .github/scripts/generated-runtime.sh com.davemega.hub.avatarforge.GeneratedAvatarRuntimeTest
 
-      - name: Post decisive runtime evidence to PR on failure
+      - name: Post the decisive evidence to the pull request
         if: failure() && github.event_name == 'pull_request'
         env:
           GH_EVIDENCE_TOKEN: ${{ secrets.GITHUB_TOKEN }}

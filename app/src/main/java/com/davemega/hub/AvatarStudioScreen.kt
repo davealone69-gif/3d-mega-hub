@@ -1,60 +1,109 @@
 package com.davemega.hub
 
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.davemega.hub.avatarforge.AnimationClipPreset
-import com.davemega.hub.avatarforge.AvatarCustomizationState
+import androidx.core.content.FileProvider
 import com.davemega.hub.avatarforge.AvatarForgeEngine
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
 import com.davemega.hub.avatarforge.AvatarRegionNames
 import com.davemega.hub.avatarforge.AvatarSpec
 import com.davemega.hub.avatarforge.Build
 import com.davemega.hub.avatarforge.CameraPreset
-import com.davemega.hub.avatarforge.FacialExpressionPreset
+import com.davemega.hub.avatarforge.EvidenceIdentity
 import com.davemega.hub.avatarforge.HairStyle
 import com.davemega.hub.avatarforge.LightingPreset
 import com.davemega.hub.avatarforge.Outfit
 import com.davemega.hub.avatarforge.Sex
+import com.davemega.hub.avatarforge.ViewportDragMode
+import com.davemega.hub.avatarforge.animation.AnimationCategory
+import com.davemega.hub.avatarforge.animation.AnimationLibrary
+import com.davemega.hub.avatarforge.animation.AnimationPlaybackState
+import com.davemega.hub.avatarforge.animation.ExpressionPreset
+import com.davemega.hub.avatarforge.animation.ExpressionPresets
+import com.davemega.hub.avatarforge.animation.JointMask
+import com.davemega.hub.export.AvatarMp4Exporter
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
-import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/**
+ * Responsive Obsidian + Neon-Violet ("AVATAR DESIGN — CREATE YOUR IDENTITY") Studio Screen.
+ *
+ * Dual-orientation responsive architecture:
+ *  - Upright Portrait (`!isLandscape`): Clean, streamlined interface with minimal viewport buttons,
+ *    generous 3D viewport height, horizontal category pills, single active drawer, and sticky CTA.
+ *  - Landscape (`isLandscape`): Full-bleed 4-zone desktop-class cockpit with left category rail,
+ *    PRESETS portrait column, interactive 3D viewport + ROTATE/ZOOM/PAN/RANDOM gizmos, bottom
+ *    HSV rainbow ring color wheel + DETAILS & ADD-ONS deck, right APPEARANCE inspector, and
+ *    AVATAR ID / LOAD OUTFIT / SAVE AVATAR studio footer.
+ */
 @Composable
 fun AvatarStudioScreen(
     avatarUri: Uri?,
@@ -64,42 +113,114 @@ fun AvatarStudioScreen(
     onRemove: () -> Unit,
     onGenerated: (Uri, String) -> Unit,
     isImporting: Boolean = false,
-    importStatus: String = ""
+    importStatus: String = "",
+    onNavigateHub: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
     val engineHealth = remember { AvatarForgeEngine.health() }
     val isDebuggable = remember { (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+    val creatorPrefs = remember { context.getSharedPreferences("avatar_creator", Context.MODE_PRIVATE) }
+
     var pixelDiagnosticPath by remember { mutableStateOf<String?>(null) }
     var diagnosticScreenshot by remember { mutableStateOf<File?>(null) }
     var remoteGlbUrl by remember { mutableStateOf("") }
-    var customization by remember { mutableStateOf(AvatarCustomizationState()) }
-    var generationStatus by remember { mutableStateOf("On-device generation has not been run in this session.") }
-    var rendererStatus by remember { mutableStateOf("Waiting for AvatarForge or Filament preview surface.") }
-    // Route external animated GLBs to the Filament gltfio preview so skeletal clips can play.
-    // AvatarForge-generated avatars, diagnostics, and static GLBs default to AvatarForgeSurfaceView
-    // (Vulkan-first with GLES 3.1 fallback) so they do not trigger Filament's morph-storage blockers.
+    var generationPrompt by remember {
+        mutableStateOf("Adult woman, athletic build, 175 cm tall, swept purple undercut hair, black jacket and jeans")
+    }
+    var generationStatus by remember { mutableStateOf("Select presets or customize appearance, then tap RENDER 3D AVATAR.") }
+    var rendererStatus by remember { mutableStateOf("Studio viewport ready.") }
+    var telemetryLines by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val importedFile = avatarUri?.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf { it.isFile }
+    val fileSummary = remember(avatarUri) { importedFile?.let { GlbPreviewRouting.summarize(it) } }
     var useFilamentAnimationPreview by remember(avatarUri, pixelDiagnosticPath) {
         val isActiveDiagnostic = pixelDiagnosticPath != null && avatarUri?.path == pixelDiagnosticPath
-        mutableStateOf(!isActiveDiagnostic && GlbPreviewRouter.shouldDefaultToFilament(avatarUri))
+        mutableStateOf(!isActiveDiagnostic && GlbPreviewRouting.opensInAnimationPreview(fileSummary))
     }
-    var avatarForgeSurfaceView by remember { mutableStateOf<AvatarForgeSurfaceView?>(null) }
+
+    // Studio appearance, undo/redo history, presets & HSV recent swatches
+    var appearance by remember {
+        val saved = creatorPrefs.getString("last_studio_appearance", null)?.let(AppearanceSelection::fromJsonString)
+        mutableStateOf(saved ?: StudioPresets.builtIn.first().selection)
+    }
+    var lastRenderedSelection by remember { mutableStateOf<AppearanceSelection?>(null) }
+    val undoStack = remember { mutableStateListOf<AppearanceSelection>() }
+    val redoStack = remember { mutableStateListOf<AppearanceSelection>() }
+    var activePresetId by remember { mutableStateOf<String?>("matrix_07") }
+    var customPresets by remember {
+        mutableStateOf(StudioPresets.decodeCustomPresets(creatorPrefs.getString("custom_studio_presets", null)))
+    }
+    val allPresets = remember(customPresets) { StudioPresets.builtIn + customPresets }
+    val recentHexes = remember {
+        mutableStateListOf("9D4EDD", "C084FC", "00E5FF", "EC4899", "241B38")
+    }
+
+    fun updateAppearance(next: AppearanceSelection, presetId: String? = null) {
+        if (next == appearance) return
+        undoStack.add(appearance)
+        if (undoStack.size > 32) undoStack.removeAt(0)
+        redoStack.clear()
+        appearance = next
+        activePresetId = presetId
+        creatorPrefs.edit().putString("last_studio_appearance", next.toJsonString()).apply()
+    }
+
+    fun pushRecentHex(hex: String) {
+        val clean = StudioHexColour.cleanHex(hex)
+        recentHexes.removeAll { it.equals(clean, ignoreCase = true) }
+        recentHexes.add(0, clean)
+        while (recentHexes.size > 5) recentHexes.removeAt(recentHexes.lastIndex)
+    }
+
+    // Top studio mode & active panels
+    var topTab by remember { mutableStateOf(StudioTopTab.BUILDER) }
+    var category by remember { mutableStateOf(CreatorCategory.HAIR) }
+    var hairSubTab by remember { mutableStateOf(HairDeckSubTab.HAIR_STYLE) }
+
+    // Studio viewport & inspection state
+    var avatarView by remember { mutableStateOf<AvatarForgeSurfaceView?>(null) }
+    var viewportDragMode by remember { mutableStateOf(ViewportDragMode.ROTATE) }
     var selectedCameraPreset by remember(avatarUri) { mutableStateOf(CameraPreset.FULL_BODY) }
-    var selectedLightingPreset by remember(avatarUri) { mutableStateOf(LightingPreset.STUDIO) }
-    var lightRotationDeg by remember(avatarUri) { mutableStateOf(0f) }
+    var faceCameraFocused by remember(avatarUri) { mutableStateOf(false) }
+    var selectedLightingPreset by remember(avatarUri) { mutableStateOf(LightingPreset.CYBER_NEON) }
     var liveMicroLife by remember(avatarUri) { mutableStateOf(true) }
-    var snapshotStatus by remember(avatarUri) { mutableStateOf("") }
     var autoTurntable by remember(avatarUri) { mutableStateOf(false) }
     var showSkeleton by remember(avatarUri) { mutableStateOf(false) }
     var flatShading by remember(avatarUri) { mutableStateOf(false) }
+    var snapshotStatus by remember(avatarUri) { mutableStateOf("") }
     var liveJointCount by remember(avatarUri) { mutableStateOf(0) }
     var liveBlendshapeCount by remember(avatarUri) { mutableStateOf(0) }
     var liveRigActive by remember(avatarUri) { mutableStateOf(false) }
-    var selectedClip by remember(avatarUri) { mutableStateOf(AnimationClipPreset.REST) }
-    var clipSpeed by remember(avatarUri) { mutableStateOf(1.0f) }
-    var selectedExpression by remember(avatarUri) { mutableStateOf(FacialExpressionPreset.NEUTRAL) }
     var pickedRegionId by remember(avatarUri) { mutableStateOf(-1) }
     var pickedRegionDistance by remember(avatarUri) { mutableStateOf(0f) }
+
+    LaunchedEffect(viewportDragMode, avatarView) {
+        avatarView?.viewportDragMode = viewportDragMode
+    }
+
+    // GLES skeletal animation library & FaceRig expression state
+    var avatarClips by remember(avatarUri) { mutableStateOf<List<AvatarForgeSurfaceView.AnimationClip>>(emptyList()) }
+    var avatarLibrary by remember(avatarUri) { mutableStateOf(AnimationLibrary.EMPTY) }
+    var avatarPlaybackState by remember(avatarUri) { mutableStateOf(AnimationPlaybackState()) }
+    var faceChannels by remember(avatarUri) { mutableStateOf<List<String>>(emptyList()) }
+    var selectedExpressionPreset by remember(avatarUri) { mutableStateOf(ExpressionPresets.NEUTRAL) }
+    var autoBlinkEnabled by remember(avatarUri) { mutableStateOf(true) }
+    var avatarClip by remember(avatarUri) { mutableStateOf(AvatarForgeSurfaceView.NO_ANIMATION) }
+    var overlayClip by remember(avatarUri) { mutableStateOf(AvatarForgeSurfaceView.NO_ANIMATION) }
+    var selectedAnimCategory by remember(avatarUri) { mutableStateOf<AnimationCategory?>(null) }
+    var animSearchQuery by remember(avatarUri) { mutableStateOf("") }
+    var avatarPaused by remember(avatarUri) { mutableStateOf(false) }
+    var avatarLoop by remember(avatarUri) { mutableStateOf(true) }
+    var avatarSpeed by remember(avatarUri) { mutableStateOf(1.0f) }
+    var motionImportStatus by remember { mutableStateOf("") }
+    var remoteMotionUrl by remember { mutableStateOf("") }
+    var isImportingMotion by remember { mutableStateOf(false) }
+    var pendingSelectClipIndex by remember { mutableStateOf(-1) }
+
+    // Filament gltfio preview & MP4 hardware video export state
     var filamentPreviewView by remember { mutableStateOf<FilamentPreviewView?>(null) }
     var animationCount by remember { mutableStateOf(0) }
     var selectedAnimation by remember { mutableStateOf(0) }
@@ -108,599 +229,1931 @@ fun AvatarStudioScreen(
     var animationSpeed by remember { mutableStateOf(1.0f) }
     var animationDuration by remember { mutableStateOf(0.0f) }
     var animationPosition by remember { mutableStateOf(0.0f) }
-    val hasImportedFile = avatarUri?.takeIf { it.scheme == "file" }?.path?.let(::File)?.isFile == true
-    var generationJob by remember { mutableStateOf<Job?>(null) }
-    val generating = generationJob?.isActive == true
+    var animationNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var mp4Exporting by remember { mutableStateOf(false) }
+    var mp4Progress by remember { mutableStateOf(0f) }
+    var mp4Turntable by remember { mutableStateOf(true) }
+    var mp4Status by remember(avatarUri) { mutableStateOf("") }
+    var lastExportedMp4 by remember(avatarUri) { mutableStateOf<File?>(null) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Avatar studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        if (isDebuggable) {
+    var generationJob by remember { mutableStateOf<Job?>(null) }
+    var isAutoRigging by remember { mutableStateOf(false) }
+    var autoRigStatus by remember { mutableStateOf("") }
+    var autoPlayAfterRig by remember { mutableStateOf(false) }
+    val generating = generationJob?.isActive == true
+    val controlsEnabled = !generating && !isImporting && !mp4Exporting && !isImportingMotion
+    val isDiagnosticActive = pixelDiagnosticPath != null && avatarUri?.path == pixelDiagnosticPath
+    val isStaticImportedMesh = importedFile != null &&
+        (fileSummary?.skinCount ?: 0) == 0 &&
+        liveJointCount == 0 &&
+        !isDiagnosticActive
+    val palette = remember(appearance.accentHex) { CyberPalette.fromHex(appearance.accentHex) }
+
+    fun playAvatarClip(index: Int, crossFade: Boolean = true) {
+        avatarClip = index
+        avatarPaused = false
+        val view = avatarView ?: return
+        if (crossFade) {
+            view.crossFadeTo(index, fadeSeconds = 0.25f, loop = avatarLoop, speed = avatarSpeed)
+        } else {
+            view.playAnimation(index)
+        }
+    }
+
+    suspend fun retargetMotionFileOntoCurrentModel(tempGlb: File) {
+        val view = avatarView
+        val targetFile = importedFile
+        if (view != null && !useFilamentAnimationPreview) {
+            val previousCount = avatarClips.size
+            view.importMotionsFromGlb(tempGlb) { report ->
+                tempGlb.delete()
+                isImportingMotion = false
+                if (report.succeeded) {
+                    motionImportStatus = "Added ${report.animationsAdded}/${report.animationsInFile} retargeted clip(s) " +
+                        "(${report.mappedJoints}/${report.sourceJoints} joints) · ready to play & export."
+                    playAvatarClip(previousCount)
+                } else {
+                    motionImportStatus = "Motion import (${report.rc}): ${report.message}"
+                }
+            }
+            return
+        }
+        if (targetFile != null && engineHealth.usable) {
+            try {
+                motionImportStatus = "Baking retargeted motions onto ${targetFile.name}…"
+                pixelDiagnosticPath = null
+                val baked = AvatarForgeEngine.importMotionsOntoGlb(
+                    context = context,
+                    targetGlb = targetFile,
+                    motionGlb = tempGlb,
+                )
+                val firstNewClip = (baked.totalAnimations - baked.animationsAdded).coerceAtLeast(0)
+                val summary = baked.summaryLine()
+                motionImportStatus = summary
+                generationStatus = summary
+                pendingSelectClipIndex = firstNewClip
+                autoPlayAfterRig = true
+                onGenerated(Uri.fromFile(baked.file), baked.file.name)
+            } catch (cancelled: CancellationException) {
+                motionImportStatus = "Motion retargeting cancelled."
+            } catch (err: Throwable) {
+                motionImportStatus = "Motion import failed: ${err.message ?: err.javaClass.simpleName}"
+            } finally {
+                tempGlb.delete()
+                isImportingMotion = false
+            }
+            return
+        }
+        tempGlb.delete()
+        isImportingMotion = false
+        motionImportStatus = "Create an avatar or import a humanoid .glb before retargeting motions."
+    }
+
+    fun retargetMotionFromUrl(rawUrl: String) {
+        if (rawUrl.isBlank() || !controlsEnabled) return
+        if (avatarView == null && importedFile == null) {
+            motionImportStatus = "Create an avatar or import a humanoid .glb before retargeting motions."
+            return
+        }
+        isImportingMotion = true
+        motionImportStatus = "Downloading motion GLB…"
+        scope.launch {
+            val downloaded = withContext(Dispatchers.IO) {
+                val dst = File(context.cacheDir, "remote_motion_${System.currentTimeMillis()}.glb")
+                runCatching {
+                    RemoteGlbUrl.downloadToFile(
+                        rawUrl = rawUrl,
+                        destinationTempFile = dst,
+                        onProgress = { got, total ->
+                            val mb = got / (1024L * 1024L)
+                            val totalMb = if (total > 0L) " / ${total / (1024L * 1024L)} MB" else " MB"
+                            motionImportStatus = "Downloading motion GLB ($mb$totalMb)…"
+                        }
+                    )
+                    dst
+                }.onFailure { dst.delete() }
+            }
+            downloaded.fold(
+                onSuccess = { tempGlb ->
+                    motionImportStatus = "Retargeting humanoid motion GLB…"
+                    retargetMotionFileOntoCurrentModel(tempGlb)
+                },
+                onFailure = { err ->
+                    isImportingMotion = false
+                    motionImportStatus = "Motion download failed: ${err.message ?: err.javaClass.simpleName}"
+                }
+            )
+        }
+    }
+
+    val motionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (avatarView == null && importedFile == null) {
+            motionImportStatus = "Create an avatar or import a humanoid .glb before retargeting motions."
+            return@rememberLauncherForActivityResult
+        }
+        isImportingMotion = true
+        motionImportStatus = "Retargeting humanoid motion GLB…"
+        scope.launch {
+            val copied = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dst = File(context.cacheDir, "imported_motion_${System.currentTimeMillis()}.glb")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        dst.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Could not read selected motion file.")
+                    dst
+                }
+            }
+            copied.fold(
+                onSuccess = { tempGlb -> retargetMotionFileOntoCurrentModel(tempGlb) },
+                onFailure = { err ->
+                    isImportingMotion = false
+                    motionImportStatus = "Motion import failed: ${err.message ?: err.javaClass.simpleName}"
+                }
+            )
+        }
+    }
+
+    fun shareAppFile(file: File, mimeType: String, chooserTitle: String) {
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newUri(context.contentResolver, file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+        }.onFailure { failure ->
+            generationStatus = "Could not share ${file.name}: ${failure.message ?: failure.javaClass.simpleName}"
+        }
+    }
+
+    fun triggerAutoRigImported() {
+        val source = importedFile ?: return
+        if (!engineHealth.usable || !controlsEnabled) return
+        generationJob = scope.launch {
+            isAutoRigging = true
+            val startStatus = "Auto-rigging ${source.name} (71 joints + geodesic weights + 17 clips)…"
+            autoRigStatus = startStatus
+            generationStatus = startStatus
+            try {
+                pixelDiagnosticPath = null
+                val result = AvatarForgeEngine.autoRig(
+                    context = context,
+                    sourceGlb = source,
+                )
+                val summary = result.summaryLine()
+                autoRigStatus = summary
+                generationStatus = summary
+                autoPlayAfterRig = true
+                onGenerated(Uri.fromFile(result.file), result.file.name)
+            } catch (cancelled: CancellationException) {
+                autoRigStatus = "Auto-rigging cancelled."
+                generationStatus = "Auto-rigging cancelled."
+            } catch (failure: Exception) {
+                val msg = "Auto-rig failed: ${failure.message ?: failure.javaClass.simpleName}"
+                autoRigStatus = msg
+                generationStatus = msg
+            } finally {
+                isAutoRigging = false
+                generationJob = null
+            }
+        }
+    }
+
+    LaunchedEffect(avatarClips, animationCount, useFilamentAnimationPreview, autoPlayAfterRig) {
+        if (!autoPlayAfterRig) return@LaunchedEffect
+        if (!useFilamentAnimationPreview && avatarClips.isNotEmpty()) {
+            autoPlayAfterRig = false
+            val targetIdx = if (pendingSelectClipIndex >= 0) {
+                pendingSelectClipIndex.coerceIn(0, avatarClips.lastIndex)
+            } else {
+                avatarClips.first().index
+            }
+            pendingSelectClipIndex = -1
+            playAvatarClip(targetIdx)
+        } else if (useFilamentAnimationPreview && animationCount > 0) {
+            autoPlayAfterRig = false
+            val targetIdx = if (pendingSelectClipIndex >= 0) {
+                pendingSelectClipIndex.coerceIn(0, animationCount - 1)
+            } else {
+                0
+            }
+            pendingSelectClipIndex = -1
+            filamentPreviewView?.selectAnimation(targetIdx)
+            filamentPreviewView?.setAnimationPlaying(true)
+        }
+    }
+
+    fun triggerGenerateAvatar(chosen: AppearanceSelection = appearance) {
+        if (!engineHealth.usable || !controlsEnabled) return
+        generationJob = scope.launch {
+            generationStatus = "Synthesizing 3D mesh & textures (${chosen.summary()})…"
+            try {
+                pixelDiagnosticPath = null
+                val spec = chosen.toSpec()
+                val result = AvatarForgeEngine.generate(
+                    context = context,
+                    spec = spec
+                )
+                lastRenderedSelection = chosen
+                onGenerated(Uri.fromFile(result.file), result.file.name)
+                generationStatus = "Ready · ${chosen.avatarId()} · ${result.triangleCount} tris · ${result.jointCount} joints"
+            } catch (cancelled: CancellationException) {
+                generationStatus = "Generation cancelled."
+            } catch (failure: Exception) {
+                generationStatus = "Generation failed: ${failure.message ?: failure.javaClass.simpleName}"
+            } finally {
+                generationJob = null
+            }
+        }
+    }
+
+    fun triggerDiagnosticRun() {
+        val diagnosticPrefs = context.getSharedPreferences("avatarforge_renderer_smoke", Context.MODE_PRIVATE)
+        diagnosticPrefs.edit().clear().putString("status", "GENERATING").commit()
+        generationJob = scope.launch {
+            val diagnosticPrompt = "Adult woman, athletic build, 175 cm tall, medium dark hair, black t-shirt and jeans"
+            pixelDiagnosticPath = null
+            diagnosticScreenshot = null
+            generationStatus = "Generating deterministic seed-1337 avatar; validating deformed vertices and indexed submesh bounds before export."
+            try {
+                val result = AvatarForgeEngine.generate(
+                    context = context,
+                    spec = AvatarSpec(
+                        sex = Sex.FEMALE,
+                        build = Build.ATHLETIC,
+                        hairStyle = HairStyle.MEDIUM,
+                        outfit = Outfit.TSHIRT,
+                        seed = 1337,
+                        heightM = 1.75f,
+                        prompt = diagnosticPrompt
+                    ),
+                    prompt = diagnosticPrompt,
+                    outputName = "diagnostic-seed-1337-${System.currentTimeMillis()}.glb",
+                    preserveLiveRig = false
+                )
+                check(result.deformedMeshValidated) { "Native deformed-mesh validation was not confirmed." }
+                pixelDiagnosticPath = result.file.absolutePath
+                diagnosticPrefs.edit()
+                    .putString(
+                        "generation_report",
+                        "seed=1337 vertices=${result.vertexCount} triangles=${result.triangleCount} joints=${result.jointCount} blendshapes=${result.blendshapeCount} bytes=${result.glbBytes} deformed_mesh_validated=${result.deformedMeshValidated}"
+                    )
+                    .commit()
+                onGenerated(Uri.fromFile(result.file), result.file.name)
+                generationStatus = "Native generation and deformed-mesh validation passed. Waiting for successful GLES swaps and PixelCopy visibility proof."
+            } catch (cancelled: CancellationException) {
+                diagnosticPrefs.edit().putString("status", "FAILED").putString("error", "Diagnostic cancelled").commit()
+                generationStatus = "Generated-avatar GLES diagnostic cancelled."
+            } catch (failure: Exception) {
+                val message = failure.message ?: failure.javaClass.simpleName
+                diagnosticPrefs.edit().putString("status", "FAILED").putString("error", "Generation failed: $message").commit()
+                generationStatus = "Generated-avatar GLES diagnostic failed: $message"
+            } finally {
+                generationJob = null
+            }
+        }
+    }
+
+    fun handleUndo() {
+        if (undoStack.isEmpty()) return
+        val prev = undoStack.removeAt(undoStack.lastIndex)
+        redoStack.add(appearance)
+        appearance = prev
+        creatorPrefs.edit().putString("last_studio_appearance", prev.toJsonString()).apply()
+    }
+
+    fun handleRedo() {
+        if (redoStack.isEmpty()) return
+        val next = redoStack.removeAt(redoStack.lastIndex)
+        undoStack.add(appearance)
+        appearance = next
+        creatorPrefs.edit().putString("last_studio_appearance", next.toJsonString()).apply()
+    }
+
+    fun saveCurrentAsNewPreset() {
+        val nextIndex = customPresets.size + 1
+        val newPreset = StudioIdentityPreset(
+            id = "custom_${System.currentTimeMillis()}",
+            title = "Custom_%02d".format(Locale.US, nextIndex),
+            subtitle = "ID ${appearance.avatarId().take(9)}",
+            badgeHex = appearance.customHairHex ?: appearance.accentHex,
+            selection = appearance,
+            isUserSaved = true
+        )
+        val updated = customPresets + newPreset
+        customPresets = updated
+        activePresetId = newPreset.id
+        creatorPrefs.edit().putString("custom_studio_presets", StudioPresets.encodeCustomPresets(updated)).apply()
+        Toast.makeText(context, "Saved ${newPreset.title} to Presets", Toast.LENGTH_SHORT).show()
+    }
+
+    fun copyAvatarIdToClipboard() {
+        val id = appearance.avatarId()
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Avatar ID", id))
+        Toast.makeText(context, "Copied Avatar ID: $id", Toast.LENGTH_SHORT).show()
+    }
+
+    fun cycleLighting() {
+        val all = LightingPreset.entries
+        val next = all[(all.indexOf(selectedLightingPreset) + 1) % all.size]
+        selectedLightingPreset = next
+        avatarView?.setLightingPreset(next)
+        generationStatus = "Studio Lighting: ${next.label}"
+    }
+
+    fun capturePhoto() {
+        val view = avatarView
+        if (view == null) {
+            Toast.makeText(context, "Render a 3D avatar first to capture an HD photo.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        snapshotStatus = "Capturing HD studio snapshot…"
+        view.captureStudioSnapshot { result ->
+            snapshotStatus = result.fold(
+                onSuccess = { file -> "HD photo saved: ${file.name}" },
+                onFailure = { err -> "Snapshot failed: ${err.message ?: "unknown error"}" }
+            )
+            Toast.makeText(context, snapshotStatus, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Composable
+    fun StudioViewportStage(modifier: Modifier) {
+        val stageShape = RoundedCornerShape(18.dp)
+        Box(
+            modifier = modifier
+                .clip(stageShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(palette.accent.copy(alpha = 0.14f), Color(0xFF0A0814), Color(0xFF06050B))
+                    )
+                )
+                .border(1.dp, palette.border, stageShape)
+                .padding(4.dp)
+        ) {
+            key(avatarUri, useFilamentAnimationPreview) {
+                if (importedFile != null && !useFilamentAnimationPreview) {
+                    val viewportActive = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
+                    val isDiagnosticSession = pixelDiagnosticPath != null && importedFile.absolutePath == pixelDiagnosticPath
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            viewportActive.set(false)
+                            telemetryLines = emptyList()
+                            avatarView = null
+                        }
+                    }
+                    AndroidView(
+                        factory = { viewContext ->
+                            AvatarForgeSurfaceView(
+                                context = viewContext,
+                                glbFile = importedFile,
+                                verifyVisiblePixels = isDebuggable,
+                                preferVulkan = false,
+                                allowLiveRig = !isDiagnosticSession,
+                                onCapabilities = { joints, shapes, isLive ->
+                                    if (viewportActive.get()) {
+                                        liveJointCount = joints
+                                        liveBlendshapeCount = shapes
+                                        liveRigActive = isLive
+                                    }
+                                },
+                                onRegionPicked = { regionId, distanceM ->
+                                    if (viewportActive.get()) {
+                                        pickedRegionId = regionId
+                                        pickedRegionDistance = distanceM
+                                    }
+                                },
+                                onTelemetry = { snapshot ->
+                                    val lines = snapshot.summaryLines() +
+                                        EvidenceIdentity.summaryLines(viewContext, importedFile)
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                        if (viewportActive.get()) telemetryLines = lines
+                                    }
+                                }
+                            ) { status ->
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    rendererStatus = status
+                                    val savedPath = context.getSharedPreferences("avatarforge_renderer_smoke", Context.MODE_PRIVATE)
+                                        .getString("screenshot_path", null)
+                                    diagnosticScreenshot = savedPath?.let(::File)?.takeIf { it.isFile }
+                                }
+                            }.also { view ->
+                                view.viewportDragMode = viewportDragMode
+                                view.setAnimationListener { clips ->
+                                    if (viewportActive.get()) avatarClips = clips
+                                }
+                                view.setAnimationLibraryListener { library ->
+                                    if (viewportActive.get()) avatarLibrary = library
+                                }
+                                view.setPlaybackStateListener { state ->
+                                    if (viewportActive.get()) avatarPlaybackState = state
+                                }
+                                view.setFaceChannelsListener { channels ->
+                                    if (viewportActive.get()) faceChannels = channels
+                                }
+                                val initialLight = if (isDiagnosticSession) LightingPreset.STUDIO else selectedLightingPreset
+                                view.setLightingPreset(initialLight)
+                                view.setSkeletonVisible(showSkeleton)
+                                view.setFlatShading(flatShading)
+                                view.setAutoTurntable(autoTurntable)
+                                view.setLiveMicroLife(liveMicroLife)
+                                avatarView = view
+                            }
+                        },
+                        update = { view ->
+                            view.viewportDragMode = viewportDragMode
+                            avatarView = view
+                        },
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
+                    )
+                } else {
+                    AndroidView(
+                        factory = { viewContext ->
+                            FilamentPreviewView(viewContext).apply {
+                                setStatusListener { rendererStatus = it }
+                                setAnimationInfoListener { count, index, playing, loop, speed, duration, position ->
+                                    animationCount = count
+                                    selectedAnimation = index
+                                    animationPlaying = playing
+                                    animationLoop = loop
+                                    animationSpeed = speed
+                                    animationDuration = duration
+                                    animationPosition = position
+                                }
+                                setAnimationNamesListener { names -> animationNames = names }
+                                setModel(avatarUri)
+                                filamentPreviewView = this
+                            }
+                        },
+                        update = { view ->
+                            filamentPreviewView = view
+                            view.setModel(avatarUri)
+                        },
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
+                    )
+                }
+            }
+
+            if (importedFile != null && !useFilamentAnimationPreview) {
+                ViewportFloatingHud(
+                    isLandscape = isLandscape,
+                    dragMode = viewportDragMode,
+                    onSelectDragMode = { viewportDragMode = it },
+                    onCycleLighting = ::cycleLighting,
+                    selectedCameraPreset = selectedCameraPreset,
+                    faceFocused = faceCameraFocused,
+                    onSelectPortrait = {
+                        faceCameraFocused = true
+                        selectedCameraPreset = CameraPreset.PORTRAIT
+                        avatarView?.setCameraPreset(CameraPreset.PORTRAIT)
+                    },
+                    onSelectFullBody = {
+                        faceCameraFocused = false
+                        selectedCameraPreset = CameraPreset.FULL_BODY
+                        avatarView?.setCameraPreset(CameraPreset.FULL_BODY)
+                    },
+                    onSelectBust = {
+                        faceCameraFocused = false
+                        selectedCameraPreset = CameraPreset.BUST
+                        avatarView?.setCameraPreset(CameraPreset.BUST)
+                    },
+                    flatShading = flatShading,
+                    onToggleInspect3D = {
+                        flatShading = !flatShading
+                        avatarView?.setFlatShading(flatShading)
+                    },
+                    onRandomize = {
+                        if (controlsEnabled) updateAppearance(randomAppearance(appearance))
+                    },
+                    onResetView = {
+                        faceCameraFocused = false
+                        viewportDragMode = ViewportDragMode.ROTATE
+                        selectedCameraPreset = CameraPreset.FULL_BODY
+                        avatarView?.resetView()
+                    },
+                    palette = palette
+                )
+            }
+
+            if (pickedRegionId >= 0 && importedFile != null && !useFilamentAnimationPreview) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xD9100D1E))
+                        .border(1.dp, palette.accent, RoundedCornerShape(50))
+                        .clickable {
+                            pickedRegionId = -1
+                            pickedRegionDistance = 0f
+                            avatarView?.clearRegionHighlight()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "${AvatarRegionNames.displayName(pickedRegionId)} · ${String.format(Locale.US, "%.2f", pickedRegionDistance)}m  \u2715",
+                        color = palette.textPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (isLandscape && isStaticImportedMesh && !generating) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep)))
+                        .clickable(enabled = engineHealth.usable && controlsEnabled) {
+                            triggerAutoRigImported()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "\u26A1 AUTO-RIG HUMANOID (A/T-POSE)",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            if (generating) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xE6120E24))
+                        .border(1.dp, palette.accent, RoundedCornerShape(50))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.accent)
+                        Text(
+                            if (isAutoRigging) "AUTO-RIGGING 71 JOINTS…" else "SYNTHESIZING 3D…",
+                            color = palette.textPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun ActiveCategoryControlsContent(compactDeck: Boolean) {
+        when (category) {
+            CreatorCategory.APPEARANCE -> {
+                LookPanel(appearance, controlsEnabled) { updateAppearance(it) }
+                if (!compactDeck) {
+                    Spacer(Modifier.height(6.dp))
+                    StudioAppearanceInspector(
+                        selection = appearance,
+                        palette = palette,
+                        enabled = controlsEnabled,
+                        selectedCameraPreset = selectedCameraPreset,
+                        onSelectCameraPreset = { preset ->
+                            faceCameraFocused = preset == CameraPreset.PORTRAIT
+                            selectedCameraPreset = preset
+                            avatarView?.setCameraPreset(preset)
+                        },
+                        onJumpCategory = { category = it },
+                        onChange = { updateAppearance(it) },
+                        showAccordionLinks = false
+                    )
+                }
+            }
+            CreatorCategory.HAIR -> {
+                // Sub-tabs matching mockup: HAIR STYLE | HAIR COLOR | FACIAL HAIR | EYEBROWS
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HairDeckSubTab.entries.forEach { sub ->
+                        val active = hairSubTab == sub
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) palette.accent.copy(alpha = 0.24f) else palette.bgCard)
+                                .border(1.dp, if (active) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                                .clickable { hairSubTab = sub }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(sub.label, color = if (active) palette.textPrimary else palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                when (hairSubTab) {
+                    HairDeckSubTab.HAIR_STYLE -> {
+                        if (compactDeck) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Show Undercut + studio silhouette cards first, alongside HSV wheel!
+                                val ordered = remember {
+                                    listOf(HairStyle.UNDERCUT) + CreatorLabels.hairOrder.filter { it != HairStyle.UNDERCUT }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ordered.forEach { style ->
+                                        HairSilhouetteCard(
+                                            style = style,
+                                            selected = appearance.hairStyle == style,
+                                            enabled = controlsEnabled,
+                                            palette = palette
+                                        ) { updateAppearance(appearance.copy(hairStyle = style)) }
+                                    }
+                                }
+                            }
+                        } else {
+                            // Portrait mode: rich photo preset cards + HSV custom dye wheel
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val portraitOrder = remember {
+                                    listOf(HairStyle.UNDERCUT) + CreatorLabels.hairOrder.filter { it != HairStyle.UNDERCUT }
+                                }
+                                portraitOrder.forEach { style ->
+                                    PictureCard(
+                                        label = CreatorLabels.hair(style),
+                                        image = PresetThumbnails.hair(style),
+                                        selected = appearance.hairStyle == style,
+                                        enabled = controlsEnabled,
+                                        imageHeight = 110.dp,
+                                        modifier = Modifier.width(84.dp)
+                                    ) { updateAppearance(appearance.copy(hairStyle = style)) }
+                                }
+                            }
+                            Text("HAIR COLOR & NEON DYE WHEEL", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            ColourTileRow(
+                                AppearanceCatalogue.hairColours,
+                                if (appearance.customHairHex == null) appearance.hairColour else -1,
+                                controlsEnabled
+                            ) { idx ->
+                                updateAppearance(appearance.copy(hairColour = idx, customHairHex = null))
+                            }
+                            StudioHsvColorWheel(
+                                currentHex = appearance.customHairHex ?: "9D4EDD",
+                                recentHexes = recentHexes,
+                                palette = palette,
+                                enabled = controlsEnabled,
+                                compact = true
+                            ) { hex ->
+                                pushRecentHex(hex)
+                                updateAppearance(appearance.copy(customHairHex = hex))
+                            }
+                        }
+                    }
+                    HairDeckSubTab.HAIR_COLOR -> {
+                        StudioHsvColorWheel(
+                            currentHex = appearance.customHairHex ?: "9D4EDD",
+                            recentHexes = recentHexes,
+                            palette = palette,
+                            enabled = controlsEnabled,
+                            compact = compactDeck
+                        ) { hex ->
+                            pushRecentHex(hex)
+                            updateAppearance(appearance.copy(customHairHex = hex))
+                        }
+                        ColourTileRow(
+                            AppearanceCatalogue.hairColours,
+                            if (appearance.customHairHex == null) appearance.hairColour else -1,
+                            controlsEnabled
+                        ) { idx ->
+                            updateAppearance(appearance.copy(hairColour = idx, customHairHex = null))
+                        }
+                    }
+                    HairDeckSubTab.FACIAL_HAIR -> {
+                        val styles = listOf("Clean Shaven", "Light Stubble", "Heavy Stubble", "Sculpted Goatee", "Full Beard")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            styles.forEachIndexed { idx, label ->
+                                CreatorChip(label, selected = appearance.facialHair == idx, enabled = controlsEnabled) {
+                                    updateAppearance(appearance.copy(facialHair = idx))
+                                }
+                            }
+                        }
+                    }
+                    HairDeckSubTab.EYEBROWS -> {
+                        val brows = listOf("Natural Arch", "Sleek Razor", "Bold Sculpted", "Slit Cyber Brow")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            brows.forEachIndexed { idx, label ->
+                                CreatorChip(label, selected = appearance.eyebrowStyle == idx, enabled = controlsEnabled) {
+                                    updateAppearance(appearance.copy(eyebrowStyle = idx))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            CreatorCategory.BODY -> BodyPanel(appearance, controlsEnabled) { updateAppearance(it) }
+            CreatorCategory.CLOTHING -> {
+                OutfitPanel(appearance, controlsEnabled) { updateAppearance(it.copy(customClothHex = null)) }
+                Text("CUSTOM OUTFIT TINT", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                StudioHsvColorWheel(
+                    currentHex = appearance.customClothHex ?: "1C1926",
+                    recentHexes = recentHexes,
+                    palette = palette,
+                    enabled = controlsEnabled,
+                    compact = true
+                ) { hex ->
+                    pushRecentHex(hex)
+                    updateAppearance(appearance.copy(customClothHex = hex))
+                }
+            }
+            CreatorCategory.FACE -> {
+                FacePanel(appearance, controlsEnabled) { updateAppearance(it) }
+                if (!useFilamentAnimationPreview && faceChannels.isNotEmpty()) {
+                    Text(
+                        "LIVE EXPRESSIONS (${faceChannels.size} ARKit channels)",
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ExpressionPresets.ALL.forEach { preset: ExpressionPreset ->
+                            CreatorChip(preset.label, selectedExpressionPreset.name == preset.name) {
+                                selectedExpressionPreset = preset
+                                avatarView?.setExpressionPreset(preset)
+                            }
+                        }
+                    }
+                }
+            }
+            CreatorCategory.EYES -> {
+                Text("IRIS COLOR & CYBER OPTICS", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                ColourTileRow(
+                    AppearanceCatalogue.eyeColours,
+                    if (appearance.customEyeHex == null) appearance.eyeColour else -1,
+                    controlsEnabled
+                ) { idx ->
+                    updateAppearance(appearance.copy(eyeColour = idx, customEyeHex = null))
+                }
+                StudioHsvColorWheel(
+                    currentHex = appearance.customEyeHex ?: "A855F7",
+                    recentHexes = recentHexes,
+                    palette = palette,
+                    enabled = controlsEnabled,
+                    compact = true
+                ) { hex ->
+                    pushRecentHex(hex)
+                    updateAppearance(appearance.copy(customEyeHex = hex))
+                }
+            }
+            CreatorCategory.ACCESSORIES -> {
+                ShoesPanel(appearance, controlsEnabled) { updateAppearance(it) }
+                Text("PIERCINGS & EAR HARDWARE", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                DetailsAddOnsRow(appearance, palette, controlsEnabled) { updateAppearance(it) }
+            }
+            CreatorCategory.AUGMENTS -> {
+                Text("CYBERWARE, SCARS & ADD-ONS (TAP CARDS TO CYCLE INTENSITY)", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                DetailsAddOnsRow(appearance, palette, controlsEnabled) { updateAppearance(it) }
+            }
+            CreatorCategory.TATTOOS -> {
+                Text("INK, NECK CIRCUITRY & FACE PAINT", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                val tattooLabels = listOf("None", "Minimal Neck", "Cyber Collar", "Full Throat Matrix", "Blackout Sigil")
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    tattooLabels.forEachIndexed { idx, label ->
+                        CreatorChip(label, selected = appearance.tattoos == idx, enabled = controlsEnabled) {
+                            updateAppearance(appearance.copy(tattoos = idx))
+                        }
+                    }
+                }
+                DetailsAddOnsRow(appearance, palette, controlsEnabled) { updateAppearance(it) }
+            }
+            CreatorCategory.MOTION -> {
+                MotionAndVideoPanel(
+                    useFilamentAnimationPreview = useFilamentAnimationPreview,
+                    animationCount = animationCount,
+                    selectedAnimation = selectedAnimation,
+                    animationNames = animationNames,
+                    animationDuration = animationDuration,
+                    animationPosition = animationPosition,
+                    animationPlaying = animationPlaying,
+                    animationLoop = animationLoop,
+                    animationSpeed = animationSpeed,
+                    filamentPreviewView = filamentPreviewView,
+                    onSeekPosition = { pos ->
+                        animationPosition = pos
+                        filamentPreviewView?.seekAnimation(pos)
+                    },
+                    onToggleFilamentLoop = {
+                        animationLoop = !animationLoop
+                        filamentPreviewView?.setAnimationLoop(animationLoop)
+                    },
+                    onSetFilamentSpeed = { spd ->
+                        animationSpeed = spd
+                        filamentPreviewView?.setAnimationSpeed(spd)
+                    },
+                    mp4Turntable = mp4Turntable,
+                    onToggleMp4Turntable = { if (!mp4Exporting) mp4Turntable = !mp4Turntable },
+                    mp4Exporting = mp4Exporting,
+                    mp4Progress = mp4Progress,
+                    mp4Status = mp4Status,
+                    lastExportedMp4 = lastExportedMp4,
+                    onExportMp4 = {
+                        val preview = filamentPreviewView ?: return@MotionAndVideoPanel
+                        mp4Exporting = true
+                        mp4Progress = 0f
+                        mp4Status = "Encoding 720x1280 30 fps H.264 MP4…"
+                        scope.launch {
+                            val result = withContext(Dispatchers.Default) {
+                                runCatching {
+                                    val outDir = context.getExternalFilesDir("exports")
+                                        ?: File(context.filesDir, "avatars").apply { mkdirs() }
+                                    outDir.mkdirs()
+                                    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                    val outFile = File(outDir, "avatar_preview_$stamp.mp4")
+                                    AvatarMp4Exporter.exportMp4(
+                                        view = preview,
+                                        file = outFile,
+                                        width = 720,
+                                        height = 1280,
+                                        fps = 30,
+                                        seconds = 6,
+                                        turntable = mp4Turntable,
+                                        onProgress = { p -> mp4Progress = p }
+                                    )
+                                }
+                            }
+                            mp4Exporting = false
+                            result.fold(
+                                onSuccess = { exported ->
+                                    lastExportedMp4 = exported.file
+                                    val kb = exported.container.bytes / 1024L
+                                    mp4Status = "Exported ${exported.file.name} ($kb KiB · ${exported.framesSubmitted} frames)."
+                                },
+                                onFailure = { err ->
+                                    mp4Status = "MP4 export failed: ${err.message ?: err.javaClass.simpleName}"
+                                }
+                            )
+                        }
+                    },
+                    onShareMp4 = { file -> shareAppFile(file, "video/mp4", "Share exported MP4 video") },
+                    avatarLibrary = avatarLibrary,
+                    avatarClips = avatarClips,
+                    avatarPlaybackState = avatarPlaybackState,
+                    animSearchQuery = animSearchQuery,
+                    onAnimSearchQuery = { animSearchQuery = it.take(80) },
+                    selectedAnimCategory = selectedAnimCategory,
+                    onSelectAnimCategory = { selectedAnimCategory = it },
+                    avatarClip = avatarClip,
+                    onPlayAvatarClip = { playAvatarClip(it) },
+                    overlayClip = overlayClip,
+                    onSelectOverlay = { idx ->
+                        overlayClip = idx
+                        if (idx == AvatarForgeSurfaceView.NO_ANIMATION) {
+                            avatarView?.clearOverlay(0.2f)
+                        } else {
+                            avatarView?.setOverlay(idx, JointMask.UPPER_BODY, 1f, true, 0.22f, avatarSpeed)
+                        }
+                    },
+                    avatarPaused = avatarPaused,
+                    onTogglePause = {
+                        if (avatarClip == AvatarForgeSurfaceView.NO_ANIMATION && avatarClips.isNotEmpty()) {
+                            playAvatarClip(avatarClips.first().index)
+                        } else {
+                            avatarPaused = !avatarPaused
+                            avatarView?.setAnimationPaused(avatarPaused)
+                        }
+                    },
+                    onStopAvatar = {
+                        overlayClip = AvatarForgeSurfaceView.NO_ANIMATION
+                        avatarView?.clearOverlay(0.2f)
+                        playAvatarClip(AvatarForgeSurfaceView.NO_ANIMATION)
+                    },
+                    avatarLoop = avatarLoop,
+                    onToggleAvatarLoop = {
+                        avatarLoop = !avatarLoop
+                        avatarView?.setAnimationLoop(avatarLoop)
+                    },
+                    avatarSpeed = avatarSpeed,
+                    onSetAvatarSpeed = { spd ->
+                        avatarSpeed = spd
+                        avatarView?.setAnimationSpeed(spd)
+                    },
+                    onLaunchMotionPicker = { motionPicker.launch(arrayOf("*/*")) },
+                    remoteMotionUrl = remoteMotionUrl,
+                    onRemoteMotionUrlChange = { remoteMotionUrl = it.take(4_096) },
+                    isImportingMotion = isImportingMotion,
+                    onImportMotionUrl = { retargetMotionFromUrl(remoteMotionUrl) },
+                    motionImportStatus = motionImportStatus,
+                    controlsEnabled = controlsEnabled,
+                    importedFile = importedFile,
+                    canAutoRig = importedFile != null && !GlbPreviewRouting.isAvatarForgeExport(fileSummary) && engineHealth.usable,
+                    isAutoRigging = isAutoRigging,
+                    onAutoRig = ::triggerAutoRigImported
+                )
+            }
+        }
+    }
+
+    @Composable
+    fun ImportAndDiagnosticsPanel() {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.bgPanel)
+                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("IMPORT GLB / OUTFIT & TEXT GENERATOR", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("Current model: $avatarName", color = palette.textMuted, fontSize = 11.sp)
+            if (importStatus.isNotBlank()) {
+                Text(importStatus, color = palette.accent, fontSize = 11.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onImport,
+                    enabled = controlsEnabled,
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
+                ) {
+                    Text(if (isImporting) "Importing…" else "Import Local .GLB")
+                }
+                if (avatarUri != null) {
+                    OutlinedButton(onClick = onRemove, enabled = controlsEnabled) {
+                        Text("Reset to Sample")
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = remoteGlbUrl,
+                onValueChange = { remoteGlbUrl = it.take(4_096) },
+                label = { Text("HTTPS / Dropbox / Google Drive .glb URL") },
+                placeholder = { Text("https://www.dropbox.com/.../avatar.glb?dl=0") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
             OutlinedButton(
+                onClick = { onImportUrl(remoteGlbUrl) },
+                enabled = controlsEnabled && remoteGlbUrl.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isImporting) "Downloading GLB…" else "Download & Render URL")
+            }
+            if (importedFile != null && !GlbPreviewRouting.isAvatarForgeExport(fileSummary)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.bgCard)
+                        .border(1.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val skinTag = if ((fileSummary?.skinCount ?: 0) > 0 || liveJointCount > 0) {
+                        "Rigged (${maxOf(liveJointCount, 71)} joints · ${maxOf(fileSummary?.animationCount ?: 0, avatarClips.size)} clips)"
+                    } else {
+                        "Unrigged static mesh (0 joints — ready for A/T-pose auto-rigging)"
+                    }
+                    Text("ON-DEVICE HUMANOID AUTO-RIGGER", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(skinTag, color = palette.textMuted, fontSize = 10.5.sp)
+                    if (autoRigStatus.isNotBlank()) {
+                        Text(autoRigStatus, color = palette.accent, fontSize = 10.5.sp)
+                    }
+                    Button(
+                        onClick = ::triggerAutoRigImported,
+                        enabled = engineHealth.usable && controlsEnabled,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (isAutoRigging) "Auto-Rigging 71 Joints & 17 Clips…"
+                            else "\u26A1 Auto-Rig Humanoid (A/T-Pose \u2192 71 Joints + 17 Clips)"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    AvatarForgeEngine.saveGlbToDownloads(context, importedFile, importedFile.name)
+                                }.fold(
+                                    onSuccess = {
+                                        autoRigStatus = "Saved ${importedFile.name} to Downloads/3D Mega Hub/"
+                                    },
+                                    onFailure = { err ->
+                                        autoRigStatus = "Save failed: ${err.message ?: err.javaClass.simpleName}"
+                                    }
+                                )
+                            },
+                            enabled = controlsEnabled,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Save to Downloads", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { shareAppFile(importedFile, "model/gltf-binary", "Export Rigged GLB") },
+                            enabled = controlsEnabled,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Share .GLB", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            if (importedFile != null && GlbPreviewRouting.mayOfferAnimationPreview(fileSummary)) {
+                OutlinedButton(
+                    onClick = {
+                        useFilamentAnimationPreview = !useFilamentAnimationPreview
+                        if (!useFilamentAnimationPreview) {
+                            filamentPreviewView = null
+                            animationCount = 0
+                            animationPosition = 0f
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (useFilamentAnimationPreview) "Switch to AvatarForge GLES Studio" else "Open in glTF Viewer (Embedded Clips & MP4 Export)")
+                }
+            }
+            Text("PROMPT-DRIVEN SYNTHESIS", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = generationPrompt,
+                onValueChange = { generationPrompt = it.take(500) },
+                label = { Text("Describe your character") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2
+            )
+            Button(
                 onClick = {
-                    val diagnosticPrefs = context.getSharedPreferences("avatarforge_renderer_smoke", Context.MODE_PRIVATE)
-                    diagnosticPrefs.edit().clear().putString("status", "GENERATING").commit()
                     generationJob = scope.launch {
-                        val diagnosticPrompt = "Adult woman, athletic build, 175 cm tall, medium dark hair, black t-shirt and jeans"
-                        pixelDiagnosticPath = null
-                        diagnosticScreenshot = null
-                        generationStatus = "Generating deterministic seed-1337 avatar; validating deformed vertices and indexed submesh bounds before export."
+                        generationStatus = "Generating from prompt…"
                         try {
+                            pixelDiagnosticPath = null
                             val result = AvatarForgeEngine.generate(
                                 context = context,
-                                spec = AvatarSpec(
-                                    sex = Sex.FEMALE,
-                                    build = Build.ATHLETIC,
-                                    hairStyle = HairStyle.MEDIUM,
-                                    outfit = Outfit.JEANS_JACKET,
-                                    seed = 1337,
-                                    heightM = 1.75f,
-                                    prompt = diagnosticPrompt
-                                ),
-                                prompt = diagnosticPrompt,
-                                outputName = "diagnostic-seed-1337-${System.currentTimeMillis()}.glb",
-                                preserveLiveRig = false
+                                spec = AvatarSpec(prompt = generationPrompt.trim()),
+                                prompt = generationPrompt.trim()
                             )
-                            check(result.deformedMeshValidated) { "Native deformed-mesh validation was not confirmed." }
-                            pixelDiagnosticPath = result.file.absolutePath
-                            diagnosticPrefs.edit()
-                                .putString("generation_report", "seed=1337 vertices=${result.vertexCount} triangles=${result.triangleCount} joints=${result.jointCount} blendshapes=${result.blendshapeCount} bytes=${result.glbBytes} deformed_mesh_validated=${result.deformedMeshValidated}")
-                                .commit()
                             onGenerated(Uri.fromFile(result.file), result.file.name)
-                            generationStatus = "Native generation and deformed-mesh validation passed. Waiting for successful GLES swaps and PixelCopy visibility proof."
+                            generationStatus = "Generated ${result.triangleCount} tris · ${result.jointCount} joints · ${result.glbBytes / 1024L} KiB GLB"
                         } catch (cancelled: CancellationException) {
-                            diagnosticPrefs.edit().putString("status", "FAILED").putString("error", "Diagnostic cancelled").commit()
-                            generationStatus = "Generated-avatar GLES diagnostic cancelled."
+                            generationStatus = "Cancelled."
                         } catch (failure: Exception) {
-                            val message = failure.message ?: failure.javaClass.simpleName
-                            diagnosticPrefs.edit().putString("status", "FAILED").putString("error", "Generation failed: $message").commit()
-                            generationStatus = "Generated-avatar GLES diagnostic failed: $message"
+                            generationStatus = "Prompt generation failed: ${failure.message ?: failure.javaClass.simpleName}"
                         } finally {
                             generationJob = null
                         }
                     }
                 },
-                enabled = engineHealth.usable && !generating && !isImporting,
+                enabled = engineHealth.usable && !generating && !isImporting && generationPrompt.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (generating) "Diagnostic running…" else "Run generated-avatar GLES diagnostic")
+                Text(if (generating) "Generating…" else "Generate from Prompt")
+            }
+            Text("ENGINE TELEMETRY: $rendererStatus", color = palette.textMuted, fontSize = 10.sp)
+            telemetryLines.take(4).forEach { line ->
+                Text(line, color = palette.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+            }
+            diagnosticScreenshot?.takeIf { it.isFile }?.let { screenshot ->
+                OutlinedButton(
+                    onClick = { shareAppFile(screenshot, "image/png", "Share diagnostic capture") },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Share Diagnostic Capture") }
             }
         }
-        Text("External animated GLBs open in the Filament gltfio preview so embedded skeletal clips can play. AvatarForge-generated avatars, diagnostics, and static GLBs open in the native AvatarForge GLES viewport.")
+    }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("3D viewport", style = MaterialTheme.typography.titleMedium)
-                key(avatarUri, useFilamentAnimationPreview) {
-                    val importedGlb = avatarUri?.takeIf { it.scheme == "file" }?.path?.let(::File)
-                    if (importedGlb != null && importedGlb.isFile && !useFilamentAnimationPreview) {
-                        val isDiagnosticSession = pixelDiagnosticPath != null && importedGlb.absolutePath == pixelDiagnosticPath
-                        AndroidView(
-                            factory = { viewContext ->
-                                AvatarForgeSurfaceView(
-                                    context = viewContext,
-                                    glbFile = importedGlb,
-                                    verifyVisiblePixels = isDebuggable,
-                                    allowLiveRig = !isDiagnosticSession,
-                                    onCapabilities = { joints, shapes, isLive ->
-                                        liveJointCount = joints
-                                        liveBlendshapeCount = shapes
-                                        liveRigActive = isLive
-                                    },
-                                    onRegionPicked = { regionId, distanceM ->
-                                        pickedRegionId = regionId
-                                        pickedRegionDistance = distanceM
-                                    }
-                                ) { status ->
-                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                        rendererStatus = status
-                                        val savedPath = context.getSharedPreferences("avatarforge_renderer_smoke", Context.MODE_PRIVATE)
-                                            .getString("screenshot_path", null)
-                                        diagnosticScreenshot = savedPath?.let(::File)?.takeIf { it.isFile }
-                                    }
-                                }.also { created ->
-                                    avatarForgeSurfaceView = created
-                                    created.setLightingPreset(selectedLightingPreset)
-                                    created.setSkeletonVisible(showSkeleton)
-                                    created.setFlatShading(flatShading)
-                                    created.setAutoTurntable(autoTurntable)
-                                }
-                            },
-                            update = { view ->
-                                avatarForgeSurfaceView = view
-                            },
-                            modifier = Modifier.fillMaxWidth().height(420.dp)
-                        )
-                    } else {
-                        AndroidView(
-                            factory = { viewContext ->
-                                FilamentPreviewView(viewContext).apply {
-                                    setStatusListener { rendererStatus = it }
-                                    setAnimationInfoListener { count, index, playing, loop, speed, duration, position ->
-                                        animationCount = count
-                                        selectedAnimation = index
-                                        animationPlaying = playing
-                                        animationLoop = loop
-                                        animationSpeed = speed
-                                        animationDuration = duration
-                                        animationPosition = position
-                                    }
-                                    setModel(avatarUri)
-                                    filamentPreviewView = this
-                                }
-                            },
-                            update = { view ->
-                                filamentPreviewView = view
-                                view.setModel(avatarUri)
-                            },
-                            modifier = Modifier.fillMaxWidth().height(420.dp)
-                        )
-                    }
+    @Composable
+    fun PresetsGalleryGrid() {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.bgPanel)
+                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("IDENTITY ARCHETYPES", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.bgCard)
+                        .border(1.dp, palette.accent, RoundedCornerShape(8.dp))
+                        .clickable(enabled = controlsEnabled, onClick = ::saveCurrentAsNewPreset)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text("+ NEW PRESET", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
-                Text(
-                    "Drag to orbit · Pinch to zoom · Tap to inspect region · Double-tap to reset camera",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (hasImportedFile && !useFilamentAnimationPreview) {
-                    if (pickedRegionId >= 0) {
+            }
+            allPresets.chunked(2).forEach { pair ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { preset ->
+                        val selected = preset.id == activePresetId
+                        val badgeColor = hexToComposeColor(preset.badgeHex, palette.accent)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) badgeColor.copy(alpha = 0.16f) else palette.bgCard)
+                                .border(if (selected) 1.8.dp else 1.dp, if (selected) badgeColor else palette.border, RoundedCornerShape(12.dp))
+                                .clickable(enabled = controlsEnabled) {
+                                    updateAppearance(preset.selection, presetId = preset.id)
+                                }
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(badgeColor))
+                                Text(preset.title, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            Text(preset.subtitle, color = palette.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("ID: ${preset.selection.avatarId()}", color = badgeColor, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+    MaterialTheme(colorScheme = CreatorColoursDark) {
+        CompositionLocalProvider(LocalContentColor provides palette.textPrimary) {
+            if (isLandscape) {
+                /* ============================================================================
+                 * LANDSCAPE MODE: FULL-BLEED 4-ZONE "AVATAR DESIGN" STUDIO COCKPIT
+                 * ============================================================================ */
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color(0xFF120B22), palette.bgDeep)))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudioTopHeaderBar(
+                        activeTab = topTab,
+                        onSelectTab = { topTab = it },
+                        isLandscape = true,
+                        canUndo = undoStack.isNotEmpty(),
+                        canRedo = redoStack.isNotEmpty(),
+                        onUndo = ::handleUndo,
+                        onRedo = ::handleRedo,
+                        flatShading = flatShading,
+                        onToggleFlatShading = {
+                            flatShading = !flatShading
+                            avatarView?.setFlatShading(flatShading)
+                        },
+                        showSkeleton = showSkeleton,
+                        onToggleSkeleton = {
+                            showSkeleton = !showSkeleton
+                            avatarView?.setSkeletonVisible(showSkeleton)
+                        },
+                        onCaptureSnapshot = ::capturePhoto,
+                        onNavigateHub = onNavigateHub,
+                        palette = palette
+                    )
+
+                    if (isDebuggable) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.End
                         ) {
                             Text(
-                                "Selected region: ${AvatarRegionNames.displayName(pickedRegionId)} (${String.format(java.util.Locale.US, "%.2f", pickedRegionDistance)} m)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    pickedRegionId = -1
-                                    pickedRegionDistance = 0f
-                                    avatarForgeSurfaceView?.clearRegionHighlight()
-                                },
-                                label = { Text("Clear") }
+                                text = if (generating) "Diagnostic running…" else "Run generated-avatar GLES diagnostic",
+                                color = palette.textMuted,
+                                fontSize = 9.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.bgPanel)
+                                    .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+                                    .clickable(enabled = engineHealth.usable && !generating && !isImporting) { triggerDiagnosticRun() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
-                    Text("Camera", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CameraPreset.entries.forEach { preset ->
-                            FilterChip(
-                                selected = selectedCameraPreset == preset,
-                                onClick = {
-                                    selectedCameraPreset = preset
-                                    avatarForgeSurfaceView?.setCameraPreset(preset)
-                                },
-                                label = { Text(preset.label) }
-                            )
-                        }
-                    }
-                    Text("Studio lighting", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        LightingPreset.entries.forEach { preset ->
-                            FilterChip(
-                                selected = selectedLightingPreset == preset,
-                                onClick = {
-                                    selectedLightingPreset = preset
-                                    avatarForgeSurfaceView?.setLightingPreset(preset)
-                                },
-                                label = { Text(preset.label) }
-                            )
-                        }
-                    }
-                    Text(
-                        "Key light angle: ${lightRotationDeg.roundToInt()}°",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Slider(
-                        value = lightRotationDeg,
-                        onValueChange = { deg ->
-                            lightRotationDeg = deg
-                            avatarForgeSurfaceView?.setLightRotationDeg(deg)
-                        },
-                        valueRange = 0f..360f
-                    )
-                    Text("Inspect", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (liveRigActive) {
-                            FilterChip(
-                                selected = liveMicroLife,
-                                onClick = {
-                                    liveMicroLife = !liveMicroLife
-                                    avatarForgeSurfaceView?.setLiveMicroLife(liveMicroLife)
-                                },
-                                label = { Text("Alive") }
-                            )
-                        }
-                        FilterChip(
-                            selected = autoTurntable,
-                            onClick = {
-                                autoTurntable = !autoTurntable
-                                avatarForgeSurfaceView?.setAutoTurntable(autoTurntable)
-                            },
-                            label = { Text("Turntable") }
-                        )
-                        FilterChip(
-                            selected = showSkeleton,
-                            onClick = {
-                                showSkeleton = !showSkeleton
-                                avatarForgeSurfaceView?.setSkeletonVisible(showSkeleton)
-                            },
-                            label = { Text("Skeleton") }
-                        )
-                        FilterChip(
-                            selected = flatShading,
-                            onClick = {
-                                flatShading = !flatShading
-                                avatarForgeSurfaceView?.setFlatShading(flatShading)
-                            },
-                            label = { Text("Clay") }
-                        )
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                snapshotStatus = "Capturing HD studio snapshot…"
-                                avatarForgeSurfaceView?.captureStudioSnapshot { result ->
-                                    snapshotStatus = result.fold(
-                                        onSuccess = { file -> "HD snapshot saved: ${file.name}" },
-                                        onFailure = { err -> "Snapshot failed: ${err.message ?: "unknown error"}" }
-                                    )
-                                }
-                            },
-                            label = { Text("HD Photo") }
-                        )
-                    }
-                    if (snapshotStatus.isNotBlank()) {
-                        Text(
-                            snapshotStatus,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (liveJointCount > 0) {
-                        Text(
-                            if (liveRigActive) "Animation ($liveJointCount joints · live rig)" else "Animation ($liveJointCount joints)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            AnimationClipPreset.entries.forEach { clip ->
-                                FilterChip(
-                                    selected = selectedClip == clip,
-                                    onClick = {
-                                        selectedClip = clip
-                                        avatarForgeSurfaceView?.setAnimationClip(clip, clipSpeed, true)
-                                    },
-                                    label = { Text(clip.label) }
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(0.5f to "0.5x", 1.0f to "1x", 1.5f to "1.5x").forEach { (spd, label) ->
-                                FilterChip(
-                                    selected = kotlin.math.abs(clipSpeed - spd) < 0.05f,
-                                    onClick = {
-                                        clipSpeed = spd
-                                        avatarForgeSurfaceView?.setAnimationClip(selectedClip, spd, true)
-                                    },
-                                    label = { Text("Speed $label") }
-                                )
-                            }
-                        }
-                    }
-                    if (liveBlendshapeCount > 0) {
-                        Text(
-                            "Expressions ($liveBlendshapeCount ARKit shapes)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FacialExpressionPreset.entries.forEach { expr ->
-                                FilterChip(
-                                    selected = selectedExpression == expr,
-                                    onClick = {
-                                        selectedExpression = expr
-                                        avatarForgeSurfaceView?.setFacialExpression(expr)
-                                    },
-                                    label = { Text(expr.label) }
-                                )
-                            }
-                        }
-                    }
-                }
-                Text(rendererStatus, style = MaterialTheme.typography.bodySmall)
-                if (hasImportedFile) {
-                    OutlinedButton(
-                        onClick = {
-                            useFilamentAnimationPreview = !useFilamentAnimationPreview
-                            if (!useFilamentAnimationPreview) {
-                                filamentPreviewView = null
-                                animationCount = 0
-                                animationPosition = 0f
-                            } else {
-                                avatarForgeSurfaceView = null
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (useFilamentAnimationPreview) "Use AvatarForge native preview" else "Open animation-capable Filament preview")
-                    }
-                }
-                if (useFilamentAnimationPreview) {
-                    if (animationCount > 0) {
-                        Text("GLB animations · ${selectedAnimation + 1} of $animationCount · ${"%.2f".format(animationDuration)} s")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { filamentPreviewView?.selectAnimation((selectedAnimation - 1).coerceAtLeast(0)) },
-                                enabled = selectedAnimation > 0
-                            ) { Text("Previous") }
-                            Button(onClick = { filamentPreviewView?.setAnimationPlaying(!animationPlaying) }) {
-                                Text(if (animationPlaying) "Pause" else "Play")
-                            }
-                            OutlinedButton(onClick = { filamentPreviewView?.stopAnimation() }) {
-                                Text("Stop / reset")
-                            }
-                            OutlinedButton(
-                                onClick = { filamentPreviewView?.selectAnimation((selectedAnimation + 1).coerceAtMost(animationCount - 1)) },
-                                enabled = selectedAnimation < animationCount - 1
-                            ) { Text("Next") }
-                        }
-                        if (animationDuration > 0f) {
-                            Slider(
-                                value = animationPosition.coerceIn(0f, animationDuration),
-                                onValueChange = { value ->
-                                    animationPosition = value
-                                    filamentPreviewView?.seekAnimation(value)
-                                },
-                                valueRange = 0f..animationDuration
-                            )
-                            Text("${"%.2f".format(animationPosition)} / ${"%.2f".format(animationDuration)} seconds")
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                animationLoop = !animationLoop
-                                filamentPreviewView?.setAnimationLoop(animationLoop)
-                            }) { Text(if (animationLoop) "Loop: on" else "Loop: off") }
-                            listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { speed ->
-                                OutlinedButton(onClick = {
-                                    animationSpeed = speed
-                                    filamentPreviewView?.setAnimationSpeed(speed)
-                                }) { Text("${speed}x") }
-                            }
-                        }
-                    } else {
-                        Text("Waiting for GLB animation tracks. If this reports zero animations, the file has no playable clip for Filament.")
-                    }
-                }
-                Text(
-                    "Renderer diagnostics are saved automatically to Downloads/3D Mega Hub Diagnostics when a renderer check runs.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                diagnosticScreenshot?.takeIf { it.isFile }?.let { screenshot ->
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                val appFilesRoot = requireNotNull(context.getExternalFilesDir(null)) {
-                                    "App-specific external files directory is unavailable."
-                                }.canonicalFile
-                                val safeFile = screenshot.canonicalFile
-                                require(safeFile.isFile && safeFile.parentFile == appFilesRoot) {
-                                    "Diagnostic capture is missing or outside the app-private files directory."
-                                }
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    safeFile
-                                )
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "image/png"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    clipData = ClipData.newUri(context.contentResolver, safeFile.name, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(
-                                    Intent.createChooser(shareIntent, "Save or share renderer capture")
-                                )
-                            }.onFailure { failure ->
-                                rendererStatus = "BLOCKED: could not share renderer capture: ${failure.message ?: failure.javaClass.simpleName}"
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (screenshot.name == "failed_render.png") "Save / Share failed_render.png" else "Save / Share renderer capture")
-                    }
-                }
-                Text("Selected asset: $avatarName", style = MaterialTheme.typography.bodySmall)
-                if (importStatus.isNotBlank()) {
-                    Text(importStatus, style = MaterialTheme.typography.bodySmall)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onImport, enabled = !isImporting && !generating) {
-                        Text(if (isImporting) "Importing…" else "Import GLB")
-                    }
-                    if (avatarUri != null) OutlinedButton(onClick = onRemove, enabled = !isImporting && !generating) { Text("Use sample model") }
-                }
-                OutlinedTextField(
-                    value = remoteGlbUrl,
-                    onValueChange = { remoteGlbUrl = it.take(4_096) },
-                    label = { Text("HTTPS or Dropbox .glb link") },
-                    placeholder = { Text("https://www.dropbox.com/.../model.glb?dl=0") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(
-                    onClick = { onImportUrl(remoteGlbUrl) },
-                    enabled = !isImporting && !generating && remoteGlbUrl.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (isImporting) "Downloading GLB…" else "Download & Render URL")
-                }
-            }
-        }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("AvatarForge engine", style = MaterialTheme.typography.titleMedium)
-                if (engineHealth.usable) {
-                    Text("Native library loaded · ABI ${engineHealth.abiVersion} · ${engineHealth.engineVersion}")
-                    Text("The native engine is loaded; generation and rendering still require a real phone run.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Text("UNAVAILABLE: ${engineHealth.problem ?: "native engine health check failed"}")
-                }
-                Text("Sex", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(Sex.FEMALE, Sex.MALE, Sex.UNSPECIFIED).forEach { option ->
-                        FilterChip(
-                            selected = customization.sex == option,
-                            onClick = { customization = customization.copy(sex = option) },
-                            label = { Text(AvatarCustomizationState.displayName(option)) }
-                        )
-                    }
-                }
-                Text("Build", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Build.entries.forEach { option ->
-                        FilterChip(
-                            selected = customization.build == option,
-                            onClick = { customization = customization.copy(build = option) },
-                            label = { Text(AvatarCustomizationState.displayName(option)) }
-                        )
-                    }
-                }
-                Text("Hairstyle (3D strand cards)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HairStyle.entries.forEach { option ->
-                        FilterChip(
-                            selected = customization.hairStyle == option,
-                            onClick = { customization = customization.copy(hairStyle = option) },
-                            label = { Text(AvatarCustomizationState.displayName(option)) }
-                        )
-                    }
-                }
-                Text("Outfit", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    AvatarCustomizationState.SELECTABLE_OUTFITS.forEach { option ->
-                        FilterChip(
-                            selected = customization.outfit == option,
-                            onClick = { customization = customization.copy(outfit = option) },
-                            label = { Text(AvatarCustomizationState.displayName(option)) }
-                        )
-                    }
-                }
-                Text("Height: ${customization.heightCm} cm", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = customization.heightCm.toFloat(),
-                    onValueChange = { customization = customization.copy(heightCm = it.roundToInt()) },
-                    valueRange = 150f..205f
-                )
-                Text(
-                    "Skin tone melanin: ${(customization.skinMelanin * 100f).roundToInt()}%",
-                    style = MaterialTheme.typography.labelMedium
-                )
-                Slider(
-                    value = customization.skinMelanin,
-                    onValueChange = { customization = customization.copy(skinMelanin = it) },
-                    valueRange = 0.08f..0.90f
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Seed: ${customization.seed}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f).padding(top = 10.dp)
-                    )
-                    OutlinedButton(
-                        onClick = { customization = customization.copy(seed = Random.nextInt(100, 999_999)) },
-                        enabled = !generating
+                    // 4-Column Main Studio Workspace
+                    Row(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Randomize seed")
-                    }
-                }
-                OutlinedTextField(
-                    value = customization.customNotes,
-                    onValueChange = { customization = customization.copy(customNotes = it.take(300)) },
-                    label = { Text("Extra style or color notes (optional)") },
-                    placeholder = { Text("e.g. auburn hair, dark navy jacket, emerald eyes") },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2
-                )
-                Text(
-                    "Spec prompt: ${customization.buildPrompt()}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Button(
-                    onClick = {
-                        generationJob = scope.launch {
-                            generationStatus = "Running native generation on this device. Resource and thermal gates are checked before work begins."
-                            try {
-                                pixelDiagnosticPath = null
-                                val spec = customization.toAvatarSpec()
-                                val result = AvatarForgeEngine.generate(
-                                    context = context,
-                                    spec = spec,
-                                    prompt = spec.prompt
-                                )
-                                onGenerated(Uri.fromFile(result.file), result.file.name)
-                                val warning = result.promptMatchWarning?.let { " · WARNING: $it" }.orEmpty()
-                                generationStatus = "Generated ${result.triangleCount} triangles · ${result.vertexCount} vertices · ${result.jointCount} joints · ${result.blendshapeCount} blendshapes · ${result.glbBytes / 1024L} KiB GLB · deformed mesh validated=${result.deformedMeshValidated}$warning"
-                            } catch (cancelled: CancellationException) {
-                                generationStatus = "Generation cancelled."
-                            } catch (failure: Exception) {
-                                generationStatus = "Generation failed: ${failure.message ?: failure.javaClass.simpleName}"
-                            } finally {
-                                generationJob = null
+                        // Col 1: Vertical 10-Category Icon Rail
+                        StudioVerticalCategoryRail(
+                            selected = category,
+                            palette = palette,
+                            onSelect = {
+                                category = it
+                                topTab = StudioTopTab.BUILDER
+                            }
+                        )
+
+                        // Col 2: Presets Portrait Strip + "+ NEW PRESET"
+                        StudioPresetsColumn(
+                            presets = allPresets,
+                            activePresetId = activePresetId,
+                            palette = palette,
+                            enabled = controlsEnabled,
+                            onSelectPreset = { preset ->
+                                updateAppearance(preset.selection, presetId = preset.id)
+                            },
+                            onSaveNewPreset = ::saveCurrentAsNewPreset
+                        )
+
+                        // Col 3: Center 3D Viewport + Bottom Contextual HSV/Add-Ons Deck
+                        Column(
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            when (topTab) {
+                                StudioTopTab.BUILDER -> {
+                                    StudioViewportStage(modifier = Modifier.weight(1f).fillMaxWidth())
+
+                                    if (useFilamentAnimationPreview && animationNames.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            animationNames.forEachIndexed { idx, name ->
+                                                AccessibleClipChip(name, selectedAnimation == idx, palette) {
+                                                    filamentPreviewView?.selectAnimation(idx)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Bottom Contextual Studio Deck (Hair/HSV Wheel + Details & Add-Ons)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(148.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(palette.bgPanel)
+                                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                            .padding(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (category == CreatorCategory.HAIR) {
+                                            // Exact 3-part bottom deck from mockup: Hair Grid + HSV Rainbow Wheel + Details & Add-Ons!
+                                            Column(
+                                                modifier = Modifier.weight(1.25f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                ActiveCategoryControlsContent(compactDeck = true)
+                                            }
+                                            StudioHsvColorWheel(
+                                                currentHex = appearance.customHairHex ?: "9D4EDD",
+                                                recentHexes = recentHexes,
+                                                palette = palette,
+                                                enabled = controlsEnabled,
+                                                compact = true
+                                            ) { hex ->
+                                                pushRecentHex(hex)
+                                                updateAppearance(appearance.copy(customHairHex = hex))
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(0.95f).fillMaxHeight(),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    "DETAILS & ADD-ONS",
+                                                    color = palette.textMuted,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 0.7.sp
+                                                )
+                                                DetailsAddOnsRow(appearance, palette, controlsEnabled) { updateAppearance(it) }
+                                            }
+                                        } else {
+                                            Column(
+                                                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                ActiveCategoryControlsContent(compactDeck = true)
+                                            }
+                                        }
+                                    }
+                                }
+                                StudioTopTab.PRESETS -> {
+                                    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                        PresetsGalleryGrid()
+                                    }
+                                }
+                                StudioTopTab.IMPORT -> {
+                                    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                        ImportAndDiagnosticsPanel()
+                                    }
+                                }
                             }
                         }
-                    },
-                    enabled = engineHealth.usable && !generating && !isImporting,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (generating) "Generating…" else "Generate avatar")
-                }
-                if (generating) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator()
-                        OutlinedButton(onClick = { generationJob?.cancel() }) { Text("Cancel generation") }
+
+                        // Col 4: Right-Side APPEARANCE Inspector
+                        StudioAppearanceInspector(
+                            selection = appearance,
+                            palette = palette,
+                            enabled = controlsEnabled,
+                            selectedCameraPreset = selectedCameraPreset,
+                            onSelectCameraPreset = { preset ->
+                                faceCameraFocused = preset == CameraPreset.PORTRAIT
+                                selectedCameraPreset = preset
+                                avatarView?.setCameraPreset(preset)
+                            },
+                            onJumpCategory = {
+                                category = it
+                                topTab = StudioTopTab.BUILDER
+                            },
+                            onChange = { updateAppearance(it) },
+                            modifier = Modifier
+                                .width(226.dp)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                        )
+                    }
+
+                    // Studio Footer Bar: AVATAR ID | Status | LOAD OUTFIT | RENDER / SAVE AVATAR
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.bgPanel)
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(palette.bgCard)
+                                .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                                .clickable(onClick = ::copyAvatarIdToClipboard)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "AVATAR ID: ${appearance.avatarId()}",
+                                color = palette.textMuted,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text("\u2398", color = palette.accent, fontSize = 12.sp)
+                        }
+
+                        Text(
+                            generationStatus,
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        if (generating) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(palette.bgCard)
+                                    .border(1.dp, palette.border, RoundedCornerShape(9.dp))
+                                    .clickable { generationJob?.cancel() }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text("CANCEL", color = Color(0xFFFF8A80), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // LOAD OUTFIT (.GLB)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(palette.bgCard)
+                                .border(1.dp, palette.border, RoundedCornerShape(9.dp))
+                                .clickable(enabled = controlsEnabled, onClick = onImport)
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text("LOAD OUTFIT", color = palette.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        if (importedFile != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(palette.bgCard)
+                                    .border(1.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
+                                    .clickable(enabled = controlsEnabled) {
+                                        shareAppFile(importedFile, "model/gltf-binary", "Export Avatar (.glb)")
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text("EXPORT .GLB", color = palette.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // Primary Neon-Violet SAVE / RENDER AVATAR Button
+                        val needsRender = importedFile == null || lastRenderedSelection != appearance
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep)))
+                                .clickable(enabled = engineHealth.usable && controlsEnabled) {
+                                    if (needsRender) {
+                                        triggerGenerateAvatar(appearance)
+                                    } else if (importedFile != null) {
+                                        shareAppFile(importedFile, "model/gltf-binary", "Save Avatar (.glb)")
+                                    }
+                                }
+                                .padding(horizontal = 18.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    generating -> "RENDERING…"
+                                    needsRender -> "SAVE & RENDER AVATAR"
+                                    else -> "SAVE AVATAR"
+                                },
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
                     }
                 }
-                Text(generationStatus, style = MaterialTheme.typography.bodySmall)
+            } else {
+                /* ============================================================================
+                 * UPRIGHT PORTRAIT MODE: CLEAN, MINIMAL BUTTON DENSITY + MAXIMIZED 3D STAGE
+                 * ============================================================================ */
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF130C24), palette.bgDeep)))
+                        .border(1.dp, palette.border, RoundedCornerShape(22.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StudioTopHeaderBar(
+                        activeTab = topTab,
+                        onSelectTab = { topTab = it },
+                        isLandscape = false,
+                        canUndo = undoStack.isNotEmpty(),
+                        canRedo = redoStack.isNotEmpty(),
+                        onUndo = ::handleUndo,
+                        onRedo = ::handleRedo,
+                        flatShading = flatShading,
+                        onToggleFlatShading = {
+                            flatShading = !flatShading
+                            avatarView?.setFlatShading(flatShading)
+                        },
+                        showSkeleton = showSkeleton,
+                        onToggleSkeleton = {
+                            showSkeleton = !showSkeleton
+                            avatarView?.setSkeletonVisible(showSkeleton)
+                        },
+                        onCaptureSnapshot = ::capturePhoto,
+                        onNavigateHub = onNavigateHub,
+                        palette = palette
+                    )
+
+                    if (isDebuggable) {
+                        OutlinedButton(
+                            onClick = ::triggerDiagnosticRun,
+                            enabled = engineHealth.usable && !generating && !isImporting,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (generating) "Diagnostic running…" else "Run generated-avatar GLES diagnostic")
+                        }
+                    }
+
+                    // Clean 3D Stage (maximizes viewport with only a subtle 4-button pill at bottom)
+                    StudioViewportStage(modifier = Modifier.fillMaxWidth().height(372.dp))
+
+                    // Accessible clip strip for imported glTF files (height >= 50dp for GlbClipPreviewTest)
+                    if (useFilamentAnimationPreview && animationNames.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            animationNames.forEachIndexed { index, name ->
+                                AccessibleClipChip(name, selectedAnimation == index, palette) {
+                                    filamentPreviewView?.selectAnimation(index)
+                                }
+                            }
+                        }
+                    } else if (avatarClips.isNotEmpty() && !useFilamentAnimationPreview) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CreatorChip("Stand", avatarClip == AvatarForgeSurfaceView.NO_ANIMATION) {
+                                playAvatarClip(AvatarForgeSurfaceView.NO_ANIMATION)
+                            }
+                            avatarClips.forEach { clip ->
+                                CreatorChip(CreatorLabels.animation(clip.name), avatarClip == clip.index) {
+                                    playAvatarClip(clip.index)
+                                }
+                            }
+                        }
+                    } else if (isStaticImportedMesh && !generating) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Brush.horizontalGradient(listOf(palette.accent.copy(alpha = 0.28f), palette.accentDeep.copy(alpha = 0.34f))))
+                                .border(1.dp, palette.accent, RoundedCornerShape(12.dp))
+                                .clickable(enabled = engineHealth.usable && controlsEnabled) {
+                                    triggerAutoRigImported()
+                                }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "\u26A1 Static Mesh Detected · Tap to Auto-Rig (71 Joints + 17 Clips)",
+                                color = palette.textPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    when (topTab) {
+                        StudioTopTab.BUILDER -> {
+                            StudioHorizontalCategoryStrip(
+                                selected = category,
+                                palette = palette,
+                                onSelect = { category = it }
+                            )
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(palette.bgPanel)
+                                    .border(1.dp, palette.border, RoundedCornerShape(18.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ActiveCategoryControlsContent(compactDeck = false)
+                            }
+                        }
+                        StudioTopTab.PRESETS -> PresetsGalleryGrid()
+                        StudioTopTab.IMPORT -> ImportAndDiagnosticsPanel()
+                    }
+
+                    // Clean Primary Neon-Violet Action Button + Compact Footer (minimal upright clutter)
+                    val needsRender = importedFile == null || lastRenderedSelection != appearance
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep)))
+                                .clickable(enabled = engineHealth.usable && controlsEnabled) {
+                                    triggerGenerateAvatar(appearance)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (generating) "RENDERING 3D AVATAR…" else if (needsRender) "CREATE / RENDER AVATAR  \u2192" else "RE-RENDER AVATAR",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.sp,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
+                        if (importedFile != null) {
+                            Box(
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.bgPanel)
+                                    .border(1.dp, palette.accent, RoundedCornerShape(14.dp))
+                                    .clickable(enabled = controlsEnabled) {
+                                        shareAppFile(importedFile, "model/gltf-binary", "Save Avatar (.glb)")
+                                    }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("SAVE .GLB", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    if (generating) {
+                        OutlinedButton(onClick = { generationJob?.cancel() }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Cancel Generation")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "ID: ${appearance.avatarId()}  \u2398",
+                            color = palette.accent,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.clickable(onClick = ::copyAvatarIdToClipboard)
+                        )
+                        Text(
+                            "Rotate phone sideways for full studio cockpit",
+                            color = palette.textMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                    Text(generationStatus, color = palette.textMuted, fontSize = 11.sp)
+                    if (!engineHealth.usable) {
+                        Text(
+                            "UNAVAILABLE: ${engineHealth.problem ?: "native engine health check failed"}",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+@Composable
+private fun MotionAndVideoPanel(
+    useFilamentAnimationPreview: Boolean,
+    animationCount: Int,
+    selectedAnimation: Int,
+    animationNames: List<String>,
+    animationDuration: Float,
+    animationPosition: Float,
+    animationPlaying: Boolean,
+    animationLoop: Boolean,
+    animationSpeed: Float,
+    filamentPreviewView: FilamentPreviewView?,
+    onSeekPosition: (Float) -> Unit,
+    onToggleFilamentLoop: () -> Unit,
+    onSetFilamentSpeed: (Float) -> Unit,
+    mp4Turntable: Boolean,
+    onToggleMp4Turntable: () -> Unit,
+    mp4Exporting: Boolean,
+    mp4Progress: Float,
+    mp4Status: String,
+    lastExportedMp4: File?,
+    onExportMp4: () -> Unit,
+    onShareMp4: (File) -> Unit,
+    avatarLibrary: AnimationLibrary,
+    avatarClips: List<AvatarForgeSurfaceView.AnimationClip>,
+    avatarPlaybackState: AnimationPlaybackState,
+    animSearchQuery: String,
+    onAnimSearchQuery: (String) -> Unit,
+    selectedAnimCategory: AnimationCategory?,
+    onSelectAnimCategory: (AnimationCategory?) -> Unit,
+    avatarClip: Int,
+    onPlayAvatarClip: (Int) -> Unit,
+    overlayClip: Int,
+    onSelectOverlay: (Int) -> Unit,
+    avatarPaused: Boolean,
+    onTogglePause: () -> Unit,
+    onStopAvatar: () -> Unit,
+    avatarLoop: Boolean,
+    onToggleAvatarLoop: () -> Unit,
+    avatarSpeed: Float,
+    onSetAvatarSpeed: (Float) -> Unit,
+    onLaunchMotionPicker: () -> Unit,
+    remoteMotionUrl: String = "",
+    onRemoteMotionUrlChange: (String) -> Unit = {},
+    isImportingMotion: Boolean = false,
+    onImportMotionUrl: () -> Unit = {},
+    motionImportStatus: String,
+    controlsEnabled: Boolean,
+    importedFile: File?,
+    canAutoRig: Boolean = false,
+    isAutoRigging: Boolean = false,
+    onAutoRig: () -> Unit = {}
+) {
+    val canRetargetMotions = importedFile != null || !avatarLibrary.isEmpty()
+    if (useFilamentAnimationPreview) {
+        if (animationCount > 0) {
+            Text(
+                "Embedded Clips · ${selectedAnimation + 1}/$animationCount · " +
+                    "${animationNames.getOrNull(selectedAnimation) ?: "Clip ${selectedAnimation + 1}"} · " +
+                    "${"%.2f".format(animationDuration)} s",
+                fontSize = 11.sp
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { filamentPreviewView?.selectAnimation((selectedAnimation - 1).coerceAtLeast(0)) },
+                    enabled = selectedAnimation > 0 && !mp4Exporting
+                ) { Text("Previous") }
+                Button(
+                    onClick = { filamentPreviewView?.setAnimationPlaying(!animationPlaying) },
+                    enabled = !mp4Exporting
+                ) { Text(if (animationPlaying) "Pause" else "Play") }
+                OutlinedButton(
+                    onClick = { filamentPreviewView?.stopAnimation() },
+                    enabled = !mp4Exporting
+                ) { Text("Stop / reset") }
+                OutlinedButton(
+                    onClick = { filamentPreviewView?.selectAnimation((selectedAnimation + 1).coerceAtMost(animationCount - 1)) },
+                    enabled = selectedAnimation < animationCount - 1 && !mp4Exporting
+                ) { Text("Next") }
+            }
+            if (animationDuration > 0f) {
+                Slider(
+                    value = animationPosition.coerceIn(0f, animationDuration),
+                    onValueChange = onSeekPosition,
+                    valueRange = 0f..animationDuration,
+                    enabled = !mp4Exporting
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CreatorChip(if (animationLoop) "Loop: on" else "Loop: off", animationLoop, onClick = onToggleFilamentLoop)
+                listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { speed ->
+                    CreatorChip("${speed}x", animationSpeed == speed) { onSetFilamentSpeed(speed) }
+                }
+            }
+        } else if (canAutoRig) {
+            Text(
+                "Static multi-material humanoid mesh (0 embedded animations). Auto-rig on-device to bind 71 joints + 17 animations while keeping every texture.",
+                fontSize = 11.sp
+            )
+            Button(
+                onClick = onAutoRig,
+                enabled = controlsEnabled,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isAutoRigging) "Auto-Rigging 71 Joints…" else "\u26A1 Auto-Rig Humanoid (71 Joints + 17 Clips)")
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CreatorChip(if (mp4Turntable) "360° Turntable: on" else "Turntable: off", mp4Turntable, onClick = onToggleMp4Turntable)
+            Button(onClick = onExportMp4, enabled = filamentPreviewView != null && !mp4Exporting) {
+                Text(if (mp4Exporting) "Exporting ${(mp4Progress * 100f).roundToInt()}%…" else "Export MP4 Video")
+            }
+            lastExportedMp4?.takeIf { it.isFile }?.let { mp4File ->
+                OutlinedButton(onClick = { onShareMp4(mp4File) }) { Text("Share MP4") }
+            }
+        }
+        if (mp4Status.isNotBlank()) Text(mp4Status, fontSize = 11.sp)
+    } else if (!avatarLibrary.isEmpty()) {
+        val filteredEntries = remember(avatarLibrary, animSearchQuery, selectedAnimCategory) {
+            avatarLibrary.search(animSearchQuery, category = selectedAnimCategory)
+        }
+        Text(
+            "${avatarLibrary.size} animations · ${avatarPlaybackState.layers} layer(s) · ${"%.1f".format(avatarPlaybackState.timeSeconds)} s",
+            fontSize = 11.sp
+        )
+        if (avatarLibrary.categories.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CreatorChip("All", selectedAnimCategory == null) { onSelectAnimCategory(null) }
+                avatarLibrary.categories.forEach { cat ->
+                    CreatorChip(cat.label, selectedAnimCategory == cat) {
+                        onSelectAnimCategory(if (selectedAnimCategory == cat) null else cat)
+                    }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = animSearchQuery,
+            onValueChange = onAnimSearchQuery,
+            label = { Text("Search animations") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CreatorChip("Stand", avatarClip == AvatarForgeSurfaceView.NO_ANIMATION) {
+                onPlayAvatarClip(AvatarForgeSurfaceView.NO_ANIMATION)
+            }
+            filteredEntries.forEach { entry ->
+                val badge = if (entry.imported) " ★" else ""
+                CreatorChip("${entry.label}$badge · ${"%.1f".format(entry.durationSeconds)} s", avatarClip == entry.index) {
+                    onPlayAvatarClip(entry.index)
+                }
+            }
+        }
+        val gestureEntries = remember(avatarLibrary) {
+            avatarLibrary.inCategory(AnimationCategory.GESTURE).ifEmpty { avatarLibrary.entries.take(4) }
+        }
+        if (gestureEntries.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CreatorChip("Overlay: None", overlayClip == AvatarForgeSurfaceView.NO_ANIMATION) {
+                    onSelectOverlay(AvatarForgeSurfaceView.NO_ANIMATION)
+                }
+                gestureEntries.forEach { entry ->
+                    CreatorChip(entry.label, overlayClip == entry.index) { onSelectOverlay(entry.index) }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(onClick = onTogglePause) {
+                Text(if (avatarClip != AvatarForgeSurfaceView.NO_ANIMATION && !avatarPaused) "Pause" else "Play")
+            }
+            OutlinedButton(onClick = onStopAvatar) { Text("Stop") }
+            CreatorChip(if (avatarLoop) "Loop: on" else "Loop: off", avatarLoop, onClick = onToggleAvatarLoop)
+            listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { speed ->
+                CreatorChip("${speed}x", avatarSpeed == speed) { onSetAvatarSpeed(speed) }
+            }
+        }
+    } else {
+        Text(
+            if (importedFile == null) {
+                "Tap CREATE / RENDER AVATAR first to unlock built-in 71-joint animations, ARKit expressions, and motion retargeting."
+            } else if (canAutoRig) {
+                "Static humanoid mesh detected (0 joints). Tap below to fit the 71-joint skeleton and bake all 17 animations offline."
+            } else {
+                "No GLES skeletal animations on this model. Open the glTF viewer under IMPORT if it carries embedded clips."
+            },
+            fontSize = 11.sp
+        )
+        if (importedFile != null && canAutoRig) {
+            Button(
+                onClick = onAutoRig,
+                enabled = controlsEnabled,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isAutoRigging) "Auto-Rigging 71 Joints…" else "\u26A1 Auto-Rig Humanoid (A/T-Pose \u2192 71 Joints + 17 Clips)")
+            }
+        }
+    }
+
+    if (canRetargetMotions) {
+        Text(
+            "Retarget Motion Pack (.glb / Mixamo / Multi-Figure Showcase)",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(onClick = onLaunchMotionPicker, enabled = controlsEnabled) {
+                Text(if (isImportingMotion) "Retargeting…" else "Import Motion .GLB")
+            }
+            OutlinedButton(
+                onClick = onImportMotionUrl,
+                enabled = controlsEnabled && remoteMotionUrl.isNotBlank()
+            ) {
+                Text(if (isImportingMotion) "Downloading…" else "Apply Motion URL")
+            }
+        }
+        OutlinedTextField(
+            value = remoteMotionUrl,
+            onValueChange = onRemoteMotionUrlChange,
+            label = { Text("Dropbox / HTTPS Motion .glb URL") },
+            placeholder = { Text("https://www.dropbox.com/.../14_anims.glb?dl=0") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (motionImportStatus.isNotBlank()) Text(motionImportStatus, fontSize = 11.sp)
+    }
+}

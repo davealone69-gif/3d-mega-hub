@@ -2,10 +2,12 @@ package com.davemega.hub
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,10 +20,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.davemega.hub.avatarforge.GlbValidator
 import org.json.JSONObject
 import java.io.File
@@ -40,8 +47,28 @@ private enum class HubPage(val label: String) {
 private data class ChatLine(val fromUser: Boolean, val text: String)
 
 class MainActivity : ComponentActivity() {
+    /**
+     * Auto-hides Android's on-screen navigation buttons / gesture pill and status bar using
+     * sticky transient swipe mode: swiping from an edge reveals system bars briefly and Android
+     * automatically hides them again after a moment.
+     */
+    private fun applyImmersiveSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyImmersiveSystemBars()
         val initialImportUrl = extractIncomingGlbUrl(intent)
         val initialImportUri = if (initialImportUrl == null) extractIncomingGlbUri(intent) else null
         val startPage = resolveHubStartPage(
@@ -58,6 +85,18 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyImmersiveSystemBars()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveSystemBars()
         }
     }
 }
@@ -114,6 +153,9 @@ private fun MegaHubApp(
     var busy by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf("") }
     var chat by remember { mutableStateOf(listOf<ChatLine>()) }
+    var pendingReply by remember { mutableStateOf(false) }
+    /* What the model actually said, i.e. the display transcript minus failed requests. */
+    var history by remember { mutableStateOf(listOf<ChatTurn>()) }
     var avatarUri by remember { mutableStateOf(prefs.getString("avatar_uri", null)?.let(Uri::parse)) }
     var avatarName by remember { mutableStateOf(prefs.getString("avatar_name", "Built-in sample model") ?: "Built-in sample model") }
     var avatarImporting by remember { mutableStateOf(false) }
@@ -122,13 +164,40 @@ private fun MegaHubApp(
     var voiceStatus by remember { mutableStateOf("Android text-to-speech is available on this device.") }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
+    var speech by remember {
+        mutableStateOf(SpeechSettings.decode(prefs.getString("speech_settings", null)))
+    }
+    var availableVoices by remember { mutableStateOf(listOf<String>()) }
+    var defaultVoice by remember { mutableStateOf<String?>(null) }
+
+    fun applySpeech(engine: TextToSpeech?, settings: SpeechSettings) {
+        val clean = settings.normalized()
+        engine?.setSpeechRate(clean.rate)
+        engine?.setPitch(clean.pitch)
+        val voices = engine?.voices?.map { it.name }.orEmpty().sorted()
+        availableVoices = voices
+        if (defaultVoice == null) defaultVoice = engine?.voice?.name?.takeIf { it in voices }
+        val resolved = SpeechVoices.resolve(voices, clean.voiceName)
+            ?: defaultVoice?.takeIf { it in voices }
+        if (resolved != null) {
+            engine?.voices?.firstOrNull { it.name == resolved }?.let { engine.voice = it }
+        }
+    }
+
+    fun updateSpeech(updated: SpeechSettings) {
+        speech = updated.normalized()
+        applySpeech(tts, speech)
+        prefs.edit().putString("speech_settings", SpeechSettings.encode(speech)).apply()
+    }
 
     DisposableEffect(context) {
         val engine = TextToSpeech(context) { result ->
             ttsReady = result == TextToSpeech.SUCCESS
             voiceStatus = if (ttsReady) "Speech engine ready" else "Speech engine failed to initialise"
+            if (ttsReady) applySpeech(tts, speech)
         }
         tts = engine
+        applySpeech(engine, speech)
         onDispose { engine.stop(); engine.shutdown(); tts = null }
     }
 
@@ -162,9 +231,16 @@ private fun MegaHubApp(
                     }
                 }
                 GlbValidator.validate(outputFile)
+                // A model whose textures would not fit in memory is replaced by a copy with smaller ones.
+                val prepared = ImportedGlbPreparation.fitTextures(outputFile, AndroidGlbImageScaler) { progress ->
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.runOnUiThread { avatarImportStatus = progress }
+                    }
+                }
+                temporaryFile = prepared.file
                 val fileName = "imported-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.glb"
                 val destination = File(directory, fileName)
-                Files.move(outputFile.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                Files.move(prepared.file.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 temporaryFile = null
                 val importedUri = Uri.fromFile(destination)
                 prefs.edit().putString("avatar_uri", importedUri.toString())
@@ -174,7 +250,8 @@ private fun MegaHubApp(
                         avatarUri = importedUri
                         avatarName = fileName
                         avatarImporting = false
-                        avatarImportStatus = "Imported and structurally validated · ${destination.length() / 1024L} KiB"
+                        avatarImportStatus = "Imported and structurally validated · ${destination.length() / 1024L} KiB" +
+                            (prepared.note?.let { " · $it" } ?: "")
                     }
                 }
             } catch (failure: Exception) {
@@ -223,10 +300,16 @@ private fun MegaHubApp(
                 }
                 // Remote sources receive the same bounded structural validation as document-picker imports.
                 GlbValidator.validate(outputFile)
+                val prepared = ImportedGlbPreparation.fitTextures(outputFile, AndroidGlbImageScaler) { progress ->
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.runOnUiThread { avatarImportStatus = progress }
+                    }
+                }
+                temporaryFile = prepared.file
                 val safeStem = displayName.removeSuffix(".glb").replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifEmpty { "remote" }
                 val fileName = "$safeStem-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.glb"
                 val destination = File(directory, fileName)
-                Files.move(outputFile.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                Files.move(prepared.file.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 temporaryFile = null
                 val importedUri = Uri.fromFile(destination)
                 prefs.edit().putString("avatar_uri", importedUri.toString())
@@ -236,7 +319,8 @@ private fun MegaHubApp(
                         avatarUri = importedUri
                         avatarName = displayName
                         avatarImporting = false
-                        avatarImportStatus = "Downloaded & validated $displayName · ${destination.length() / 1024L} KiB"
+                        avatarImportStatus = "Downloaded & validated $displayName · ${destination.length() / 1024L} KiB" +
+                            (prepared.note?.let { " · $it" } ?: "")
                     }
                 }
             } catch (failure: Exception) {
@@ -328,15 +412,16 @@ private fun MegaHubApp(
         model = modelName
         prefs.edit().putString("ollama_url", baseUrl).putString("ollama_model", modelName).apply()
         chat = chat + ChatLine(true, question)
+        history = history + ChatTurn(true, question)
         prompt = ""
         busy = true
-        chat = chat + ChatLine(false, "Thinking…")
+        pendingReply = true
         thread(name = "MegaHubOllamaChat") {
-            val result = try {
+            val outcome = try {
                 val payload = JSONObject()
                     .put("model", modelName)
                     .put("stream", false)
-                    .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", question)))
+                    .put("messages", ChatTranscript.messages(history))
                 val conn = (URL("$baseUrl/api/chat").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8_000
                     readTimeout = 120_000
@@ -353,24 +438,72 @@ private fun MegaHubApp(
                     val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                     val body = stream?.use { readLimitedResponse(it, 4_194_304) }.orEmpty()
                     if (code !in 200..299) error("Ollama returned HTTP $code: ${body.take(2_048)}")
-                    JSONObject(body).optJSONObject("message")?.optString("content").orEmpty()
+                    true to JSONObject(body).optJSONObject("message")?.optString("content").orEmpty()
                         .ifBlank { "Ollama returned an empty response." }
                 } finally {
                     conn.disconnect()
                 }
             } catch (error: Exception) {
-                "Request failed: ${error.message ?: error.javaClass.simpleName}"
+                false to "Request failed: ${error.message ?: error.javaClass.simpleName}"
             }
             (context as? ComponentActivity)?.runOnUiThread {
-                chat = chat.dropLast(1) + ChatLine(false, result)
+                chat = chat + ChatLine(false, outcome.second)
+                if (outcome.first) history = history + ChatTurn(false, outcome.second)
+                pendingReply = false
                 busy = false
             }
         }
     }
 
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val inLandscapeAvatarCockpit = (page == HubPage.AVATAR && isLandscape)
+
+    fun openHubDestination(target: String) {
+        when (target.uppercase(Locale.ROOT)) {
+            "HOME" -> page = HubPage.HOME
+            "AVATAR" -> page = HubPage.AVATAR
+            "AI" -> page = HubPage.AI
+            "VOICE" -> page = HubPage.VOICE
+            "SETTINGS" -> page = HubPage.SETTINGS
+        }
+    }
+
+    if (inLandscapeAvatarCockpit) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .displayCutoutPadding()
+        ) {
+            AvatarStudioScreen(
+                avatarUri = avatarUri,
+                avatarName = avatarName,
+                onImport = { avatarPicker.launch(arrayOf("*/*")) },
+                onImportUrl = { url -> importAvatarUrl(url) },
+                onRemove = {
+                    avatarUri = null
+                    avatarName = "Built-in sample model"
+                    prefs.edit().remove("avatar_uri").remove("avatar_name").apply()
+                },
+                onGenerated = { uri, name ->
+                    avatarUri = uri
+                    avatarName = name
+                    prefs.edit().putString("avatar_uri", uri.toString())
+                        .putString("avatar_name", name).apply()
+                },
+                isImporting = avatarImporting,
+                importStatus = avatarImportStatus,
+                onNavigateHub = ::openHubDestination
+            )
+        }
+        return
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("3D Mega Hub", fontWeight = FontWeight.Bold) })
+            if (page != HubPage.AVATAR) {
+                TopAppBar(title = { Text("3D Mega Hub", fontWeight = FontWeight.Bold) })
+            }
         },
         bottomBar = {
             NavigationBar {
@@ -386,8 +519,13 @@ private fun MegaHubApp(
         }
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(if (page == HubPage.AVATAR) 6.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (page == HubPage.AVATAR) 8.dp else 14.dp)
         ) {
             when (page) {
                 HubPage.HOME -> {
@@ -420,7 +558,8 @@ private fun MegaHubApp(
                                 .putString("avatar_name", name).apply()
                         },
                         isImporting = avatarImporting,
-                        importStatus = avatarImportStatus
+                        importStatus = avatarImportStatus,
+                        onNavigateHub = ::openHubDestination
                     )
                 }
                 HubPage.AI -> {
@@ -431,7 +570,18 @@ private fun MegaHubApp(
                         Button(onClick = { checkOllama() }, enabled = !busy) { Text("Test connection") }
                         Text(connection, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("Chat", style = MaterialTheme.typography.titleLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Chat", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = {
+                                chat = emptyList()
+                                history = emptyList()
+                                pendingReply = false
+                                connection = "Conversation cleared."
+                            },
+                            enabled = chat.isNotEmpty() && !busy
+                        ) { Text("New chat") }
+                    }
                     chat.forEach { line ->
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp)) {
@@ -440,6 +590,19 @@ private fun MegaHubApp(
                             }
                         }
                     }
+                    if (pendingReply) {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("ASSISTANT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text("Thinking…")
+                            }
+                        }
+                    }
+                    Text(
+                        ChatTranscript.describe(history),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(prompt, { prompt = it }, label = { Text("Message your local model") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Button(onClick = { sendPrompt() }, enabled = !busy && prompt.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Working…" else "Send to Ollama") }
                     Text("This sends requests directly to the configured Ollama /api/chat endpoint. It does not use a cloud AI service.", style = MaterialTheme.typography.bodySmall)
@@ -448,17 +611,58 @@ private fun MegaHubApp(
                     Text("Voice output", style = MaterialTheme.typography.headlineSmall)
                     Text(voiceStatus)
                     OutlinedTextField(voiceText, { voiceText = it }, label = { Text("Text to speak") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                    HubCard(
+                        "Voice settings",
+                        speech.describe(),
+                        "${availableVoices.size} voice(s) reported by this device's speech engine."
+                    )
+                    Text("Speech rate ${format(speech.rate)}x", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = speech.rate.coerceIn(0.5f, 2.0f),
+                        onValueChange = { updateSpeech(speech.copy(rate = it)) },
+                        valueRange = 0.5f..2.0f,
+                        steps = 5
+                    )
+                    Text("Pitch ${format(speech.pitch)}", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = speech.pitch.coerceIn(0.5f, 2.0f),
+                        onValueChange = { updateSpeech(speech.copy(pitch = it)) },
+                        valueRange = 0.5f..2.0f
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            updateSpeech(speech.copy(voiceName = SpeechVoices.cycle(availableVoices, speech.voiceName)))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Voice: ${SpeechVoices.label(speech.voiceName, availableVoices)}") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { updateSpeech(SpeechSettings()) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Reset") }
+                        OutlinedButton(
+                            onClick = { tts?.stop() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Stop speech") }
+                    }
                     Button(onClick = {
                         if (ttsReady) tts?.speak(voiceText, TextToSpeech.QUEUE_FLUSH, null, "mega-hub-voice")
                         else Toast.makeText(context, "Speech engine is not ready", Toast.LENGTH_SHORT).show()
                     }, enabled = ttsReady, modifier = Modifier.fillMaxWidth()) { Text("Speak") }
-                    OutlinedButton(onClick = { tts?.stop() }, modifier = Modifier.fillMaxWidth()) { Text("Stop speech") }
                     Text("Speech uses the Android voices installed on this phone. Viseme extraction and avatar lip-sync are not connected yet.")
                 }
                 HubPage.SETTINGS -> {
                     Text("System & settings", style = MaterialTheme.typography.headlineSmall)
                     HubCard("Runtime", "Android ${Build.VERSION.RELEASE}", "API ${Build.VERSION.SDK_INT} · ${Build.SUPPORTED_ABIS.joinToString()}")
-                    HubCard("Graphics", "Filament OpenGL ES (Vulkan fallback)", "OpenGL ES is the primary path. Vulkan is attempted only if GLES initialization fails; device rendering remains unverified.")
+                    HubCard(
+                        "Graphics",
+                        "AvatarForge native OpenGL ES · Filament OpenGL ES",
+                        "Imported and generated GLBs render through the AvatarForge native OpenGL ES renderer. " +
+                            "The bundled sample uses Filament on OpenGL ES, with Vulkan tried only if Filament's " +
+                            "OpenGL ES start-up fails. Measured frame, memory and error numbers appear under the Avatar viewport."
+                    )
+                    val exitHistory = remember { readProcessExitHistory(context) }
+                    HubCard("Previous app exits", exitHistory.headline, exitHistory.detail)
                     HubCard("AI endpoint", endpoint, "Saved locally on this device.")
                     Button(onClick = {
                         try {

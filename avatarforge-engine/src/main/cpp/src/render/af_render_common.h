@@ -190,6 +190,13 @@ inline bool isHairCardRegion(int region) {
     return region == 15;
 }
 
+/* Delicate facial/strand regions (eyes, teeth, tongue, lips, lash, cornea, hair cards) keep LOD0
+   so QEM decimation never collapses irises, eyelashes, teeth, or thin strand cards. */
+inline bool isProtectedDetailRegion(int region) {
+    return region == 1 || region == 2 || region == 3 || region == 4 ||
+           region == 5 || region == 7 || isCorneaRegion(region) || isHairCardRegion(region);
+}
+
 /* ------------------------------------------------------------------ material mapping ------- */
 /* af_region -> AfSurface kind. The region ids are the kernel's (0..15) and are part of the ABI. */
 inline int materialKindForRegion(int region, float metallic) {
