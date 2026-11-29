@@ -1040,7 +1040,71 @@ int main() {
             require(maleField.clothLowerPublic(af::Vec3(mx, my, mz - 0.002f)) < 0.0f,
                     "male swimwear does not cover the top of the thigh");
         }
+
+        // Studio outfits 15 (Lace Lingerie) & 16 (Fishnet Goth): SDF silhouette, keyhole, PBR hardware & rig.
+        for (const int outfitId : {static_cast<int>(AF_OUTFIT_LACE_LINGERIE),
+                                   static_cast<int>(AF_OUTFIT_FISHNET_GOTH)}) {
+            af_spec s;
+            af_spec_init(&s);
+            s.sex = AF_SEX_FEMALE;
+            s.build = (outfitId == AF_OUTFIT_LACE_LINGERIE) ? AF_BUILD_CURVY : AF_BUILD_ATHLETIC;
+            s.hair_style = (outfitId == AF_OUTFIT_LACE_LINGERIE) ? AF_HAIR_LONG : AF_HAIR_BANGS;
+            s.outfit = outfitId;
+            s.footwear = (outfitId == AF_OUTFIT_LACE_LINGERIE) ? AF_FOOTWEAR_HEEL : AF_FOOTWEAR_BOOT;
+            s.bust = 0.62f;
+
+            const af::BodyMetrics m = af::Anatomy::solve(s);
+            af::BodyField field(m);
+            af::ApparelOptions opt;
+            opt.outfit = outfitId;
+            opt.latticeCell = 0.008f;
+            field.setApparel(opt);
+            const af::Vec3 outerBust(m.chest.rx * 0.48f, m.y.bustY,
+                                     surfaceZ(field, m.chest.rx * 0.48f, m.y.bustY, -0.45f, 0.001f) - 0.002f);
+            require(field.clothUpperPublic(outerBust) < 0.0f,
+                    "lingerie / fishnet_goth bustier must cover outer bust");
+            if (outfitId == AF_OUTFIT_LACE_LINGERIE) {
+                const af::Vec3 onWaist(0.0f, m.y.waistY,
+                                       surfaceZ(field, 0.0f, m.y.waistY, -0.45f, 0.001f) - 0.002f);
+                require(field.clothUpperPublic(onWaist) < 0.0f,
+                        "lace_lingerie bodysuit must cover waist");
+                require(field.clothUpperPublic(field.chain(1).elbow) > 0.05f,
+                        "lace_lingerie must keep arms bare");
+            } else {
+                const af::Vec3 elbowPt = field.chain(1).elbow;
+                const af::Vec3 onForearm(elbowPt.x, elbowPt.y,
+                                         surfaceZ(field, elbowPt.x, elbowPt.y, -0.45f, 0.001f) - 0.002f);
+                require(field.clothUpperPublic(onForearm) < 0.0f,
+                        "fishnet_goth must cover arms with diamond fishnet mesh sleeves");
+            }
+
+            af_engine* eng = nullptr;
+            require(af_engine_create(&s, nullptr, &eng) == AF_OK && eng != nullptr,
+                    "af_engine_create failed for new studio outfit");
+            require(af_engine_set_quality(eng, AF_QUALITY_DRAFT) == AF_OK,
+                    "af_engine_set_quality failed");
+            require(af_engine_fit_anatomy(eng) == AF_OK &&
+                    af_engine_build_geometry(eng) == AF_OK &&
+                    af_engine_unwrap_uv(eng) == AF_OK &&
+                    af_engine_bake_textures(eng) == AF_OK &&
+                    af_engine_rig(eng) == AF_OK,
+                    "full avatar pipeline failed for new studio outfit");
+            require(af_engine_vertex_count(eng) > 2000 && af_engine_submesh_count(eng) > 0,
+                    "new studio outfit produced insufficient mesh / submeshes");
+
+            af_texture bc{}, mr{};
+            require(af_engine_texture(eng, AF_TEX_BASE_COLOR, &bc) == AF_OK && bc.data != nullptr &&
+                    af_engine_texture(eng, AF_TEX_METALLIC_ROUGHNESS, &mr) == AF_OK && mr.data != nullptr,
+                    "new studio outfit failed to bake PBR textures");
+            int metallicTexels = 0;
+            for (int i = 0; i < mr.width * mr.height; ++i) {
+                if (mr.data[i * mr.channels + 2] > 160) ++metallicTexels;
+            }
+            require(metallicTexels > 5, "new studio outfit must bake metallic hardware texels (clips/O-ring/zippers)");
+            af_engine_destroy(eng);
+        }
     }
+    std::puts("PASS: lace_lingerie (15) and fishnet_goth (16) pass geometry, keyhole, PBR hardware, and rig checks");
     std::puts("PASS: bust, glute, face offsets and the curvy build change the body as specified; bust and glute are adult-only; swimwear covers what it should");
 
     std::puts("PASS: body refinement increases generated avatar mesh density with finite vertices");

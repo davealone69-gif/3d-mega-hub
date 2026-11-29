@@ -205,6 +205,8 @@ object PresetThumbnails {
         Outfit.BIKER_GOTH -> R.drawable.preset_outfit_biker_goth
         Outfit.HELLKNIGHT -> R.drawable.preset_outfit_hellknight
         Outfit.CYBORG -> R.drawable.preset_outfit_cyborg
+        Outfit.LACE_LINGERIE -> R.drawable.preset_outfit_lace_lingerie
+        Outfit.FISHNET_GOTH -> R.drawable.preset_outfit_fishnet_goth
     }
 
     @DrawableRes
@@ -271,6 +273,8 @@ object CreatorLabels {
         Outfit.BIKER_GOTH -> "Biker goth"
         Outfit.HELLKNIGHT -> "Hellknight"
         Outfit.CYBORG -> "Cyborg synth"
+        Outfit.LACE_LINGERIE -> "Lace lingerie"
+        Outfit.FISHNET_GOTH -> "Fishnet goth"
     }
 
     fun footwear(footwear: Footwear): String = when (footwear) {

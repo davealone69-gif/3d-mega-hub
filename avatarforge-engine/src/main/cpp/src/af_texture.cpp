@@ -503,6 +503,147 @@ void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
         const float hv = h(p + s.bitangent * eps);
         out->reliefGradient = Vec3((hu - h0) / eps, (hv - h0) / eps, 0.0f);
 
+        /* ---- Studio Body Anatomical Shading, Cavity AO & Lipid Sheen (/avatar/guides/body) ---- */
+        {
+            const float H = m.height;
+            const float scale = H / 1.70f;
+            const bool female = (m.sex == AF_SEX_FEMALE);
+            const float mel = ctx.spec ? saturate(ctx.spec->skin_melanin) : 0.30f;
+            const float mus = saturate(m.muscle);
+            const float lean = saturate(1.08f - m.bodyFat * 2.0f);
+
+            /* A) Body-wide satin lipid sheen on clavicles, deltoids, cleavage/pecs, abs, glutes, quads & shins
+                  so skin reads with lifelike Daz/Iray studio highlights rather than flat matte clay. */
+            if (p.y < m.y.chinY - 0.01f * H) {
+                float bodySheen = 0.0f;
+                /* Clavicle & shoulder acromion highlight */
+                const float clavY = lerpf(m.y.shoulderY, m.y.neckBaseY, 0.28f);
+                bodySheen = maxf(bodySheen, 0.55f * std::exp(-std::pow((p.y - clavY) / (0.024f * scale), 2.0f)) *
+                                            saturate(-p.z * 14.0f));
+                /* Deltoid lateral crown */
+                for (int side = 0; side < 2; ++side) {
+                    const Vec3 sh = ctx.chains[side].shoulder;
+                    bodySheen = maxf(bodySheen, 0.50f * mask3(p, sh + Vec3(0.0f, -0.02f, -0.01f),
+                                                              Vec3(m.deltoidR * 1.15f, m.deltoidR * 1.25f, m.deltoidR * 1.15f)));
+                }
+                /* Upper breast / pectoral slope & anterior abdominal ridge */
+                if (p.z < 0.0f && p.y > m.y.hipY && p.y < m.y.armpitY) {
+                    bodySheen = maxf(bodySheen, 0.42f * saturate(-s.normal.z));
+                }
+                /* Glute crowns & anterior thigh / shin highlights */
+                if (p.z > 0.0f && p.y > m.y.crotchY - 0.04f * H && p.y < m.y.hipY + 0.04f * H) {
+                    bodySheen = maxf(bodySheen, 0.48f * saturate(s.normal.z));
+                }
+                if (p.y > m.y.ankleY && p.y < m.y.crotchY && p.z < 0.0f) {
+                    const float limbCenter = std::exp(-std::pow((std::fabs(p.x) - m.legSeparation) / (0.048f * scale), 2.0f));
+                    bodySheen = maxf(bodySheen, 0.44f * limbCenter * saturate(-s.normal.z));
+                }
+                out->roughness = clampf(out->roughness - 0.17f * bodySheen, 0.22f, 0.78f);
+            }
+
+            /* B) Supraclavicular & jugular notch hollow AO, spine median furrow, sacral dimples & gluteal fold AO. */
+            const float clavY = lerpf(m.y.shoulderY, m.y.neckBaseY, 0.28f);
+            if (p.z < 0.0f && std::fabs(p.y - clavY) < 0.032f * scale) {
+                const float notchMask = mask3(p, Vec3(0.0f, clavY - 0.003f, -m.neck.rz * 0.95f),
+                                              Vec3(0.016f * scale, 0.014f * scale, 0.040f * scale));
+                out->occlusion *= 1.0f - 0.22f * notchMask;
+            }
+            /* Medial breast cleavage sulcus & inframammary crease AO on exposed feminine skin. */
+            if (female && m.bust > 0.05f && p.z < 0.01f &&
+                p.y > m.y.underbustY - 0.06f * H && p.y < m.y.bustY + 0.05f * H) {
+                const float b = saturate(m.bust);
+                const float cleavMask = std::exp(-std::pow(p.x / (0.015f * scale), 2.0f)) *
+                                        std::exp(-std::pow((p.y - (m.y.bustY + 0.004f * H)) / (0.042f * scale), 2.0f));
+                out->occlusion *= 1.0f - (0.10f + 0.18f * b) * cleavMask;
+                const float cx = m.chest.rx * (0.43f + 0.09f * b);
+                const float r = m.chest.rx * (0.36f + 0.20f * b);
+                const float ry = r * lerpf(0.86f, 1.04f, b);
+                const float cy = m.y.bustY + 0.004f * H - 0.026f * H * b * b;
+                const float imfMask = mask3(Vec3(std::fabs(p.x), p.y, p.z),
+                                            Vec3(cx * 0.96f, cy - ry * 0.88f, -m.underbust.rz * 0.92f),
+                                            Vec3(r * 0.82f, 0.018f * scale, 0.050f * scale));
+                out->occlusion *= 1.0f - (0.12f + 0.20f * b) * imfMask;
+            }
+            /* Umbilicus (navel) cavity AO, warm dermal shadow & linea alba / oblique subtle relief on exposed stomach. */
+            const float navelY = lerpf(m.y.hipY, m.y.waistY, 0.62f);
+            if (p.z < 0.0f && std::fabs(p.x) < 0.026f && std::fabs(p.y - navelY) < 0.030f) {
+                const float navMask = mask3(p, Vec3(0.0f, navelY, -m.waist.rz * 0.94f),
+                                            Vec3(0.0092f * scale, 0.0132f * scale, 0.048f * scale));
+                out->occlusion *= 1.0f - 0.44f * navMask;
+                out->albedo = out->albedo.lerp(out->albedo * Vec3(0.66f, 0.54f, 0.52f), navMask * 0.48f);
+            }
+            if (p.z < 0.0f && p.y > m.y.hipY && p.y < m.y.underbustY) {
+                const float lineaMask = std::exp(-std::pow(p.x / (0.0085f * scale), 2.0f)) *
+                                        smoothstepf(navelY + 0.008f, navelY + 0.030f, p.y) *
+                                        (1.0f - smoothstepf(m.y.underbustY - 0.030f, m.y.underbustY, p.y));
+                out->occlusion *= 1.0f - (0.06f + 0.10f * lean * mus) * lineaMask;
+                /* Subtle rectus abdominis tendinous intersections on athletic/muscular builds. */
+                if (mus > 0.52f && lean > 0.35f && std::fabs(p.x) < 0.062f * scale) {
+                    const float tend = std::pow(0.5f + 0.5f * std::sin((p.y - navelY) * (6.2831853f / (0.048f * scale))), 4.0f);
+                    const float latEdge = std::exp(-std::pow((std::fabs(p.x) - 0.046f * scale) / (0.009f * scale), 2.0f));
+                    const float abDef = (mus - 0.48f) * lean;
+                    out->occlusion *= 1.0f - 0.14f * abDef * (tend * 0.65f + latEdge * 0.85f);
+                }
+            }
+            /* Posterior spine furrow, lumbar sacral Venus dimples & subgluteal fold AO. */
+            if (p.z > 0.0f && p.y > m.y.hipY && p.y < m.y.neckBaseY) {
+                const float spineMask = std::exp(-std::pow(p.x / (0.011f * scale), 2.0f));
+                out->occlusion *= 1.0f - 0.12f * spineMask;
+                const float dimpY = lerpf(m.y.hipY, m.y.waistY, 0.44f);
+                const float dimpMask = mask3(Vec3(std::fabs(p.x), p.y, p.z),
+                                             Vec3(0.034f * scale, dimpY, m.waist.rz * 0.92f),
+                                             Vec3(0.012f * scale, 0.013f * scale, 0.045f * scale));
+                out->occlusion *= 1.0f - 0.22f * dimpMask;
+            }
+            if (p.z > 0.0f && std::fabs(p.y - (m.y.crotchY - 0.016f * H)) < 0.024f * scale) {
+                const float gluteFold = std::exp(-std::pow((p.y - (m.y.crotchY - 0.016f * H)) / (0.011f * scale), 2.0f)) *
+                                        smoothstepf(0.015f, 0.045f, std::fabs(p.x));
+                out->occlusion *= 1.0f - 0.24f * gluteFold;
+            }
+
+            /* C) Garter suspender straps + silver clips crossing the bare upper thigh on CORSET(11) & LACE_LINGERIE(15)! */
+            if (female && (ctx.outfit == AF_OUTFIT_CORSET || ctx.outfit == AF_OUTFIT_LACE_LINGERIE)) {
+                const float stockingTop = m.y.kneeY + m.thighLen * ((ctx.outfit == AF_OUTFIT_LACE_LINGERIE) ? 0.36f : 0.34f);
+                const float upperLim = m.y.crotchY + 0.01f * H;
+                if (p.y > stockingTop - 0.008f && p.y < upperLim) {
+                    const float strapX = m.legSeparation * 1.02f;
+                    const float dxStrap = std::fabs(std::fabs(p.x) - strapX);
+                    if (dxStrap < 0.0080f * scale && std::fabs(p.z) > 0.025f) {
+                        if (p.y < stockingTop + 0.016f && dxStrap < 0.0068f * scale) {
+                            /* Gleaming silver garter clip! */
+                            out->albedo = Vec3(0.66f, 0.68f, 0.73f);
+                            out->roughness = 0.18f;
+                            out->metallic = 0.84f;
+                            out->scatterRadius = 0.0f;
+                        } else {
+                            /* Sleek black satin elastic garter suspender strap! */
+                            out->albedo = Vec3(0.016f, 0.014f, 0.020f);
+                            out->roughness = 0.28f;
+                            out->scatterRadius = 0.0f;
+                            out->occlusion *= 0.85f;
+                        }
+                    }
+                }
+            }
+
+            /* D) Male bare-chested swimwear (AF_OUTFIT_SWIMWEAR) pectoral nipple/areola pigmentation. */
+            if (!female && ctx.outfit == AF_OUTFIT_SWIMWEAR && p.z < 0.01f &&
+                p.y > m.y.underbustY - 0.04f * H && p.y < m.y.armpitY) {
+                const float nipX = m.chest.rx * 0.50f;
+                const float nipY = m.y.bustY - 0.006f * H;
+                const float areolaR = 0.0110f * scale;
+                const float radial = std::sqrt((std::fabs(p.x) - nipX) * (std::fabs(p.x) - nipX) + (p.y - nipY) * (p.y - nipY));
+                if (radial < areolaR * 1.30f) {
+                    const float areolaMask = 1.0f - smoothstepf(areolaR * 0.65f, areolaR * 1.12f, radial);
+                    const Vec3 fairRose = out->albedo * Vec3(0.72f, 0.46f, 0.44f) + Vec3(0.036f, 0.008f, 0.010f);
+                    const Vec3 deepUmber = out->albedo * Vec3(0.50f, 0.40f, 0.36f);
+                    const Vec3 areolaCol = fairRose.lerp(deepUmber, smoothstepf(0.12f, 0.78f, mel));
+                    out->albedo = out->albedo.lerp(areolaCol, areolaMask * 0.82f);
+                    out->roughness = clampf(lerpf(out->roughness, 0.44f, areolaMask * 0.60f), 0.22f, 0.74f);
+                }
+            }
+        }
+
         /* ---- Unclothed Adult Anatomical Shading (AF_OUTFIT_NONE, age >= 18) ---- */
         if (ctx.outfit == AF_OUTFIT_NONE && ctx.spec && ctx.spec->age_years >= 18.0f) {
             const float H = m.height;
@@ -870,9 +1011,10 @@ void evaluateEye(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut*
     const float along = rel.dot(axis);
     const Vec3 radialVec = rel - axis * along;
     const float radial = radialVec.length();
-    /* Anatomical iris radius (~0.52 * eyeRadius ≈ 6.4 mm) leaves a crisp, visible sclera ring
-       surrounding the limbus instead of painting the entire eyeball as iris. */
-    const float rIris = (ctx.m && ctx.m->irisRadius > 1e-4f) ? ctx.m->irisRadius : (r * 0.52f);
+    /* Anatomical iris radius (~0.56 * eyeRadius) fills the palpebral fissure naturally so no
+       startled white sclera gap shows above/below the iris, while keeping bright sclera corners. */
+    const float rIrisBase = (ctx.m && ctx.m->irisRadius > 1e-4f) ? ctx.m->irisRadius : (r * 0.52f);
+    const float rIris = rIrisBase * 1.09f;
     const float rPupil = rIris * 0.34f;
 
     Vec3 albedo;
@@ -881,22 +1023,18 @@ void evaluateEye(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut*
         albedo = Vec3(0.02f, 0.02f, 0.02f);       /* posterior hemisphere inside the orbit */
         roughness = 0.5f;
     } else if (radial < rPupil) {
-        albedo = Vec3(0.008f, 0.007f, 0.008f);    /* pupil */
-        roughness = 0.08f;
+        albedo = Vec3(0.006f, 0.006f, 0.007f);    /* deep velvet pupil */
+        roughness = 0.06f;
     } else if (radial < rIris) {
-        /* Photorealistic multi-layer iris stroma:
-           1. Deep radial trabeculae fibers (two harmonic frequencies with gentle angular warp)
-           2. Lacy dark Fuchs' crypts & concentric peripheral contraction furrows
-           3. Warm amber/gold central heterochromia collarette ring around the pupil
-           4. Crisp dark feathered limbal ring */
+        /* Photorealistic multi-layer iris stroma in calibrated LINEAR sRGB (avoiding washed-out
+           chalk-grey irises): rich ocean-teal / emerald-hazel on fair melanin transitioning to
+           warm amber-chestnut and deep espresso brown on medium/deep melanin! */
         const float angle = std::atan2(radialVec.y, radialVec.x);
         const float t = (radial - rPupil) / std::max(1e-6f, rIris - rPupil);
-        const float hueShift = ctx.noise.hash3f(101, which, 7) - 0.5f;
-        const float eumelanin = ctx.spec->skin_melanin;
-        Vec3 base = Vec3(0.32f + 0.34f * (1.0f - eumelanin) + hueShift * 0.06f,
-                         0.30f + 0.30f * (1.0f - eumelanin) + hueShift * 0.03f,
-                         0.22f + 0.38f * (1.0f - eumelanin) - hueShift * 0.02f).lerp(
-            Vec3(0.19f, 0.10f, 0.045f), saturate(eumelanin * 1.25f));
+        const float huePick = saturate(ctx.noise.hash3f(101, 0, 7));
+        const float eumelanin = saturate(ctx.spec->skin_melanin);
+        const Vec3 fairBlueHazel = Vec3(0.052f, 0.105f, 0.165f).lerp(Vec3(0.115f, 0.095f, 0.048f), huePick);
+        Vec3 base = fairBlueHazel.lerp(Vec3(0.062f, 0.028f, 0.012f), saturate(eumelanin * 1.35f));
         /* Caller-chosen iris colour (af_spec.eye_tone) overrides melanin-derived base hue. */
         {
             const float* e = ctx.spec->eye_tone;
@@ -909,47 +1047,48 @@ void evaluateEye(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut*
         const float primarySpokes = 0.5f + 0.5f * std::sin(aW * 54.0f + fbm(ctx.noise, Vec3(std::cos(aW), std::sin(aW), t * 2.5f) * 18.0f, 2) * 3.2f);
         const float fineFibres = fbm(ctx.noise, Vec3(std::cos(aW), std::sin(aW), t * 4.5f) * 44.0f, 3, 2.4f, 0.55f);
         const float stroma = 0.55f * fineFibres + 0.45f * primarySpokes;
-        /* Lacy dark Fuchs' crypts near the mid-collarette and concentric contraction rings near the limbus. */
         const float cryptNoise = fbm(ctx.noise, Vec3(std::cos(angle) * 14.0f, std::sin(angle) * 14.0f, t * 14.0f), 3);
         const float crypts = saturate((0.36f - cryptNoise) * 4.2f) * (1.0f - std::fabs(t - 0.44f) * 1.8f);
         const float furrows = (0.5f + 0.5f * std::sin(t * 28.0f + angWarp * 6.0f)) * smoothstepf(0.45f, 0.85f, t);
-        const float limbal = smoothstepf(0.68f, 0.99f, t);
+        const float limbal = smoothstepf(0.64f, 0.98f, t);
         const float collarette = std::exp(-std::pow((t - 0.32f) / 0.15f, 2.0f));
-        const Vec3 amberHalo = Vec3(0.56f, 0.36f, 0.14f).lerp(Vec3(0.32f, 0.18f, 0.07f), saturate(eumelanin));
+        const Vec3 amberHalo = Vec3(0.22f, 0.13f, 0.045f).lerp(Vec3(0.12f, 0.060f, 0.020f), eumelanin);
 
-        albedo = base * (0.64f + 0.68f * stroma);
-        albedo = albedo.lerp(amberHalo * (0.85f + 0.35f * primarySpokes), collarette * 0.42f);
-        albedo = albedo * (1.0f - 0.42f * saturate(crypts)) * (1.0f - 0.12f * furrows);
-        albedo = albedo.lerp(base * Vec3(0.22f, 0.21f, 0.22f), limbal * 0.90f);
-        albedo = albedo.lerp(Vec3(0.012f, 0.012f, 0.016f), saturate((rPupil * 1.18f - radial) / (rPupil * 0.32f)));
-        roughness = 0.20f;
-        /* Subtle stroma fibre micro-relief in normal map so raking catchlights glint off iris fibres. */
-        const float fibreGrad = std::cos(aW * 54.0f) * (1.0f - limbal) * 0.22f;
+        albedo = base * (0.68f + 0.72f * stroma);
+        albedo = albedo.lerp(amberHalo * (0.85f + 0.35f * primarySpokes), collarette * 0.40f);
+        albedo = albedo * (1.0f - 0.40f * saturate(crypts)) * (1.0f - 0.12f * furrows);
+        albedo = albedo.lerp(base * Vec3(0.16f, 0.16f, 0.18f), limbal * 0.92f);
+        albedo = albedo.lerp(Vec3(0.008f, 0.008f, 0.010f), saturate((rPupil * 1.18f - radial) / (rPupil * 0.32f)));
+        /* Subtle upper-eyelid shadow across the top of the iris for a relaxed, focused gaze! */
+        albedo = albedo * (1.0f - 0.35f * smoothstepf(r * 0.10f, r * 0.46f, radialVec.y));
+        roughness = 0.18f;
+        const float fibreGrad = std::cos(aW * 54.0f) * (1.0f - limbal) * 0.18f;
         out->reliefGradient = Vec3(fibreGrad * -std::sin(angle), fibreGrad * std::cos(angle), 0.0f);
     } else {
         /* Sclera: warm ivory white with soft limbal transition, subtle pink inner-canthus
-           conjunctival warmth, and fine branching peripheral episcleral vessels. */
+           conjunctival warmth, and superior upper-eyelid lash-line shadow. */
         const float t = saturate((radial - rIris) / maxf(r * 0.55f, 1e-4f));
-        const float limbusBlend = saturate((radial - rIris) / maxf(r * 0.060f, 1e-4f));
-        const Vec3 limbusTint = Vec3(0.50f, 0.52f, 0.56f);
-        const Vec3 scleraBase = Vec3(0.93f, 0.91f, 0.89f) * (1.0f - 0.10f * t);
+        const float limbusBlend = saturate((radial - rIris) / maxf(r * 0.055f, 1e-4f));
+        const Vec3 limbusTint = Vec3(0.38f, 0.40f, 0.45f);
+        const Vec3 scleraBase = Vec3(0.84f, 0.81f, 0.79f) * (1.0f - 0.12f * t);
         albedo = limbusTint.lerp(scleraBase, limbusBlend);
         const float cornerPink = smoothstepf(0.35f, 0.95f, t) * (1.0f - saturate(std::fabs(radialVec.y) / maxf(r * 0.55f, 1e-4f)));
-        albedo = albedo.lerp(Vec3(0.86f, 0.64f, 0.62f), cornerPink * 0.35f);
+        albedo = albedo.lerp(Vec3(0.78f, 0.54f, 0.52f), cornerPink * 0.35f);
         const float veins = saturate((fbm(ctx.noise, rel * 280.0f, 3, 2.4f, 0.55f) - 0.53f) * 6.8f);
         const float veinDensity = saturate((t - 0.16f) * 1.35f);
-        albedo = albedo.lerp(Vec3(0.72f, 0.24f, 0.24f), veins * veinDensity * 0.48f);
+        albedo = albedo.lerp(Vec3(0.68f, 0.22f, 0.22f), veins * veinDensity * 0.42f);
+        albedo = albedo * (1.0f - 0.28f * smoothstepf(r * 0.22f, r * 0.58f, radialVec.y));
         roughness = 0.12f;
     }
     /* Upper-eyelid ambient occlusion shadow across the superior globe so eyes sit naturally inside the lids. */
-    const float lidShadow = smoothstepf(r * 0.22f, r * 0.78f, radialVec.y);
+    const float lidShadow = smoothstepf(r * 0.18f, r * 0.74f, radialVec.y);
     out->albedo = albedo;
     out->roughness = roughness;
     out->metallic = 0.0f;
     out->thickness = 0.15f;
     out->scatterRadius = 0.05f;
     out->tint = 0.0f;
-    out->occlusion = clampf(1.0f - 0.32f * lidShadow, 0.62f, 1.0f);
+    out->occlusion = clampf(1.0f - 0.36f * lidShadow, 0.58f, 1.0f);
 }
 
 void evaluateCornea(const MaterialContext& /*ctx*/, const SurfaceSample& /*s*/, SurfaceOut* out) {
@@ -995,35 +1134,47 @@ void evaluateTongue(const MaterialContext& ctx, const SurfaceSample& s, SurfaceO
 void evaluateLips(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out) {
     const BodyMetrics& m = *ctx.m;
     const float full = 1.0f + 0.40f * m.face[AF_FACE_LIP_FULLNESS];
-    const float halfH = m.lipWidth * (m.sex == AF_SEX_FEMALE ? 0.148f : 0.122f) * full;
-    const float t = s.position.y - m.mouthY;
+    const float halfH = m.lipWidth * (m.sex == AF_SEX_FEMALE ? 0.165f : 0.136f) * full;
+    /* Follow the gentle smile/arch curve of the mouth corners so the stomion parting line
+       tracks the sculpted lip cleft all the way to the oral commissures. */
+    const float cornerNorm = clampf(std::fabs(s.position.x) / maxf(m.lipWidth * 0.54f, 1e-4f), 0.0f, 1.2f);
+    const float cornerFade = saturate(1.0f - cornerNorm);
+    const float t = (s.position.y - m.mouthY) + 0.0012f * cornerNorm * cornerNorm;
     const float lipT = saturate(1.0f - std::fabs(t) / std::max(1e-5f, halfH));
-    const float cornerFade = saturate(1.0f - std::fabs(s.position.x) / maxf(m.lipWidth * 0.52f, 1e-4f));
-    /* Rich natural lip colour: soft rose-berry on feminine faces, natural muted rose on masculine,
-       blending smoothly at the outer vermilion border so lips never look pasted on. */
-    const Vec3 femLip = Vec3(0.58f, 0.20f, 0.23f);
-    const Vec3 maleLip = Vec3(0.50f, 0.25f, 0.25f);
-    const Vec3 lipTarget = (m.sex == AF_SEX_FEMALE ? femLip : maleLip)
-        .lerp(Vec3(0.30f, 0.13f, 0.14f), saturate(ctx.spec->skin_melanin * 0.80f));
-    const float borderBlend = smoothstepf(0.0f, 0.38f, lipT) * smoothstepf(0.0f, 0.18f, cornerFade);
-    Vec3 albedo = ctx.skinAlbedo.lerp(lipTarget, borderBlend * (m.sex == AF_SEX_FEMALE ? 0.82f : 0.58f));
+    /* Calibrated LINEAR-sRGB lip pigments (avoiding chalky pastel gamma values):
+       rich natural rose-berry on feminine faces, warm muted rose-terracotta on masculine,
+       with natural upper-lip downward-plane shading (~15% deeper than the fuller lower lip). */
+    const float mel = saturate(ctx.spec->skin_melanin);
+    const Vec3 femFair(0.320f, 0.074f, 0.088f);
+    const Vec3 femDeep(0.115f, 0.036f, 0.042f);
+    const Vec3 maleFair(0.245f, 0.092f, 0.090f);
+    const Vec3 maleDeep(0.095f, 0.038f, 0.038f);
+    Vec3 lipTarget = (m.sex == AF_SEX_FEMALE)
+        ? femFair.lerp(femDeep, smoothstepf(0.05f, 0.88f, mel))
+        : maleFair.lerp(maleDeep, smoothstepf(0.05f, 0.88f, mel));
+    const float upperShade = smoothstepf(-0.0010f, 0.0022f, t);
+    lipTarget = lipTarget * lerpf(1.06f, 0.85f, upperShade);
+
+    const float borderBlend = smoothstepf(0.0f, 0.46f, lipT) * smoothstepf(0.0f, 0.24f, cornerFade);
+    Vec3 albedo = ctx.skinAlbedo.lerp(lipTarget, borderBlend * (m.sex == AF_SEX_FEMALE ? 0.84f : 0.62f));
     /* Vertical lip micro-creases baked into BOTH albedo and tangent-space normal map. */
     const float xPhase = s.position.x * 520.0f + fbm(ctx.noise, s.position * 140.0f, 2) * 3.5f;
     const float creaseWave = std::sin(xPhase);
     const float lines = saturate((0.5f - 0.5f * creaseWave) * (0.45f + 0.55f * lipT));
-    albedo = albedo * (1.0f - 0.09f * lines * cornerFade);
+    albedo = albedo * (1.0f - 0.08f * lines * cornerFade);
     /* Crisp closed-mouth stomion parting shadow + subtle oral commissure corner tuck! */
-    const float stomionSigma = maxf(halfH * 0.14f, 0.0006f);
+    const float stomionSigma = maxf(halfH * 0.13f, 0.00055f);
     const float partingLine = std::exp(-std::pow(t / stomionSigma, 2.0f));
-    albedo = albedo * (1.0f - 0.46f * partingLine * (0.35f + 0.65f * cornerFade));
+    albedo = albedo * (1.0f - 0.48f * partingLine * (0.35f + 0.65f * cornerFade));
     if (ctx.fx.makeup >= 2) {
         const float lipTintAmt = clampf(static_cast<float>(ctx.fx.makeup - 1) * 0.22f, 0.20f, 0.78f);
-        const Vec3 cyberLip = ctx.fx.accent * 0.75f + Vec3(0.18f, 0.03f, 0.12f);
+        const Vec3 cyberLip = ctx.fx.accent * 0.62f + Vec3(0.14f, 0.02f, 0.08f);
         albedo = albedo.lerp(cyberLip, lipTintAmt * borderBlend);
     }
     out->albedo = albedo;
-    /* Moist glossy inner lip (0.17) transitioning to satin outer vermilion (0.34). */
-    out->roughness = clampf(0.34f - 0.17f * lipT * cornerFade + 0.04f * lines, 0.16f, 0.42f);
+    /* Moist glossy lower-lip pillow (0.14) transitioning to satin outer vermilion (0.34). */
+    const float lowerGloss = (1.0f - upperShade) * (1.0f - cornerNorm * 0.7f);
+    out->roughness = clampf(0.34f - 0.16f * lipT * cornerFade - 0.05f * saturate(lowerGloss) + 0.035f * lines, 0.13f, 0.44f);
     out->thickness = 0.010f;
     out->scatterRadius = 0.016f;
     out->tint = 0.45f;
@@ -1050,8 +1201,8 @@ void evaluateNail(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
 
 void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out, bool upper,
                    const MaterialDef& mat) {
-    /* Diagonal 2x2 twill weave (denim/cotton feel) plus subtle garment seam & fold AO.
-       Kept at 6.2 mm pitch so threads read crisply without moire aliasing after atlas mips. */
+    /* Diagonal 2x2 twill weave (denim/cotton feel) plus procedural Chantilly floral lace,
+       woven diamond fishnet, pinstripe, quilting, carbon-hex, and twin-needle seam relief! */
     const float yarn = 0.0062f;
     const Vec3 q = s.position / yarn;
     const float diagPhase = (q.x + q.y * 0.85f + q.z) * 6.2831853f;
@@ -1063,108 +1214,251 @@ void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOu
     float weave = 1.0f;          /* how much of the weave shows: none on a button/leather */
     float roughness = mat.roughness;
     float metallic = 0.0f;
+    float extraSlopeU = 0.0f, extraSlopeV = 0.0f;
+    float skinSubsurface = 0.0f; /* > 0 where sheer lace/fishnet reveals living skin beneath! */
     const int o = ctx.outfit;
-    /* Fabric-specific base sheen: satin gown, leather biker, carbon cyborg, performance elastane! */
-    if (o == AF_OUTFIT_DRESS) { roughness = 0.30f; weave = 0.40f; }
-    else if (o == AF_OUTFIT_CORSET) { roughness = upper ? 0.32f : 0.36f; weave = 0.55f; }
-    else if (o == AF_OUTFIT_BIKER_GOTH) { roughness = 0.34f; weave = 0.25f; }
-    else if (o == AF_OUTFIT_CYBORG) { roughness = 0.28f; weave = 0.70f; metallic = 0.18f; }
-    else if (o == AF_OUTFIT_ATHLETIC || o == AF_OUTFIT_SWIMWEAR) { roughness = 0.42f; weave = 0.45f; }
+
+    /* Helper 1: Luxury smoky-black floral Chantilly lace over warm living skinAlbedo!
+       Uses anti-aliased 4.2 cm botanical damask scrolls over smoky sheer black tulle so it
+       never aliases into a coarse tan checkerboard on a 2048 full-body UV atlas. */
+    const auto evalChantillyLace = [&](const Vec3& laceThreadCol, float tulleVeil) {
+        const float u = (s.position.x + s.position.z * 0.65f) * 148.0f;
+        const float v = s.position.y * 148.0f;
+        const float scroll = 0.5f + 0.5f * (0.62f * std::sin(u) * std::cos(v) +
+                                            0.38f * std::cos(u * 1.62f + v * 1.08f));
+        const float petal = smoothstepf(0.46f, 0.72f, scroll);
+        const float laceAlpha = clampf(tulleVeil + (0.96f - tulleVeil) * petal, 0.56f, 0.98f);
+        tone = ctx.skinAlbedo.lerp(laceThreadCol, laceAlpha);
+        roughness = lerpf(0.32f, 0.46f, petal);
+        weave = 0.06f;
+        skinSubsurface = (1.0f - laceAlpha) * 0.90f;
+        extraSlopeU += std::cos(u) * std::cos(v) * 0.14f;
+        extraSlopeV += -std::sin(u) * std::sin(v) * 0.14f;
+    };
+
+    /* Helper 2: Bold 21 mm woven 45-degree diamond fishnet mesh over smoky-sheer skinAlbedo! */
+    const auto evalDiamondFishnet = [&](const Vec3& netCol) {
+        const float pitch = 0.021f;
+        const float coordA = (s.position.x + s.position.z * 0.72f + s.position.y) / pitch;
+        const float coordB = (s.position.x + s.position.z * 0.72f - s.position.y) / pitch;
+        const float distA = std::fabs(coordA - std::floor(coordA + 0.5f));
+        const float distB = std::fabs(coordB - std::floor(coordB + 0.5f));
+        const float thread = maxf(1.0f - smoothstepf(0.065f, 0.175f, distA),
+                                  1.0f - smoothstepf(0.065f, 0.175f, distB));
+        tone = (ctx.skinAlbedo * 0.86f).lerp(netCol, clampf(0.18f + 0.80f * thread, 0.0f, 0.98f));
+        roughness = lerpf(0.35f, 0.28f, thread);
+        weave = 0.04f;
+        skinSubsurface = (1.0f - thread) * 0.85f;
+        extraSlopeU += (distA < 0.18f ? (coordA - std::floor(coordA + 0.5f)) * 0.65f : 0.0f);
+        extraSlopeV += (distB < 0.18f ? (coordB - std::floor(coordB + 0.5f)) * 0.65f : 0.0f);
+    };
+
+    /* Fabric-specific base sheen: smooth satin/elastane/leather skip the heavy denim twill ridges! */
+    bool wovenTwillFabric = true;
+    if (o == AF_OUTFIT_DRESS) { roughness = 0.28f; weave = 0.08f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_CORSET) { roughness = upper ? 0.28f : 0.32f; weave = 0.08f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_BIKER_GOTH || o == AF_OUTFIT_FISHNET_GOTH) { roughness = 0.26f; weave = 0.06f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_LACE_LINGERIE) { roughness = 0.28f; weave = 0.06f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_CYBORG) { roughness = 0.28f; weave = 0.16f; metallic = 0.22f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_SWIMWEAR) { roughness = 0.28f; weave = 0.06f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_ATHLETIC) { roughness = 0.36f; weave = 0.12f; wovenTwillFabric = false; }
+    else if (o == AF_OUTFIT_SUIT) { roughness = 0.44f; weave = 0.35f; }
+
     const int part = ctx.field ? ctx.field->apparelPart(s.position, upper ? REGION_CLOTH_UPPER : REGION_CLOTH_LOWER)
                                : PART_BASE;
     if (part != PART_BASE) {
         switch (part) {
             case PART_SHIRT:
-                if (o == AF_OUTFIT_CORSET && !upper) {
-                    /* Sheer black nylon thigh-high stocking blended warmly over skinAlbedo! */
-                    tone = ctx.skinAlbedo.lerp(Vec3(0.015f, 0.014f, 0.018f), 0.76f);
-                    roughness = 0.28f; weave = 0.30f;
-                } else if (o == AF_OUTFIT_BIKER_GOTH) {
-                    tone = Vec3(0.24f, 0.020f, 0.038f); roughness = 0.46f;
+                if ((o == AF_OUTFIT_CORSET || o == AF_OUTFIT_LACE_LINGERIE) && !upper) {
+                    const float stockingTop = ctx.m->y.kneeY + ctx.m->thighLen * ((o == AF_OUTFIT_LACE_LINGERIE) ? 0.36f : 0.34f);
+                    if (o == AF_OUTFIT_LACE_LINGERIE && s.position.y > stockingTop + 0.02f) {
+                        evalChantillyLace(ctx.clothGiven ? tone * 0.55f : Vec3(0.010f, 0.008f, 0.014f), 0.66f);
+                    } else {
+                        /* Sheer 15-denier black nylon thigh-high stocking with anisotropic sheen over skinAlbedo! */
+                        const float sheenView = saturate(std::fabs(s.normal.z));
+                        tone = ctx.skinAlbedo.lerp(Vec3(0.014f, 0.013f, 0.018f), lerpf(0.84f, 0.62f, sheenView));
+                        roughness = 0.26f; weave = 0.05f; skinSubsurface = 0.35f;
+                    }
+                } else if (o == AF_OUTFIT_LACE_LINGERIE && upper) {
+                    evalChantillyLace(ctx.clothGiven ? tone * 0.55f : Vec3(0.010f, 0.008f, 0.014f), 0.64f);
+                } else if (o == AF_OUTFIT_FISHNET_GOTH || (o == AF_OUTFIT_BIKER_GOTH && !upper)) {
+                    evalDiamondFishnet(Vec3(0.012f, 0.012f, 0.016f));
+                } else if (o == AF_OUTFIT_BIKER_GOTH && upper) {
+                    /* Ribbed crimson-black inner crop bustier! */
+                    const float rib = 0.5f + 0.5f * std::sin(s.position.x * 420.0f);
+                    tone = Vec3(0.26f, 0.018f, 0.036f) * (0.86f + 0.24f * rib);
+                    roughness = 0.38f; extraSlopeU += std::cos(s.position.x * 420.0f) * 0.22f;
+                } else if (o == AF_OUTFIT_COAT) {
+                    /* Fine ribbed charcoal merino turtleneck! */
+                    const float rib = 0.5f + 0.5f * std::sin(s.position.x * 380.0f);
+                    tone = Vec3(0.026f, 0.025f, 0.028f) * (0.88f + 0.22f * rib);
+                    roughness = 0.64f; extraSlopeU += std::cos(s.position.x * 380.0f) * 0.20f;
                 } else {
-                    tone = (o == AF_OUTFIT_COAT) ? Vec3(0.030f, 0.028f, 0.027f) : Vec3(0.82f, 0.82f, 0.80f);
+                    /* Crisp pleated white dress shirt / ribbed cotton crop tee! */
+                    const float pleat = (o == AF_OUTFIT_SUIT) ? (0.94f + 0.06f * std::sin(s.position.x * 360.0f)) : 1.0f;
+                    tone = Vec3(0.84f, 0.84f, 0.82f) * pleat;
+                    roughness = 0.52f;
                 }
                 break;
-            case PART_TIE:    tone = Vec3(0.28f, 0.018f, 0.028f); roughness = 0.34f; break;
+            case PART_TIE: {
+                /* Diagonal silk Jacquard rep-stripe tie! */
+                const float stripe = 0.5f + 0.5f * std::sin((s.position.x + s.position.y) * 340.0f);
+                tone = Vec3(0.30f, 0.016f, 0.028f).lerp(Vec3(0.08f, 0.015f, 0.035f), smoothstepf(0.55f, 0.75f, stripe));
+                roughness = 0.26f; weave = 0.30f;
+                break;
+            }
             case PART_BUTTON:
-                tone = (o == AF_OUTFIT_JEANS_JACKET) ? Vec3(0.46f, 0.22f, 0.07f) : Vec3(0.022f, 0.020f, 0.018f);
-                weave = 0.0f; roughness = 0.30f; metallic = (o == AF_OUTFIT_JEANS_JACKET) ? 0.55f : 0.0f;
+                tone = (o == AF_OUTFIT_JEANS_JACKET) ? Vec3(0.56f, 0.28f, 0.09f) : Vec3(0.022f, 0.020f, 0.022f);
+                weave = 0.0f; roughness = 0.24f; metallic = (o == AF_OUTFIT_JEANS_JACKET) ? 0.68f : 0.12f;
+                break;
+            case PART_LACE:
+                tone = Vec3(0.82f, 0.82f, 0.79f); roughness = 0.78f; weave = 0.6f;
                 break;
             case PART_TRIM:
-                if (o == AF_OUTFIT_JEANS_JACKET || o == AF_OUTFIT_TSHIRT) tone = Vec3(0.54f, 0.32f, 0.11f);
-                else if (o == AF_OUTFIT_SPACESUIT) tone = Vec3(0.20f, 0.21f, 0.23f);
-                else if (o == AF_OUTFIT_CORSET) { tone = Vec3(0.012f, 0.010f, 0.015f); roughness = 0.48f; }
-                else if (o == AF_OUTFIT_CYBORG) { tone = Vec3(0.09f, 0.10f, 0.13f); roughness = 0.22f; metallic = 0.55f; }
-                else tone = tone * 0.35f;
+                if (o == AF_OUTFIT_JEANS_JACKET || o == AF_OUTFIT_TSHIRT) {
+                    tone = (o == AF_OUTFIT_JEANS_JACKET || !upper) ? Vec3(0.58f, 0.34f, 0.11f) : tone * 0.55f;
+                    roughness = 0.48f;
+                } else if (o == AF_OUTFIT_SPACESUIT) {
+                    /* Accordion pressure-joint ribs! */
+                    const float acc = 0.5f + 0.5f * std::sin(s.position.y * 440.0f);
+                    tone = Vec3(0.18f, 0.19f, 0.22f) * (0.80f + 0.35f * acc);
+                    roughness = 0.52f; extraSlopeV += std::cos(s.position.y * 440.0f) * 0.45f;
+                } else if (o == AF_OUTFIT_CORSET || o == AF_OUTFIT_LACE_LINGERIE || o == AF_OUTFIT_DRESS) {
+                    /* Scalloped smoky-black floral Chantilly lace trim! */
+                    const Vec3 laceCol = (o == AF_OUTFIT_DRESS && !ctx.clothGiven)
+                        ? Vec3(0.06f, 0.008f, 0.014f)
+                        : Vec3(0.009f, 0.008f, 0.013f);
+                    evalChantillyLace(laceCol, 0.72f);
+                } else if (o == AF_OUTFIT_ATHLETIC) {
+                    /* Micro-perforated breathable honeycomb mesh! */
+                    const float perf = 0.5f + 0.5f * std::sin(s.position.x * 520.0f) * std::sin(s.position.y * 520.0f);
+                    tone = ctx.skinAlbedo.lerp(tone * 0.55f, clampf(0.52f + 0.44f * perf, 0.45f, 0.96f));
+                    roughness = 0.46f;
+                } else if (o == AF_OUTFIT_CYBORG) {
+                    tone = Vec3(0.09f, 0.10f, 0.13f); roughness = 0.20f; metallic = 0.62f;
+                } else {
+                    tone = tone * 0.38f;
+                }
                 break;
             case PART_ACCENT:
-                if (o == AF_OUTFIT_SPACESUIT) tone = Vec3(0.52f, 0.032f, 0.028f);
+                if (o == AF_OUTFIT_SPACESUIT) tone = Vec3(0.55f, 0.030f, 0.026f);
+                else if (o == AF_OUTFIT_TSHIRT && !upper) { tone = Vec3(0.032f, 0.020f, 0.014f); roughness = 0.28f; weave = 0.0f; }
+                else if (o == AF_OUTFIT_JEANS_JACKET && !upper) { tone = Vec3(0.045f, 0.024f, 0.014f); roughness = 0.28f; weave = 0.0f; }
+                else if ((o == AF_OUTFIT_SUIT || o == AF_OUTFIT_COAT) && !upper) { tone = Vec3(0.018f, 0.016f, 0.018f); roughness = 0.22f; weave = 0.0f; }
+                else if (o == AF_OUTFIT_SUIT && upper) { tone = tone * 0.72f; roughness = 0.20f; weave = 0.15f; }
                 else if (o == AF_OUTFIT_CORSET) {
-                    /* Crimson damask brocade corset panel! */
-                    const float damask = std::sin(s.position.x * 210.0f) * std::cos(s.position.y * 190.0f);
-                    tone = (ctx.clothGiven ? tone * 1.15f : Vec3(0.32f, 0.020f, 0.042f)) * (0.86f + 0.28f * saturate(damask + 0.5f));
-                    roughness = 0.28f;
+                    /* Rich crimson velvet damask brocade corset panel! */
+                    const float damask = std::sin(s.position.x * 230.0f) * std::cos(s.position.y * 210.0f) +
+                                         0.45f * std::sin((s.position.x + s.position.y) * 320.0f);
+                    tone = (ctx.clothGiven ? tone * 1.18f : Vec3(0.34f, 0.018f, 0.042f)) * (0.82f + 0.34f * saturate(damask + 0.5f));
+                    roughness = 0.26f; extraSlopeU += std::cos(s.position.x * 230.0f) * 0.18f;
+                } else if (o == AF_OUTFIT_LACE_LINGERIE) {
+                    /* Crimson-noir satin sweetheart bust cups & gusset! */
+                    tone = ctx.clothGiven ? tone * 1.12f : Vec3(0.28f, 0.016f, 0.038f);
+                    roughness = 0.22f; weave = 0.18f;
                 } else if (o == AF_OUTFIT_CYBORG) {
-                    tone = (ctx.fx.accent * 2.2f + Vec3(0.14f, 0.18f, 0.30f)).minv(Vec3(0.95f, 0.95f, 1.0f));
-                    roughness = 0.12f; weave = 0.0f;
+                    tone = (ctx.fx.accent * 2.4f + Vec3(0.14f, 0.20f, 0.34f)).minv(Vec3(0.98f, 0.98f, 1.0f));
+                    roughness = 0.10f; weave = 0.0f;
                 } else if (o == AF_OUTFIT_DRESS) {
-                    tone = tone * 0.68f + Vec3(0.04f, 0.02f, 0.02f); roughness = 0.24f;
+                    /* Beaded ruby satin waist sash! */
+                    const float bead = 0.5f + 0.5f * std::sin(s.position.x * 480.0f) * std::sin(s.position.y * 480.0f);
+                    tone = (tone * 0.72f + Vec3(0.06f, 0.03f, 0.04f)).lerp(Vec3(0.65f, 0.58f, 0.62f), smoothstepf(0.80f, 0.96f, bead) * 0.45f);
+                    roughness = 0.20f;
                 } else if (o == AF_OUTFIT_ATHLETIC) {
-                    tone = tone * 0.45f + Vec3(0.03f, 0.03f, 0.04f);
+                    tone = ctx.clothGiven ? tone * 0.60f : Vec3(0.18f, 0.06f, 0.32f);
+                    roughness = 0.30f;
+                } else if (o == AF_OUTFIT_SWIMWEAR) {
+                    tone = ctx.clothGiven ? tone * 0.78f : Vec3(0.028f, 0.026f, 0.036f);
+                    roughness = 0.24f;
+                } else if (o == AF_OUTFIT_BIKER_GOTH || o == AF_OUTFIT_FISHNET_GOTH) {
+                    tone = Vec3(0.014f, 0.014f, 0.018f); roughness = 0.20f; weave = 0.10f;
                 } else {
                     tone = tone * 0.72f;
                 }
                 break;
             case PART_METAL:
-                tone = Vec3(0.62f, 0.64f, 0.68f); weave = 0.0f; roughness = 0.22f; metallic = 0.78f;
+                tone = (o == AF_OUTFIT_JEANS_JACKET) ? Vec3(0.62f, 0.36f, 0.14f) : Vec3(0.68f, 0.70f, 0.75f);
+                weave = 0.0f; roughness = 0.16f; metallic = 0.86f;
                 break;
             default: break;
         }
     }
-    Vec3 albedo = tone * (1.0f + weave * (0.08f * twill - 0.04f)) * (1.0f + weave * (0.04f * fuzz - 0.02f));
-    if (o == AF_OUTFIT_BIKER_GOTH && part != PART_SHIRT && part != PART_METAL) {
-        /* Supple full-grain biker leather micro-pebble & sheen! */
-        const float grain = 1.0f - saturate(poreNoise(ctx.noise, s.position, 0.0018f) * 2.8f);
-        albedo *= 0.88f + 0.24f * grain;
+
+    /* Outfit-specific base fabric micro-patterns (pinstripe, denim fades, quilting, carbon-hex)! */
+    if (part == PART_BASE) {
+        if (o == AF_OUTFIT_SUIT) {
+            const float pin = std::exp(-std::pow(std::sin(s.position.x * (3.14159f / 0.014f)), 2.0f) * 38.0f);
+            tone = tone.lerp(Vec3(0.16f, 0.18f, 0.24f), pin * 0.32f);
+            if (!upper && s.position.z < 0.0f) {
+                const float crease = std::exp(-std::pow((std::fabs(s.position.x) - ctx.m->legSeparation) / 0.0045f, 2.0f));
+                extraSlopeU += ((std::fabs(s.position.x) > ctx.m->legSeparation) ? 1.0f : -1.0f) * crease * 0.32f;
+            }
+        } else if ((o == AF_OUTFIT_TSHIRT || o == AF_OUTFIT_JEANS_JACKET) && !upper) {
+            const float kneeFade = std::exp(-std::pow((s.position.y - (ctx.m->y.kneeY + 0.08f)) / 0.16f, 2.0f)) *
+                                   saturate(-s.normal.z);
+            const float whisker = (s.position.y > ctx.m->y.crotchY - 0.04f && s.position.y < ctx.m->y.hipY + 0.03f && s.position.z < 0.0f)
+                ? saturate(std::sin((s.position.y - std::fabs(s.position.x) * 0.28f) * 260.0f)) * 0.18f
+                : 0.0f;
+            tone = tone * (1.0f + 0.42f * kneeFade + whisker);
+        } else if (o == AF_OUTFIT_ARMOR_PLATE || o == AF_OUTFIT_HELLKNIGHT) {
+            const float qA = std::fabs(std::sin((s.position.x + s.position.y + s.position.z) * 95.0f));
+            const float qB = std::fabs(std::sin((s.position.x - s.position.y + s.position.z) * 95.0f));
+            const float quilt = minf(qA, qB);
+            tone = tone * (0.76f + 0.34f * smoothstepf(0.0f, 0.35f, quilt));
+            extraSlopeU += (1.0f - smoothstepf(0.0f, 0.25f, qA)) * 0.35f;
+            extraSlopeV += (1.0f - smoothstepf(0.0f, 0.25f, qB)) * 0.35f;
+        } else if (o == AF_OUTFIT_CYBORG) {
+            const float hx = std::sin(s.position.x * 340.0f) * std::sin(s.position.y * 340.0f + s.position.z * 220.0f);
+            tone = tone * (0.82f + 0.36f * saturate(hx + 0.5f));
+            extraSlopeU += std::cos(s.position.x * 340.0f) * 0.26f;
+        } else if (o == AF_OUTFIT_SPACESUIT) {
+            const float rx = std::fabs(std::sin(s.position.x * 160.0f));
+            const float ry = std::fabs(std::sin(s.position.y * 160.0f));
+            tone = tone * (0.93f + 0.09f * smoothstepf(0.0f, 0.22f, minf(rx, ry)));
+        }
     }
-    albedo *= 1.0f + 0.025f * fbm(ctx.noise, s.position * 8.0f, 3);
+
+    Vec3 albedo = tone * (1.0f + weave * (0.08f * twill - 0.04f)) * (1.0f + weave * (0.04f * fuzz - 0.02f));
+    if ((o == AF_OUTFIT_BIKER_GOTH || o == AF_OUTFIT_FISHNET_GOTH) && part != PART_SHIRT && part != PART_METAL) {
+        const float grain = 1.0f - saturate(poreNoise(ctx.noise, s.position, 0.0018f) * 2.8f);
+        albedo *= 0.93f + 0.12f * grain;
+        extraSlopeU += (grain - 0.5f) * 0.08f;
+    }
+    albedo *= 1.0f + 0.020f * fbm(ctx.noise, s.position * 8.0f, 3);
     out->albedo = albedo;
-    out->roughness = clampf(roughness - 0.035f * twill * weave + 0.02f * fuzz * weave, 0.12f, 0.96f);
+    out->roughness = clampf(roughness - 0.035f * twill * weave + 0.02f * fuzz * weave, 0.10f, 0.96f);
     out->metallic = metallic;
-    out->thickness = 0.008f;
-    out->scatterRadius = 0.004f;
-    out->tint = 0.0f;
+    out->thickness = (skinSubsurface > 0.0f) ? lerpf(0.008f, 0.018f, skinSubsurface) : 0.008f;
+    out->scatterRadius = (skinSubsurface > 0.0f) ? lerpf(0.004f, 0.020f, skinSubsurface) : 0.004f;
+    out->tint = (skinSubsurface > 0.0f) ? 0.35f * skinSubsurface : 0.0f;
     out->occlusion = saturate(0.52f + 0.58f * s.curvature);
-    /* Two-layer woven + stitched garment relief (0.22 mm 2x2 twill + 18 mm stitch/panel rows):
-       produces tangible cloth micro-relief in tangent-space normal maps without moire aliasing. */
-    const float amp = 0.00024f * weave;
+    const float amp = (wovenTwillFabric ? 0.00024f : 0.00005f) * weave;
+    const float stitchAmt = wovenTwillFabric ? weave : 0.0f;
     const float stitchPitch = 0.018f;
     const float stitchX = std::sin(s.position.x * (6.2831853f / stitchPitch));
     const float stitchY = std::sin(s.position.y * (6.2831853f / stitchPitch));
     const float stitchSlopeX = std::cos(s.position.x * (6.2831853f / stitchPitch)) *
-                               saturate(1.0f - std::fabs(stitchX) * 2.2f) * 0.14f * weave;
+                               saturate(1.0f - std::fabs(stitchX) * 2.2f) * 0.14f * stitchAmt;
     const float stitchSlopeY = std::cos(s.position.y * (6.2831853f / stitchPitch)) *
-                               saturate(1.0f - std::fabs(stitchY) * 2.2f) * 0.11f * weave;
-    out->reliefGradient = Vec3(std::cos(diagPhase) * amp * 6.2831853f / yarn + stitchSlopeX,
-                               std::cos(crossPhase) * amp * 6.2831853f / yarn * 0.72f + stitchSlopeY, 0.0f);
+                               saturate(1.0f - std::fabs(stitchY) * 2.2f) * 0.11f * stitchAmt;
+    out->reliefGradient = Vec3(std::cos(diagPhase) * amp * 6.2831853f / yarn + stitchSlopeX + extraSlopeU,
+                               std::cos(crossPhase) * amp * 6.2831853f / yarn * 0.72f + stitchSlopeY + extraSlopeV, 0.0f);
 }
 
-/* Worked steel: the plate of a harness and of a sabaton. `joint` marks the line between plates. */
+/* Worked steel: sleek brushed & polished knightly plate, with subtle forge patina. */
 void evaluateSteel(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out, bool joint) {
-    const float hammer = fbm(ctx.noise, s.position * 55.0f, 4, 2.1f, 0.5f);
-    const float scratches = saturate((fbm(ctx.noise, Vec3(s.position.x * 350.0f, s.position.y * 12.0f, s.position.z * 350.0f), 2) - 0.5f) * 6.0f);
+    const float hammer = fbm(ctx.noise, s.position * 28.0f, 3, 2.0f, 0.5f);
+    const float brush = fbm(ctx.noise, Vec3(s.position.x * 320.0f, s.position.y * 22.0f, s.position.z * 320.0f), 2);
     const float edgeWear = 1.0f - s.curvature;
-    Vec3 albedo = (ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.27f, 0.29f, 0.33f)) * (0.88f + 0.20f * hammer);
-    albedo = albedo.lerp(Vec3(0.50f, 0.51f, 0.54f), scratches * 0.25f);
-    out->albedo = joint ? Vec3(0.035f, 0.035f, 0.040f) : albedo;
-    out->roughness = joint ? 0.70f : saturate(0.30f + 0.26f * saturate(hammer) + 0.20f * edgeWear - 0.10f * scratches);
-    /* Not fully metallic: with no environment to mirror, a pure metal is black wherever no light
-       is reflected straight at the eye. A share of diffuse keeps plate reading as steel. */
-    out->metallic = joint ? 0.20f : 0.70f;
+    Vec3 albedo = (ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.38f, 0.40f, 0.45f)) * (0.94f + 0.10f * hammer);
+    albedo = albedo.lerp(Vec3(0.62f, 0.64f, 0.68f), (brush - 0.5f) * 0.18f);
+    out->albedo = joint ? Vec3(0.032f, 0.032f, 0.038f) : albedo;
+    out->roughness = joint ? 0.68f : clampf(0.22f + 0.08f * saturate(hammer) + 0.10f * edgeWear, 0.16f, 0.42f);
+    out->metallic = joint ? 0.22f : 0.82f;
     out->thickness = 0.004f;
     out->scatterRadius = 0.0f;
-    out->occlusion = saturate(0.5f + 0.55f * s.curvature);
-    out->reliefGradient = joint ? Vec3(0, 0, 0) : Vec3(hammer * 1.5f, hammer * -1.1f, 0.0f);
+    out->occlusion = saturate(0.52f + 0.52f * s.curvature);
+    out->reliefGradient = joint ? Vec3(0, 0, 0) : Vec3((brush - 0.5f) * 0.14f, hammer * 0.08f, 0.0f);
 }
 
 void evaluateShoe(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out) {
@@ -1176,51 +1470,76 @@ void evaluateShoe(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
     out->scatterRadius = 0.0f;
     out->occlusion = saturate(0.45f + 0.6f * s.curvature);
     out->reliefGradient = Vec3(0, 0, 0);
+    if (part == PART_METAL) {
+        out->albedo = (kind == 3) ? Vec3(0.70f, 0.52f, 0.18f) : Vec3(0.68f, 0.70f, 0.75f);
+        out->roughness = 0.18f;
+        out->metallic = 0.85f;
+        return;
+    }
     if (part == PART_OUTSOLE) {
+        if (kind == 4) {
+            /* Signature crimson lacquered Louboutin stiletto sole! */
+            out->albedo = Vec3(0.42f, 0.015f, 0.025f);
+            out->roughness = 0.16f;
+            return;
+        }
         const float tread = fbm(ctx.noise, s.position * 90.0f, 3, 2.2f, 0.55f);
-        out->albedo = Vec3(0.030f, 0.030f, 0.033f) * (0.85f + 0.3f * saturate(tread));
+        out->albedo = Vec3(0.028f, 0.028f, 0.032f) * (0.85f + 0.3f * saturate(tread));
         out->roughness = 0.80f;
         return;
     }
+    if (part == PART_STEEL) {
+        evaluateSteel(ctx, s, out, false);
+        return;
+    }
+    if (kind == 3 && part == PART_TRIM) {
+        evaluateSteel(ctx, s, out, true);
+        return;
+    }
+
     /* What each kind of shoe is made of, when the spec does not name a colour. */
     Vec3 base = ctx.tone[REGION_SHOE] * 3.4f;
     float rough = 0.45f;
     bool leather = true;
     switch (kind) {
-        case 1: base = Vec3(0.040f, 0.055f, 0.105f); rough = 0.86f; leather = false; break;  /* navy canvas   */
+        case 1: base = Vec3(0.036f, 0.050f, 0.098f); rough = 0.68f; leather = false; break;
         case 2:
-            if (ctx.outfit == AF_OUTFIT_SUIT || ctx.outfit == AF_OUTFIT_COAT) {
-                base = Vec3(0.014f, 0.014f, 0.018f); rough = 0.22f;                          /* black Oxford  */
+            if (ctx.outfit == AF_OUTFIT_SPACESUIT) {
+                base = Vec3(0.46f, 0.48f, 0.54f); rough = 0.28f;
+            } else if (ctx.outfit == AF_OUTFIT_SUIT || ctx.outfit == AF_OUTFIT_COAT) {
+                base = Vec3(0.014f, 0.014f, 0.018f); rough = 0.20f;
             } else if (ctx.outfit == AF_OUTFIT_BIKER_GOTH || ctx.outfit == AF_OUTFIT_CYBORG ||
-                       ctx.outfit == AF_OUTFIT_CORSET || ctx.outfit == AF_OUTFIT_HELLKNIGHT) {
-                base = Vec3(0.018f, 0.018f, 0.024f); rough = 0.30f;                          /* black combat  */
+                       ctx.outfit == AF_OUTFIT_CORSET || ctx.outfit == AF_OUTFIT_HELLKNIGHT ||
+                       ctx.outfit == AF_OUTFIT_LACE_LINGERIE || ctx.outfit == AF_OUTFIT_FISHNET_GOTH) {
+                base = Vec3(0.016f, 0.016f, 0.022f); rough = 0.24f;
             } else {
-                base = Vec3(0.065f, 0.032f, 0.016f); rough = 0.44f;                          /* espresso boot */
+                base = Vec3(0.068f, 0.034f, 0.016f); rough = 0.40f;
             }
             break;
-        case 4: base = Vec3(0.012f, 0.012f, 0.014f); rough = 0.14f; break;                   /* black patent  */
-        case 5: base = Vec3(0.66f, 0.66f, 0.64f); rough = 0.72f; leather = false; break;     /* suit fabric   */
+        case 4: base = Vec3(0.012f, 0.012f, 0.015f); rough = 0.12f; break;
+        case 5: base = Vec3(0.68f, 0.68f, 0.66f); rough = 0.66f; leather = false; break;
         default: break;
     }
     if (ctx.gearGiven) base = ctx.tone[REGION_SHOE];
     switch (part) {
         case PART_SOLE:
-            out->albedo = (kind == 5) ? Vec3(0.20f, 0.21f, 0.22f) : Vec3(0.80f, 0.80f, 0.77f);
-            out->roughness = 0.62f;
+            out->albedo = (kind == 5) ? Vec3(0.20f, 0.21f, 0.22f) : Vec3(0.82f, 0.82f, 0.79f);
+            out->roughness = 0.56f;
             return;
-        case PART_TOECAP: out->albedo = Vec3(0.80f, 0.80f, 0.77f); out->roughness = 0.50f; return;
-        case PART_LACE:   out->albedo = Vec3(0.84f, 0.84f, 0.82f); out->roughness = 0.85f; return;
-        case PART_ACCENT: base = base * 1.9f + Vec3(0.02f, 0.02f, 0.02f); break;
+        case PART_TOECAP: out->albedo = Vec3(0.82f, 0.82f, 0.79f); out->roughness = 0.48f; return;
+        case PART_LACE:   out->albedo = Vec3(0.86f, 0.86f, 0.84f); out->roughness = 0.82f; return;
+        case PART_ACCENT:
+            base = (kind == 4) ? Vec3(0.018f, 0.016f, 0.022f) : (base * 1.85f + Vec3(0.02f, 0.02f, 0.02f));
+            break;
         case PART_TRIM:   base = (kind == 5) ? Vec3(0.24f, 0.25f, 0.27f) : base * 0.42f; break;
         default: break;
     }
     if (leather) {
-        /* Full-grain leather: pebbled cellular grain, creases where it flexes. */
-        const float grain = 1.0f - saturate(poreNoise(ctx.noise, s.position, 0.0016f) * 3.0f);
-        const float creases = saturate((fbm(ctx.noise, s.position * 45.0f, 3, 2.3f, 0.55f) - 0.5f) * 4.0f);
-        out->albedo = base * (0.82f + 0.35f * grain) * (1.0f - 0.25f * creases);
-        out->roughness = saturate(rough + 0.20f * creases - 0.08f * grain);
-        out->reliefGradient = Vec3(grain * 0.9f, creases * 1.2f, 0.0f);
+        const float grain = 0.5f + 0.5f * fbm(ctx.noise, s.position * 200.0f, 3, 2.2f, 0.5f);
+        const float creases = saturate((fbm(ctx.noise, s.position * 42.0f, 3, 2.2f, 0.55f) - 0.50f) * 3.0f);
+        out->albedo = base * (0.93f + 0.14f * grain) * (1.0f - 0.18f * creases);
+        out->roughness = saturate(rough + 0.14f * creases - 0.04f * grain);
+        out->reliefGradient = Vec3((grain - 0.5f) * 0.18f, creases * 0.24f, 0.0f);
     } else {
         const float weave = fbm(ctx.noise, s.position * 240.0f, 2, 2.1f, 0.5f);
         out->albedo = base * (0.94f + 0.10f * weave);
@@ -1231,48 +1550,56 @@ void evaluateShoe(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
 void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out) {
     const int part = ctx.field ? ctx.field->apparelPart(s.position, REGION_GEAR) : PART_BASE;
     if (ctx.outfit == AF_OUTFIT_HELLKNIGHT) {
-        /* True blackened forged obsidian-iron plate with deep blood-crimson filigree (/avatar/armor)! */
-        const float hammer = fbm(ctx.noise, s.position * 60.0f, 4, 2.1f, 0.5f);
-        const float scratches = saturate((fbm(ctx.noise, Vec3(s.position.x * 340.0f, s.position.y * 14.0f, s.position.z * 340.0f), 2) - 0.54f) * 6.0f);
-        Vec3 base = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.024f, 0.023f, 0.030f);
-        if (part == PART_TRIM) {
-            /* Deep blood-crimson & dark bronze gothic filigree trim! */
-            out->albedo = Vec3(0.28f, 0.016f, 0.022f) * (0.85f + 0.30f * hammer);
-            out->roughness = 0.22f;
-            out->metallic = 0.72f;
-            out->occlusion = saturate(0.55f + 0.45f * s.curvature);
-            out->reliefGradient = Vec3(hammer * 0.9f, -hammer * 0.7f, 0.0f);
+        /* Sleek blackened forged obsidian-iron plate with incandescent molten-magma rune fissures (/avatar/armor)! */
+        const float hammer = fbm(ctx.noise, s.position * 26.0f, 3, 2.0f, 0.5f);
+        const float brush = fbm(ctx.noise, Vec3(s.position.x * 320.0f, s.position.y * 18.0f, s.position.z * 320.0f), 2);
+        Vec3 base = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.036f, 0.035f, 0.046f);
+        if (part == PART_BUTTON) {
+            /* Incandescent molten orange-gold magma core & rune veins! */
+            const float pulse = 0.88f + 0.24f * saturate(fbm(ctx.noise, s.position * 140.0f, 2));
+            out->albedo = (Vec3(0.98f, 0.34f, 0.040f) * pulse).minv(Vec3(1.0f, 0.65f, 0.12f));
+            out->roughness = 0.08f;
+            out->metallic = 0.0f;
+            out->occlusion = 1.0f;
             return;
         }
-        base = base * (0.82f + 0.36f * hammer);
-        base = base.lerp(Vec3(0.18f, 0.19f, 0.22f), scratches * 0.35f);
+        if (part == PART_TRIM) {
+            out->albedo = Vec3(0.38f, 0.026f, 0.020f) * (0.92f + 0.16f * hammer);
+            out->roughness = 0.20f;
+            out->metallic = 0.78f;
+            out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+            out->reliefGradient = Vec3((brush - 0.5f) * 0.14f, hammer * 0.08f, 0.0f);
+            return;
+        }
+        base = base * (0.92f + 0.16f * hammer);
+        base = base.lerp(Vec3(0.14f, 0.15f, 0.18f), (brush - 0.5f) * 0.20f);
         out->albedo = base;
-        out->roughness = clampf(0.22f + 0.16f * saturate(hammer) - 0.08f * scratches, 0.14f, 0.48f);
-        out->metallic = 0.78f;
+        out->roughness = clampf(0.22f + 0.08f * saturate(hammer), 0.16f, 0.36f);
+        out->metallic = 0.84f;
         out->thickness = 0.004f;
         out->scatterRadius = 0.0f;
         out->occlusion = saturate(0.52f + 0.50f * s.curvature);
-        out->reliefGradient = Vec3(hammer * 1.4f, hammer * -1.0f, 0.0f);
+        out->reliefGradient = Vec3((brush - 0.5f) * 0.14f, hammer * 0.08f, 0.0f);
         return;
     }
     if (ctx.outfit == AF_OUTFIT_CYBORG) {
         /* Brushed satin titanium-chrome synth chassis + glowing violet/cyan arc-reactor nodes (/avatar/cyborgs)! */
         const float brush = fbm(ctx.noise, Vec3(s.position.x * 320.0f, s.position.y * 24.0f, s.position.z * 320.0f), 2);
-        Vec3 base = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.34f, 0.36f, 0.42f);
-        float rough = 0.24f, metal = 0.78f;
-        const Vec3 glowCol = (ctx.fx.accent * 2.5f + Vec3(0.18f, 0.28f, 0.48f)).minv(Vec3(1.0f, 1.0f, 1.0f));
+        Vec3 base = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.36f, 0.38f, 0.44f);
+        float rough = 0.22f, metal = 0.80f;
+        const Vec3 glowCol = (ctx.fx.accent * 2.6f + Vec3(0.22f, 0.38f, 0.62f)).minv(Vec3(1.0f, 1.0f, 1.0f));
         switch (part) {
             case PART_BUTTON:
                 out->albedo = glowCol;
-                out->roughness = 0.08f; out->metallic = 0.0f; out->occlusion = 1.0f;
+                out->roughness = 0.06f; out->metallic = 0.0f; out->occlusion = 1.0f;
                 return;
             case PART_ACCENT:
-                out->albedo = glowCol * 0.90f;
+                out->albedo = glowCol * 0.88f;
                 out->roughness = 0.12f; out->metallic = 0.15f; out->occlusion = 0.95f;
                 return;
-            case PART_METAL:  base = Vec3(0.62f, 0.65f, 0.70f); rough = 0.18f; metal = 0.86f; break;
-            case PART_PANEL:  base = Vec3(0.032f, 0.036f, 0.046f); rough = 0.32f; metal = 0.25f; break;
-            case PART_TRIM:   base = Vec3(0.075f, 0.080f, 0.098f); rough = 0.42f; metal = 0.45f; break;
+            case PART_METAL:  base = Vec3(0.66f, 0.68f, 0.74f); rough = 0.16f; metal = 0.88f; break;
+            case PART_PANEL:  base = Vec3(0.030f, 0.034f, 0.044f); rough = 0.30f; metal = 0.28f; break;
+            case PART_TRIM:   base = Vec3(0.070f, 0.076f, 0.094f); rough = 0.40f; metal = 0.48f; break;
             default: break;
         }
         out->albedo = base * (0.92f + 0.16f * brush);
@@ -1284,6 +1611,16 @@ void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
         out->reliefGradient = Vec3((brush - 0.5f) * 0.8f, 0.0f, 0.0f);
         return;
     }
+    if (ctx.outfit == AF_OUTFIT_ARMOR_PLATE && part == PART_METAL) {
+        const float polish = fbm(ctx.noise, s.position * 90.0f, 2);
+        out->albedo = Vec3(0.72f, 0.52f, 0.18f) * (0.90f + 0.20f * polish);
+        out->roughness = 0.20f;
+        out->metallic = 0.86f;
+        out->thickness = 0.004f;
+        out->scatterRadius = 0.0f;
+        out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+        return;
+    }
     if (part == PART_STEEL || ((ctx.outfit == AF_OUTFIT_ARMOR_PLATE || !ctx.field) && part == PART_BASE)) {
         evaluateSteel(ctx, s, out, false);
         return;
@@ -1293,37 +1630,60 @@ void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
         return;
     }
     if (ctx.outfit == AF_OUTFIT_ARMOR_LEATHER) {
-        /* Boiled leather, brass fittings. */
-        Vec3 base = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.150f, 0.076f, 0.032f);
-        float rough = 0.55f, metal = 0.0f;
+        if (part == PART_PANEL) {
+            /* Directional dark-grey/espresso wolf-fur shoulder mantle! */
+            const float strand = fbm(ctx.noise, Vec3(s.position.x * 280.0f, s.position.y * 90.0f, s.position.z * 280.0f), 3);
+            const float tip = smoothstepf(0.45f, 0.85f, strand);
+            out->albedo = Vec3(0.032f, 0.026f, 0.022f).lerp(Vec3(0.16f, 0.14f, 0.12f), tip);
+            out->roughness = 0.84f;
+            out->metallic = 0.0f;
+            out->occlusion = saturate(0.42f + 0.58f * strand);
+            out->reliefGradient = Vec3((strand - 0.5f) * 2.2f, (tip - 0.5f) * 1.4f, 0.0f);
+            return;
+        }
+        if (part == PART_BUTTON) {
+            out->albedo = Vec3(0.025f, 0.42f, 0.14f);
+            out->roughness = 0.08f;
+            out->metallic = 0.10f;
+            out->occlusion = 0.95f;
+            return;
+        }
+        if (part == PART_LACE) {
+            out->albedo = Vec3(0.28f, 0.18f, 0.09f);
+            out->roughness = 0.72f;
+            out->metallic = 0.0f;
+            out->occlusion = 0.75f;
+            return;
+        }
+        Vec3 base = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.145f, 0.072f, 0.030f);
+        float rough = 0.48f, metal = 0.0f;
         switch (part) {
-            case PART_TRIM:   base = base * 0.22f; rough = 0.80f; break;
-            case PART_ACCENT: base = base * 0.48f; break;
-            case PART_METAL:  base = Vec3(0.56f, 0.40f, 0.15f); rough = 0.34f; metal = 0.65f; break;
+            case PART_TRIM:   base = base * 0.22f; rough = 0.76f; break;
+            case PART_ACCENT: base = base * 0.52f; rough = 0.40f; break;
+            case PART_METAL:  base = Vec3(0.60f, 0.44f, 0.16f); rough = 0.26f; metal = 0.78f; break;
             default: break;
         }
-        const float grain = 1.0f - saturate(poreNoise(ctx.noise, s.position, 0.0016f) * 3.0f);
-        const float creases = saturate((fbm(ctx.noise, s.position * 45.0f, 3, 2.3f, 0.55f) - 0.5f) * 4.0f);
+        const float grain = 0.5f + 0.5f * fbm(ctx.noise, s.position * 180.0f, 3, 2.2f, 0.5f);
+        const float creases = saturate((fbm(ctx.noise, s.position * 42.0f, 3, 2.2f, 0.55f) - 0.48f) * 3.2f);
         const float leatherLook = (part == PART_METAL) ? 0.0f : 1.0f;
-        out->albedo = base * (1.0f + leatherLook * (0.30f * grain - 0.12f)) * (1.0f - leatherLook * 0.22f * creases);
-        out->roughness = saturate(rough + leatherLook * (0.18f * creases - 0.08f * grain));
+        out->albedo = base * (1.0f + leatherLook * (0.14f * grain - 0.07f)) * (1.0f - leatherLook * 0.18f * creases);
+        out->roughness = saturate(rough + leatherLook * (0.14f * creases - 0.05f * grain));
         out->metallic = metal;
         out->thickness = 0.006f;
         out->scatterRadius = 0.0f;
         out->occlusion = saturate(0.5f + 0.55f * s.curvature);
-        out->reliefGradient = Vec3(grain * 0.9f, creases * 1.2f, 0.0f) * leatherLook;
+        out->reliefGradient = Vec3((grain - 0.5f) * 0.22f, creases * 0.28f, 0.0f) * leatherLook;
         return;
     }
     if (ctx.outfit == AF_OUTFIT_SPACESUIT) {
-        /* White composite shells, anodised rings, a dark control panel. */
-        Vec3 base(0.70f, 0.70f, 0.69f);
-        float rough = 0.58f, metal = 0.0f;
+        Vec3 base(0.72f, 0.72f, 0.71f);
+        float rough = 0.46f, metal = 0.0f;
         switch (part) {
-            case PART_METAL:  base = Vec3(0.55f, 0.56f, 0.60f); rough = 0.30f; metal = 0.65f; break;
-            case PART_PANEL:  base = Vec3(0.030f, 0.034f, 0.042f); rough = 0.38f; break;
-            case PART_ACCENT: base = Vec3(0.52f, 0.035f, 0.030f); rough = 0.45f; break;
-            case PART_BUTTON: base = Vec3(0.10f, 0.42f, 0.14f); rough = 0.40f; break;
-            case PART_TRIM:   base = Vec3(0.17f, 0.18f, 0.20f); rough = 0.70f; break;
+            case PART_METAL:  base = Vec3(0.58f, 0.60f, 0.65f); rough = 0.24f; metal = 0.76f; break;
+            case PART_PANEL:  base = Vec3(0.024f, 0.028f, 0.038f); rough = 0.26f; break;
+            case PART_ACCENT: base = Vec3(0.55f, 0.032f, 0.028f); rough = 0.36f; break;
+            case PART_BUTTON: base = Vec3(0.08f, 0.72f, 0.88f); rough = 0.08f; break;
+            case PART_TRIM:   base = Vec3(0.16f, 0.17f, 0.20f); rough = 0.64f; break;
             default: break;
         }
         out->albedo = base * (0.97f + 0.06f * fbm(ctx.noise, s.position * 30.0f, 2));
@@ -1482,7 +1842,8 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
             const int o = spec.outfit;
             if (o == AF_OUTFIT_DRESS || o == AF_OUTFIT_SUIT || o == AF_OUTFIT_SPACESUIT || o == AF_OUTFIT_ATHLETIC ||
                 o == AF_OUTFIT_SWIMWEAR || o == AF_OUTFIT_CORSET || o == AF_OUTFIT_BIKER_GOTH ||
-                o == AF_OUTFIT_HELLKNIGHT || o == AF_OUTFIT_CYBORG) {
+                o == AF_OUTFIT_HELLKNIGHT || o == AF_OUTFIT_CYBORG ||
+                o == AF_OUTFIT_LACE_LINGERIE || o == AF_OUTFIT_FISHNET_GOTH) {
                 ctx.tone[REGION_CLOTH_LOWER] = c;
             }
         }
@@ -1507,6 +1868,8 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
                 case AF_OUTFIT_BIKER_GOTH:    up = Vec3(0.020f, 0.020f, 0.025f); lo = Vec3(0.018f, 0.018f, 0.023f); break; /* obsidian moto leather      */
                 case AF_OUTFIT_HELLKNIGHT:    up = Vec3(0.110f, 0.016f, 0.022f); lo = Vec3(0.024f, 0.020f, 0.024f); break; /* dark blood-crimson gambeson */
                 case AF_OUTFIT_CYBORG:        up = Vec3(0.028f, 0.032f, 0.044f); lo = up; break;                           /* carbon-weave synth suit    */
+                case AF_OUTFIT_LACE_LINGERIE: up = Vec3(0.018f, 0.012f, 0.020f); lo = up; break;                           /* sheer Chantilly lace & crimson satin */
+                case AF_OUTFIT_FISHNET_GOTH:  up = Vec3(0.016f, 0.016f, 0.022f); lo = up; break;                           /* patent leather & diamond fishnet */
                 default: break;
             }
         } else if (spec.outfit == AF_OUTFIT_COAT) {
@@ -1520,9 +1883,10 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
         if (given(spec.hair_tone)) {
             ctx.tone[REGION_HAIR] = Vec3(spec.hair_tone[0], spec.hair_tone[1], spec.hair_tone[2]);
         } else {
-            /* "0 => derived from skin_melanin" (afcore.h): fair to dark brown to black. */
-            const float t = saturate(0.35f + spec.skin_melanin * 1.2f);
-            ctx.tone[REGION_HAIR] = Vec3(0.42f, 0.30f, 0.16f).lerp(Vec3(0.022f, 0.016f, 0.012f), t);
+            /* "0 => derived from skin_melanin" (afcore.h): rich warm golden-chestnut to espresso-raven
+               (calibrated R > G > B eumelanin/phaeomelanin ratio so hair never looks olive-khaki!). */
+            const float t = saturate(0.28f + spec.skin_melanin * 1.25f);
+            ctx.tone[REGION_HAIR] = Vec3(0.25f, 0.132f, 0.064f).lerp(Vec3(0.018f, 0.012f, 0.009f), t);
         }
         /* Keep brows & lashes naturally dark charcoal-espresso even when hair is brightly dyed. */
         ctx.tone[REGION_LASH] = Vec3(0.024f, 0.018f, 0.016f).lerp(ctx.tone[REGION_HAIR] * 0.38f, 0.25f);
@@ -1757,14 +2121,65 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
                            and following the vertex labels draws it as a saw-tooth one triangle
                            wide. Asking the field which shape this texel lies on puts the hem, the
                            hairline, the lip edge and the brow where they actually are. */
+                        const bool mixedTri = options.field && (region[0] != region[1] || region[1] != region[2]);
                         s.region = (l0 > l1) ? ((l0 > l2) ? region[0] : region[2]) : ((l1 > l2) ? region[1] : region[2]);
-                        if (options.field && (region[0] != region[1] || region[1] != region[2])) {
-                            s.region = options.field->classifyRegion(s.position);
-                        }
                         s.thickness = ctx.axis.distance(s.position);
 
                         SurfaceOut so;
-                        evaluateSurface(ctx, s, &so);
+                        if (mixedTri && !centroidOnly) {
+                            /* 4x rotated-grid sub-texel anti-aliasing strictly on boundary triangles
+                               straddling garment hems, bikini straps, collars, boot tops, or lip edges:
+                               eliminates binary 1-texel UV stair-stepping at near-zero bake cost! */
+                            static const float kRgss[4][2] = {
+                                {-0.375f, -0.125f}, { 0.125f, -0.375f},
+                                {-0.125f,  0.375f}, { 0.375f,  0.125f}
+                            };
+                            Vec3 subPos[4];
+                            int subReg[4];
+                            bool allSame = true;
+                            for (int q = 0; q < 4; ++q) {
+                                const float qu = (static_cast<float>(px) + 0.5f + kRgss[q][0]) / static_cast<float>(w);
+                                const float qv = (static_cast<float>(py) + 0.5f + kRgss[q][1]) / static_cast<float>(h);
+                                const float ql0 = clampf(((uv[1].x - qu) * (uv[2].y - qv) - (uv[2].x - qu) * (uv[1].y - qv)) * invD, 0.0f, 1.0f);
+                                const float ql1 = clampf(((uv[2].x - qu) * (uv[0].y - qv) - (uv[0].x - qu) * (uv[2].y - qv)) * invD, 0.0f, 1.0f);
+                                const float ql2 = clampf(1.0f - ql0 - ql1, 0.0f, 1.0f);
+                                subPos[q] = pos[0] * ql0 + pos[1] * ql1 + pos[2] * ql2;
+                                subReg[q] = options.field->classifyRegion(subPos[q]);
+                                if (q > 0 && subReg[q] != subReg[0]) allSame = false;
+                            }
+                            if (allSame) {
+                                s.region = subReg[0];
+                                evaluateSurface(ctx, s, &so);
+                            } else {
+                                so = SurfaceOut{};
+                                so.albedo = Vec3(0, 0, 0);
+                                so.roughness = 0.0f;
+                                so.metallic = 0.0f;
+                                so.occlusion = 0.0f;
+                                so.thickness = 0.0f;
+                                so.scatterRadius = 0.0f;
+                                so.tint = 0.0f;
+                                so.reliefGradient = Vec3(0, 0, 0);
+                                for (int q = 0; q < 4; ++q) {
+                                    SurfaceSample sqSample = s;
+                                    sqSample.position = subPos[q];
+                                    sqSample.region = subReg[q];
+                                    SurfaceOut sqOut;
+                                    evaluateSurface(ctx, sqSample, &sqOut);
+                                    so.albedo = so.albedo + sqOut.albedo * 0.25f;
+                                    so.roughness += sqOut.roughness * 0.25f;
+                                    so.metallic += sqOut.metallic * 0.25f;
+                                    so.occlusion += sqOut.occlusion * 0.25f;
+                                    so.thickness += sqOut.thickness * 0.25f;
+                                    so.scatterRadius += sqOut.scatterRadius * 0.25f;
+                                    so.tint += sqOut.tint * 0.25f;
+                                    so.reliefGradient = so.reliefGradient + sqOut.reliefGradient * 0.25f;
+                                }
+                            }
+                        } else {
+                            if (mixedTri) s.region = options.field->classifyRegion(s.position);
+                            evaluateSurface(ctx, s, &so);
+                        }
 
                         /* Tangent-space normal from the relief gradient: n = normalize(-dh/du, -dh/dv, 1). */
                         Vec3 nts(0, 0, 1);

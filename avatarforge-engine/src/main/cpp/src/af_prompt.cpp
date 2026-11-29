@@ -495,7 +495,9 @@ int parsePrompt(const char* prompt, af_spec* spec, PromptParse* out) {
         static const char* const kLeather[] = {"leather", "ranger", "rogue"};
         static const char* const kSuit7[] = {"spacesuit", "space", "astronaut", "hazmat", "exosuit"};
         static const char* const kCoat[] = {"coat", "trench", "overcoat", "cloak"};
-        static const char* const kCorset[] = {"corset", "bustier", "lingerie"};
+        static const char* const kCorset[] = {"corset", "bustier"};
+        static const char* const kLaceLingerie[] = {"lingerie", "bodysuit", "babydoll", "teddy"};
+        static const char* const kFishnetGoth[] = {"fishnet", "fishnets"};
         static const char* const kBikerGoth[] = {"biker", "goth", "punk"};
         static const char* const kHellknight[] = {"hellknight", "darkplate", "demonic", "warlord"};
         static const char* const kCyborg[] = {"cyborg", "cybernetic", "android", "synth"};
@@ -505,17 +507,33 @@ int parsePrompt(const char* prompt, af_spec* spec, PromptParse* out) {
         static const char* const kSabatons[] = {"sabatons", "sabaton", "greaves"};
 
         if (anyOf(w, kBare, 4)) { spec->outfit = AF_OUTFIT_NONE; spec->footwear = AF_FOOTWEAR_NONE; record(out, w, "outfit", &matched); continue; }
-        if (anyOf(w, kCorset, 3)) {
+        if (anyOf(w, kCorset, 2)) {
             spec->outfit = AF_OUTFIT_CORSET;
             sawSignatureOutfit = true;
             if (spec->footwear == AF_FOOTWEAR_NONE && spec->sex != AF_SEX_MALE) spec->footwear = AF_FOOTWEAR_HEEL;
             record(out, w, "outfit", &matched);
             continue;
         }
-        if (anyOf(w, kBikerGoth, 3)) {
-            spec->outfit = AF_OUTFIT_BIKER_GOTH;
+        if (anyOf(w, kLaceLingerie, 4)) {
+            spec->outfit = AF_OUTFIT_LACE_LINGERIE;
+            sawSignatureOutfit = true;
+            if (spec->footwear == AF_FOOTWEAR_NONE && spec->sex != AF_SEX_MALE) spec->footwear = AF_FOOTWEAR_HEEL;
+            record(out, w, "outfit", &matched);
+            continue;
+        }
+        if (anyOf(w, kFishnetGoth, 2)) {
+            spec->outfit = AF_OUTFIT_FISHNET_GOTH;
             sawSignatureOutfit = true;
             spec->footwear = AF_FOOTWEAR_BOOT;
+            record(out, w, "outfit", &matched);
+            continue;
+        }
+        if (anyOf(w, kBikerGoth, 3)) {
+            if (w == "biker" || !sawSignatureOutfit) {
+                spec->outfit = AF_OUTFIT_BIKER_GOTH;
+                spec->footwear = AF_FOOTWEAR_BOOT;
+            }
+            sawSignatureOutfit = true;
             record(out, w, "outfit", &matched);
             continue;
         }

@@ -751,6 +751,57 @@ object StudioPresets {
                 tattoos = 2,
                 accentHex = "A855F7"
             )
+        ),
+        StudioIdentityPreset(
+            id = "chantilly_noir",
+            title = "Chantilly_Noir",
+            subtitle = "Sweetheart Lace · Garters",
+            badgeHex = "E11D48",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.BIG,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.LACE_LINGERIE,
+                footwear = Footwear.HEEL,
+                heightM = 1.72f,
+                skinMelanin = 0.18f,
+                ageYears = 25f,
+                headShapeIndex = 11,
+                face = AppearanceCatalogue.headShapes[11],
+                customHairHex = "241610",
+                customEyeHex = "3B82F6",
+                makeup = 3,
+                piercings = 1,
+                accentHex = "E11D48"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "fishnet_rebel",
+            title = "Fishnet_Rebel",
+            subtitle = "Diamond Mesh · Patent",
+            badgeHex = "D946EF",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.ATHLETIC,
+                bust = BustSize.AVERAGE,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.BANGS,
+                outfit = Outfit.FISHNET_GOTH,
+                footwear = Footwear.BOOT,
+                heightM = 1.72f,
+                skinMelanin = 0.15f,
+                ageYears = 24f,
+                headShapeIndex = 3,
+                face = AppearanceCatalogue.headShapes[3],
+                customHairHex = "18121E",
+                customEyeHex = "A855F7",
+                makeup = 4,
+                piercings = 3,
+                tattoos = 2,
+                accentHex = "D946EF"
+            )
         )
     )
 

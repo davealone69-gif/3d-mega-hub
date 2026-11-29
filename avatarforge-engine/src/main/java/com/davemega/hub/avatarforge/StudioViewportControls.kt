@@ -164,6 +164,8 @@ data class AvatarCustomizationState(
             Outfit.BIKER_GOTH -> "biker goth leather"
             Outfit.HELLKNIGHT -> "hellknight obsidian plate"
             Outfit.CYBORG -> "cyborg exosuit"
+            Outfit.LACE_LINGERIE -> "lace lingerie bodysuit"
+            Outfit.FISHNET_GOTH -> "fishnet goth leather"
         }
         parts += sexWord
         parts += buildWord
@@ -180,9 +182,9 @@ data class AvatarCustomizationState(
         val clampedMelanin = skinMelanin.coerceIn(0.05f, 0.95f)
         val footwear = when (outfit) {
             Outfit.ARMOR_PLATE, Outfit.HELLKNIGHT -> Footwear.SABATON
-            Outfit.ARMOR_LEATHER, Outfit.SPACESUIT, Outfit.COAT, Outfit.BIKER_GOTH, Outfit.CYBORG -> Footwear.BOOT
+            Outfit.ARMOR_LEATHER, Outfit.SPACESUIT, Outfit.COAT, Outfit.BIKER_GOTH, Outfit.CYBORG, Outfit.FISHNET_GOTH -> Footwear.BOOT
             Outfit.TSHIRT, Outfit.JEANS_JACKET, Outfit.ATHLETIC -> Footwear.SNEAKER
-            Outfit.DRESS, Outfit.CORSET -> Footwear.HEEL
+            Outfit.DRESS, Outfit.CORSET, Outfit.LACE_LINGERIE -> Footwear.HEEL
             Outfit.SUIT -> Footwear.BOOT
             Outfit.NONE, Outfit.SWIMWEAR -> Footwear.NONE
         }
@@ -202,6 +204,8 @@ data class AvatarCustomizationState(
     companion object {
         val SELECTABLE_OUTFITS = listOf(
             Outfit.CORSET,
+            Outfit.LACE_LINGERIE,
+            Outfit.FISHNET_GOTH,
             Outfit.BIKER_GOTH,
             Outfit.HELLKNIGHT,
             Outfit.CYBORG,
@@ -251,6 +255,8 @@ data class AvatarCustomizationState(
             Outfit.BIKER_GOTH -> "Biker Goth"
             Outfit.HELLKNIGHT -> "Hellknight"
             Outfit.CYBORG -> "Cyborg Synth"
+            Outfit.LACE_LINGERIE -> "Lace Lingerie"
+            Outfit.FISHNET_GOTH -> "Fishnet Goth"
         }
 
         fun displayName(build: Build): String = when (build) {

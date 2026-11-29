@@ -76,7 +76,13 @@ enum class Outfit(val value: Int) {
     HELLKNIGHT(13),
 
     /** Synthetic cybernetic chassis with glowing thoracic arc core and dorsal exo-spine. */
-    CYBORG(14);
+    CYBORG(14),
+
+    /** Sheer smoky-black floral Chantilly lace teddy with satin sweetheart cups, garters, and stockings. */
+    LACE_LINGERIE(15),
+
+    /** Glossy patent leather keyhole halter & micro-shorts over woven diamond fishnet sleeves and tights. */
+    FISHNET_GOTH(16);
 
     companion object {
         fun of(value: Int) = entries.firstOrNull { it.value == value } ?: NONE

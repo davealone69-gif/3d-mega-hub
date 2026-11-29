@@ -55,14 +55,106 @@ const float kRegionColour[16][3] = {
 
 inline float toLinear(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 inline float toSrgb(float c) { return std::pow(std::min(std::max(c, 0.0f), 1.0f), 1.0f / 2.2f); }
+inline float clamp01(float v) { return std::min(std::max(v, 0.0f), 1.0f); }
+inline float smoothstep01(float e0, float e1, float x) {
+    const float t = clamp01((x - e0) / std::max(e1 - e0, 1e-6f));
+    return t * t * (3.0f - 2.0f * t);
+}
+inline float acesChannel(float x) {
+    x = std::max(0.0f, x);
+    return clamp01((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+}
+
+struct PbrMaps {
+    const af_texture* base = nullptr;
+    const af_texture* normal = nullptr;
+    const af_texture* mr = nullptr;
+    const af_texture* ao = nullptr;
+    const af_texture* sss = nullptr;
+};
+
+inline void sampleBilinear(const af_texture* tex, float u, float v, bool srgbDecode, float out[4]) {
+    if (!tex || !tex->data || tex->width <= 0 || tex->height <= 0 || tex->channels <= 0) return;
+    const float fu = clamp01(u) * static_cast<float>(tex->width) - 0.5f;
+    const float fv = clamp01(v) * static_cast<float>(tex->height) - 0.5f;
+    const int x0 = std::min(std::max(static_cast<int>(std::floor(fu)), 0), tex->width - 1);
+    const int y0 = std::min(std::max(static_cast<int>(std::floor(fv)), 0), tex->height - 1);
+    const int x1 = std::min(x0 + 1, tex->width - 1);
+    const int y1 = std::min(y0 + 1, tex->height - 1);
+    const float fx = clamp01(fu - static_cast<float>(x0));
+    const float fy = clamp01(fv - static_cast<float>(y0));
+    const int ch = tex->channels;
+    for (int c = 0; c < std::min(4, ch); ++c) {
+        const auto rd = [&](int xx, int yy) {
+            const float raw = static_cast<float>(tex->data[(static_cast<size_t>(yy) * tex->width + xx) * ch + c]) / 255.0f;
+            return (srgbDecode && c < 3) ? toLinear(raw) : raw;
+        };
+        out[c] = (rd(x0, y0) * (1.0f - fx) + rd(x1, y0) * fx) * (1.0f - fy) +
+                 (rd(x0, y1) * (1.0f - fx) + rd(x1, y1) * fx) * fy;
+    }
+}
+
+inline float lerp1(float a, float b, float t) { return a + (b - a) * t; }
+
+/* Procedural studio softbox environment reflection for metals, glossy leather, satin, and eyes. */
+inline V3 evalStudioEnv(V3 R, V3 right, V3 up, V3 back, float rough) {
+    const float upAmt = clamp01(R.y * 0.5f + 0.5f);
+    V3 env = V3{0.035f, 0.040f, 0.055f} * (1.0f - upAmt) + V3{0.19f, 0.22f, 0.29f} * upAmt;
+    const V3 softboxA = norm(right * -0.42f + up * 0.62f + back * 0.66f);
+    const V3 softboxB = norm(right *  0.75f + up * 0.25f + back * 0.60f);
+    const V3 rimStrip = norm(right *  0.28f + up * 0.48f + back * -0.83f);
+    const float sharpness = lerp1(28.0f, 2.2f, clamp01(rough));
+    const float gain = lerp1(1.15f, 0.28f, clamp01(rough));
+    env = env + V3{1.15f, 1.08f, 1.02f} * (std::pow(std::max(0.0f, dot(R, softboxA)), sharpness) * gain);
+    env = env + V3{0.55f, 0.64f, 0.80f} * (std::pow(std::max(0.0f, dot(R, softboxB)), sharpness * 0.7f) * gain * 0.65f);
+    env = env + V3{0.75f, 0.82f, 0.98f} * (std::pow(std::max(0.0f, dot(R, rimStrip)), sharpness * 0.8f) * gain * 0.55f);
+    return env;
+}
+
+inline V3 evalCookTorrance(V3 N, V3 V, V3 L, V3 lightCol, V3 baseCol, float metallic, float rough) {
+    const float NdotL = std::max(0.0f, dot(N, L));
+    const float NdotV = std::max(1e-4f, dot(N, V));
+    if (NdotL <= 0.0f) return V3{0, 0, 0};
+    const V3 H = norm(V + L);
+    const float NdotH = std::max(0.0f, dot(N, H));
+    const float VdotH = std::max(0.0f, dot(V, H));
+    const float a = std::max(0.045f, rough * rough);
+    const float a2 = a * a;
+    const float denom = NdotH * NdotH * (a2 - 1.0f) + 1.0f;
+    const float D = a2 / std::max(1e-6f, 3.14159265f * denom * denom);
+    const float k = (rough + 1.0f) * (rough + 1.0f) * 0.125f;
+    const float G = (NdotV / (NdotV * (1.0f - k) + k)) * (NdotL / (NdotL * (1.0f - k) + k));
+    const V3 F0 = V3{0.04f, 0.04f, 0.04f} * (1.0f - metallic) + baseCol * metallic;
+    const float fPow = std::pow(1.0f - VdotH, 5.0f);
+    const V3 F{F0.x + (1.0f - F0.x) * fPow, F0.y + (1.0f - F0.y) * fPow, F0.z + (1.0f - F0.z) * fPow};
+    const V3 spec = F * (D * G / std::max(1e-4f, 4.0f * NdotV * NdotL));
+    const V3 kD{(1.0f - F.x) * (1.0f - metallic), (1.0f - F.y) * (1.0f - metallic), (1.0f - F.z) * (1.0f - metallic)};
+    const V3 diff{kD.x * baseCol.x / 3.14159265f, kD.y * baseCol.y / 3.14159265f, kD.z * baseCol.z / 3.14159265f};
+    return V3{(diff.x + spec.x) * lightCol.x * NdotL,
+              (diff.y + spec.y) * lightCol.y * NdotL,
+              (diff.z + spec.z) * lightCol.z * NdotL};
+}
 
 void renderTile(const af_vertex* verts, const uint32_t* idx, const af_submesh* subs, int subCount,
-                const af_material* mats, int matCount, const af_texture* base, const Tile& t,
-                const std::string& mode, float pitchDeg, int w, int h, std::vector<float>* rgbOut) {
-    const int ss = 2, W = w * ss, H = h * ss;
+                const af_material* mats, int matCount, const PbrMaps& maps, const Tile& t,
+                const std::string& mode, float pitchDeg, int w, int h, int ss, std::vector<float>* rgbOut) {
+    ss = std::max(1, std::min(4, ss));
+    const int W = w * ss, H = h * ss;
     std::vector<float> depth(static_cast<size_t>(W) * H, 1e30f);
     std::vector<float> col(static_cast<size_t>(W) * H * 3);
-    for (int i = 0; i < W * H; ++i) { col[i * 3] = 0.008f; col[i * 3 + 1] = 0.012f; col[i * 3 + 2] = 0.022f; }
+    /* Subtle radial studio portrait backdrop so dark hair, goth leather, and obsidian armor pop cleanly! */
+    for (int py = 0; py < H; ++py) {
+        const float ny = (static_cast<float>(py) / static_cast<float>(std::max(1, H - 1))) * 2.0f - 1.0f;
+        for (int px = 0; px < W; ++px) {
+            const float nx = (static_cast<float>(px) / static_cast<float>(std::max(1, W - 1))) * 2.0f - 1.0f;
+            const float r2 = nx * nx * 0.85f + (ny + 0.10f) * (ny + 0.10f) * 0.70f;
+            const float glow = std::exp(-r2 * 1.25f);
+            const size_t o = (static_cast<size_t>(py) * W + px) * 3;
+            col[o + 0] = 0.006f + 0.020f * glow;
+            col[o + 1] = 0.009f + 0.025f * glow;
+            col[o + 2] = 0.017f + 0.038f * glow;
+        }
+    }
 
     /* Camera: yaw 0 looks at the avatar's front (the avatar faces -Z), turning to its left as yaw grows. */
     const float yaw = t.yaw * 3.14159265f / 180.0f, pitch = pitchDeg * 3.14159265f / 180.0f;
@@ -75,9 +167,17 @@ void renderTile(const af_vertex* verts, const uint32_t* idx, const af_submesh* s
     const V3 right = norm(cross(fwd, V3{0, 1, 0}));
     const V3 up = cross(right, fwd);
     const float focal = (static_cast<float>(H) * 0.5f) / std::tan(fov * 0.5f);
-    const V3 key = norm(right * -0.45f + up * 0.55f + back * 0.70f);
-    const V3 fill = norm(right * 0.80f + up * 0.10f + back * 0.55f);
 
+    /* 3-point cinema portrait lighting rig: warm key, cool fill, crisp studio rim kicker. */
+    const V3 keyDir  = norm(right * -0.44f + up * 0.52f + back * 0.73f);
+    const V3 fillDir = norm(right *  0.78f + up * 0.14f + back * 0.61f);
+    const V3 rimDir  = norm(right *  0.34f + up * 0.42f + back * -0.84f);
+    const V3 keyCol  = V3{2.45f, 2.34f, 2.24f};
+    const V3 fillCol = V3{0.68f, 0.76f, 0.92f};
+    const V3 rimCol  = V3{1.15f, 1.24f, 1.48f};
+
+    /* Pass 0: opaque surfaces + solid hair-card cores.
+       Pass 1: wispy hair-card fringes (soft alpha) + corneal tear-film catchlights. */
     const int passCount = (mode == "lit") ? 2 : 1;
     for (int pass = 0; pass < passCount; ++pass) {
     const bool transparentPass = (pass == 1);
@@ -86,9 +186,17 @@ void renderTile(const af_vertex* verts, const uint32_t* idx, const af_submesh* s
         const af_material* m = (sm.material_index >= 0 && sm.material_index < matCount) ? &mats[sm.material_index] : nullptr;
         const float factorAlpha = m ? m->base_color_factor[3] : 1.0f;
         const bool isCornea = (sm.region == 13 || sm.region == 14 || factorAlpha < 0.99f);
-        if (mode == "lit" && isCornea != transparentPass) continue;
         const bool isHairCard = (sm.region == 15);
-        const bool textured = mode == "lit" && m && m->has_base_color_tex && base && base->data && base->width > 0;
+        if (mode == "lit") {
+            if (!transparentPass && isCornea) continue;
+            if (transparentPass && !isCornea && !isHairCard) continue;
+        }
+        const bool hasBaseTex = mode == "lit" && m && m->has_base_color_tex && maps.base && maps.base->data && maps.base->width > 0;
+        const bool hasNormTex = mode == "lit" && m && m->has_normal_tex && maps.normal && maps.normal->data && maps.normal->width > 0;
+        const bool hasMrTex   = mode == "lit" && m && m->has_mr_tex && maps.mr && maps.mr->data && maps.mr->width > 0;
+        const bool hasAoTex   = mode == "lit" && m && m->has_ao_tex && maps.ao && maps.ao->data && maps.ao->width > 0;
+        const bool hasSssTex  = mode == "lit" && maps.sss && maps.sss->data && maps.sss->width > 0;
+
         for (int i = sm.index_offset; i + 2 < sm.index_offset + sm.index_count; i += 3) {
             const af_vertex* v[3] = {&verts[idx[i]], &verts[idx[i + 1]], &verts[idx[i + 2]]};
             float sx[3], sy[3], iz[3];
@@ -119,78 +227,190 @@ void renderTile(const af_vertex* verts, const uint32_t* idx, const af_submesh* s
                     const float z = 1.0f / invz;
                     const size_t o = static_cast<size_t>(y) * W + x;
                     if (z >= depth[o]) continue;
-                    /* Perspective-correct weights. */
+
                     const float w0 = b0 * iz[0] * z, w1 = b1 * iz[1] * z, w2 = b2 * iz[2] * z;
+                    const V3 worldPos{
+                        v[0]->pos[0] * w0 + v[1]->pos[0] * w1 + v[2]->pos[0] * w2,
+                        v[0]->pos[1] * w0 + v[1]->pos[1] * w1 + v[2]->pos[1] * w2,
+                        v[0]->pos[2] * w0 + v[1]->pos[2] * w1 + v[2]->pos[2] * w2
+                    };
+                    const V3 viewDir = norm(eye - worldPos);
                     V3 n = norm(V3{v[0]->normal[0] * w0 + v[1]->normal[0] * w1 + v[2]->normal[0] * w2,
                                    v[0]->normal[1] * w0 + v[1]->normal[1] * w1 + v[2]->normal[1] * w2,
                                    v[0]->normal[2] * w0 + v[1]->normal[2] * w1 + v[2]->normal[2] * w2});
-                    if (dot(n, back) < 0.0f) n = n * -1.0f;      /* two-sided shading */
-                    float a[3] = {0.62f, 0.62f, 0.62f};
-                    float texAlpha = 1.0f;
+                    float flipSign = 1.0f;
+                    if (dot(n, viewDir) < 0.0f) { n = n * -1.0f; flipSign = -1.0f; }
+
                     if (mode == "region") {
+                        depth[o] = z;
                         const int r = (sm.region >= 0 && sm.region < 16) ? sm.region : 15;
-                        for (int c = 0; c < 3; ++c) a[c] = toLinear(kRegionColour[r][c]);
-                    } else if (mode == "normal") {
-                        a[0] = n.x * 0.5f + 0.5f; a[1] = n.y * 0.5f + 0.5f; a[2] = n.z * 0.5f + 0.5f;
-                    } else if (mode == "lit") {
-                        for (int c = 0; c < 3; ++c) a[c] = m ? m->base_color_factor[c] : 0.62f;
-                        if (textured) {
-                            float u = v[0]->uv[0] * w0 + v[1]->uv[0] * w1 + v[2]->uv[0] * w2;
-                            float tv = v[0]->uv[1] * w0 + v[1]->uv[1] * w1 + v[2]->uv[1] * w2;
-                            u = std::min(std::max(u, 0.0f), 1.0f) * static_cast<float>(base->width) - 0.5f;
-                            tv = std::min(std::max(tv, 0.0f), 1.0f) * static_cast<float>(base->height) - 0.5f;
-                            const int ux = std::min(std::max(static_cast<int>(std::floor(u)), 0), base->width - 1);
-                            const int uy = std::min(std::max(static_cast<int>(std::floor(tv)), 0), base->height - 1);
-                            const int ux1 = std::min(ux + 1, base->width - 1), uy1 = std::min(uy + 1, base->height - 1);
-                            const float fx = std::min(std::max(u - static_cast<float>(ux), 0.0f), 1.0f);
-                            const float fy = std::min(std::max(tv - static_cast<float>(uy), 0.0f), 1.0f);
-                            const int ch = base->channels;
-                            for (int c = 0; c < 3; ++c) {
-                                const auto tex = [&](int xx, int yy) {
-                                    return toLinear(static_cast<float>(base->data[(static_cast<size_t>(yy) * base->width + xx) * ch + std::min(c, ch - 1)]) / 255.0f);
-                                };
-                                a[c] *= (tex(ux, uy) * (1 - fx) + tex(ux1, uy) * fx) * (1 - fy) +
-                                        (tex(ux, uy1) * (1 - fx) + tex(ux1, uy1) * fx) * fy;
-                            }
-                            if (ch >= 4) {
-                                const auto texA = [&](int xx, int yy) {
-                                    return static_cast<float>(base->data[(static_cast<size_t>(yy) * base->width + xx) * ch + 3]) / 255.0f;
-                                };
-                                texAlpha = (texA(ux, uy) * (1 - fx) + texA(ux1, uy) * fx) * (1 - fy) +
-                                           (texA(ux, uy1) * (1 - fx) + texA(ux1, uy1) * fx) * fy;
-                            }
+                        const float lgt = 0.30f + 0.70f * std::max(0.0f, dot(n, keyDir));
+                        for (int c = 0; c < 3; ++c) col[o * 3 + c] = toLinear(kRegionColour[r][c]) * lgt;
+                        continue;
+                    }
+                    if (mode == "normal") {
+                        depth[o] = z;
+                        col[o * 3 + 0] = n.x * 0.5f + 0.5f;
+                        col[o * 3 + 1] = n.y * 0.5f + 0.5f;
+                        col[o * 3 + 2] = n.z * 0.5f + 0.5f;
+                        continue;
+                    }
+                    if (mode == "clay") {
+                        depth[o] = z;
+                        const float hemi = 0.24f + 0.10f * (n.y * 0.5f + 0.5f);
+                        const float lgt = hemi + 0.78f * std::max(0.0f, dot(n, keyDir)) + 0.22f * std::max(0.0f, dot(n, fillDir));
+                        col[o * 3 + 0] = 0.62f * lgt; col[o * 3 + 1] = 0.62f * lgt; col[o * 3 + 2] = 0.62f * lgt;
+                        continue;
+                    }
+
+                    /* Full 5-map PBR Studio Portrait Shading (mode == "lit"). */
+                    const float u = v[0]->uv[0] * w0 + v[1]->uv[0] * w1 + v[2]->uv[0] * w2;
+                    const float tv = v[0]->uv[1] * w0 + v[1]->uv[1] * w1 + v[2]->uv[1] * w2;
+                    V3 baseCol{m ? m->base_color_factor[0] : 0.62f,
+                               m ? m->base_color_factor[1] : 0.62f,
+                               m ? m->base_color_factor[2] : 0.62f};
+                    float texAlpha = 1.0f;
+                    if (hasBaseTex) {
+                        float bc[4] = {1, 1, 1, 1};
+                        sampleBilinear(maps.base, u, tv, true, bc);
+                        baseCol.x *= bc[0]; baseCol.y *= bc[1]; baseCol.z *= bc[2];
+                        texAlpha = bc[3];
+                    }
+
+                    if (isHairCard) {
+                        if (!transparentPass && texAlpha < 0.52f) continue;
+                        if (transparentPass && (texAlpha >= 0.52f || texAlpha < 0.08f)) continue;
+                    }
+
+                    if (hasNormTex && !isCornea) {
+                        float nm[4] = {0.5f, 0.5f, 1.0f, 1.0f};
+                        sampleBilinear(maps.normal, u, tv, false, nm);
+                        V3 T = V3{v[0]->tangent[0] * w0 + v[1]->tangent[0] * w1 + v[2]->tangent[0] * w2,
+                                  v[0]->tangent[1] * w0 + v[1]->tangent[1] * w1 + v[2]->tangent[1] * w2,
+                                  v[0]->tangent[2] * w0 + v[1]->tangent[2] * w1 + v[2]->tangent[2] * w2};
+                        T = T - n * dot(n, T);
+                        if (dot(T, T) > 1e-8f) {
+                            T = norm(T);
+                            const float tw = (v[0]->tangent[3] * w0 + v[1]->tangent[3] * w1 + v[2]->tangent[3] * w2) >= 0.0f ? 1.0f : -1.0f;
+                            const V3 B = cross(n, T) * (tw * flipSign);
+                            const float nx = (nm[0] * 2.0f - 1.0f) * 0.92f;
+                            const float ny = (nm[1] * 2.0f - 1.0f) * 0.92f;
+                            const float nz = std::max(0.15f, nm[2] * 2.0f - 1.0f);
+                            n = norm(T * nx + B * ny + n * nz);
                         }
                     }
-                    if (mode == "lit" && isHairCard && texAlpha < 0.35f) continue;
-                    if (!transparentPass) {
-                        depth[o] = z;
-                        float light = 1.0f;
-                        if (mode != "normal") {
-                            const float hemi = 0.26f + 0.10f * (n.y * 0.5f + 0.5f);
-                            light = hemi + 0.78f * std::max(0.0f, dot(n, key)) + 0.22f * std::max(0.0f, dot(n, fill));
-                        }
-                        col[o * 3] = a[0] * light; col[o * 3 + 1] = a[1] * light; col[o * 3 + 2] = a[2] * light;
-                    } else {
-                        /* Corneal tear-film pass: premultiplied Fresnel + crisp specular catchlight. */
-                        const V3 halfKey = norm(key + back);
-                        const float spec = std::pow(std::max(0.0f, dot(n, halfKey)), 180.0f) * 1.15f;
-                        const float ndv = std::max(0.0f, dot(n, back));
+
+                    float rough = m ? m->roughness : 0.50f;
+                    float metallic = m ? m->metallic : 0.0f;
+                    if (hasMrTex) {
+                        float mr[4] = {1.0f, rough, metallic, 1.0f};
+                        sampleBilinear(maps.mr, u, tv, false, mr);
+                        rough = clamp01(mr[1]);
+                        metallic = clamp01(mr[2]);
+                    }
+                    float occ = 1.0f;
+                    if (hasAoTex) {
+                        float ao[4] = {1, 1, 1, 1};
+                        sampleBilinear(maps.ao, u, tv, false, ao);
+                        occ = clamp01(ao[0]);
+                    }
+                    float scatter = 0.0f;
+                    if (hasSssTex) {
+                        float ssTex[4] = {0, 0, 0, 1};
+                        sampleBilinear(maps.sss, u, tv, false, ssTex);
+                        scatter = clamp01(ssTex[1]);
+                    }
+
+                    if (isCornea && transparentPass) {
+                        /* Corneal tear-film pass: dual softbox specular catchlights + Schlick Fresnel. */
+                        const V3 halfKey = norm(keyDir + viewDir);
+                        const V3 halfFill = norm(fillDir + viewDir);
+                        const float specKey = std::pow(std::max(0.0f, dot(n, halfKey)), 240.0f) * 1.65f;
+                        const float specFill = std::pow(std::max(0.0f, dot(n, halfFill)), 140.0f) * 0.38f;
+                        const float ndv = std::max(0.0f, dot(n, viewDir));
                         const float fresnel = 0.02f + 0.18f * std::pow(1.0f - ndv, 5.0f);
                         const float alpha = std::min(1.0f, factorAlpha + fresnel);
                         for (int c = 0; c < 3; ++c) {
-                            col[o * 3 + c] = col[o * 3 + c] * (1.0f - alpha) + a[c] * alpha + spec;
+                            const float baseC = (c == 0) ? baseCol.x : ((c == 1) ? baseCol.y : baseCol.z);
+                            col[o * 3 + c] = col[o * 3 + c] * (1.0f - alpha) + baseC * alpha + specKey + specFill;
                         }
+                        continue;
+                    }
+
+                    /* Evaluate Cook-Torrance GGX for Key, Fill, and Rim studio lights! */
+                    V3 lit = evalCookTorrance(n, viewDir, keyDir,  keyCol,  baseCol, metallic, rough) +
+                             evalCookTorrance(n, viewDir, fillDir, fillCol * (0.55f + 0.45f * occ), baseCol, metallic, rough) +
+                             evalCookTorrance(n, viewDir, rimDir,  rimCol  * (0.45f + 0.55f * occ), baseCol, metallic, rough);
+
+                    /* Subsurface dermal wrap scattering across the key/fill light terminators! */
+                    if (scatter > 0.02f && metallic < 0.2f) {
+                        const float ndl = dot(n, keyDir);
+                        const float wrap = smoothstep01(-0.55f, 0.35f, ndl) * (1.0f - smoothstep01(0.05f, 0.65f, ndl));
+                        const float backTrans = std::pow(clamp01(dot(viewDir * -1.0f, rimDir) * 0.5f + 0.5f), 3.0f) * 0.35f;
+                        const V3 sssTint{baseCol.x * 1.32f + 0.045f, baseCol.y * 0.72f + 0.010f, baseCol.z * 0.58f + 0.008f};
+                        const float sssAmt = scatter * (0.52f * wrap + 0.25f * backTrans) * (0.50f + 0.50f * occ);
+                        lit = lit + V3{sssTint.x * keyCol.x * 0.42f * sssAmt,
+                                       sssTint.y * keyCol.y * 0.42f * sssAmt,
+                                       sssTint.z * keyCol.z * 0.42f * sssAmt};
+                    }
+
+                    /* Anisotropic Marschner-inspired dual-highlight hair sheen along hair cards & scalp hair! */
+                    if (sm.region == 6 || isHairCard) {
+                        const V3 Hk = norm(keyDir + viewDir);
+                        const float sinTH = std::sqrt(std::max(0.0f, 1.0f - Hk.y * Hk.y));
+                        const float hairSheen = std::pow(sinTH, 26.0f) * std::max(0.0f, dot(n, keyDir)) * 0.22f;
+                        lit = lit + (baseCol * 0.55f + V3{0.18f, 0.17f, 0.16f}) * hairSheen;
+                    }
+
+                    /* Studio dome IBL ambient + specular reflection (essential for steel/chrome/leather/eyes!). */
+                    const float hemiUp = clamp01(n.y * 0.5f + 0.5f);
+                    const V3 ambIrr = (V3{0.10f, 0.11f, 0.14f} * (1.0f - hemiUp) + V3{0.24f, 0.26f, 0.31f} * hemiUp) * occ;
+                    const float ndv = std::max(0.0f, dot(n, viewDir));
+                    const V3 F0 = V3{0.04f, 0.04f, 0.04f} * (1.0f - metallic) + baseCol * metallic;
+                    const float fEnv = std::pow(1.0f - ndv, 5.0f);
+                    const float oneMinusRough = std::max(1.0f - rough, 0.04f);
+                    const V3 Fenv{
+                        F0.x + (std::max(oneMinusRough, F0.x) - F0.x) * fEnv,
+                        F0.y + (std::max(oneMinusRough, F0.y) - F0.y) * fEnv,
+                        F0.z + (std::max(oneMinusRough, F0.z) - F0.z) * fEnv
+                    };
+                    const V3 R = norm(n * (2.0f * dot(n, viewDir)) - viewDir);
+                    const V3 envRefl = evalStudioEnv(R, right, up, back, rough) * (0.35f + 0.65f * occ);
+                    lit.x += baseCol.x * (1.0f - metallic) * (1.0f - Fenv.x) * ambIrr.x + envRefl.x * Fenv.x;
+                    lit.y += baseCol.y * (1.0f - metallic) * (1.0f - Fenv.y) * ambIrr.y + envRefl.y * Fenv.y;
+                    lit.z += baseCol.z * (1.0f - metallic) * (1.0f - Fenv.z) * ambIrr.z + envRefl.z * Fenv.z;
+
+                    /* Self-illuminated cybernetic & molten-magma nodes! */
+                    if ((sm.region == 9 || sm.region == 1) && rough < 0.13f && metallic < 0.20f && occ > 0.92f) {
+                        lit = lit + baseCol * 1.45f;
+                    }
+
+                    if (isHairCard && transparentPass) {
+                        const float aBlend = clamp01((texAlpha - 0.08f) / 0.44f);
+                        col[o * 3 + 0] = col[o * 3 + 0] * (1.0f - aBlend) + lit.x * aBlend;
+                        col[o * 3 + 1] = col[o * 3 + 1] * (1.0f - aBlend) + lit.y * aBlend;
+                        col[o * 3 + 2] = col[o * 3 + 2] * (1.0f - aBlend) + lit.z * aBlend;
+                    } else {
+                        depth[o] = z;
+                        col[o * 3 + 0] = lit.x;
+                        col[o * 3 + 1] = lit.y;
+                        col[o * 3 + 2] = lit.z;
                     }
                 }
             }
         }
     }
     }
+    const bool useAces = (mode == "lit");
     rgbOut->assign(static_cast<size_t>(w) * h * 3, 0.0f);
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) for (int c = 0; c < 3; ++c) {
         float sum = 0.0f;
-        for (int dy = 0; dy < ss; ++dy) for (int dx = 0; dx < ss; ++dx) sum += col[(static_cast<size_t>(y * ss + dy) * W + (x * ss + dx)) * 3 + c];
-        (*rgbOut)[(static_cast<size_t>(y) * w + x) * 3 + c] = toSrgb(sum / static_cast<float>(ss * ss));
+        for (int dy = 0; dy < ss; ++dy) for (int dx = 0; dx < ss; ++dx) {
+            sum += col[(static_cast<size_t>(y * ss + dy) * W + (x * ss + dx)) * 3 + c];
+        }
+        float lin = sum / static_cast<float>(ss * ss);
+        if (useAces) lin = acesChannel(lin * 1.04f);
+        (*rgbOut)[(static_cast<size_t>(y) * w + x) * 3 + c] = toSrgb(lin);
     }
 }
 
@@ -199,7 +419,7 @@ void renderTile(const af_vertex* verts, const uint32_t* idx, const af_submesh* s
 int main(int argc, char** argv) {
     std::string glb, out, mode = "lit";
     std::vector<Tile> tiles;
-    int height = 800, clip = -1;
+    int height = 800, clip = -1, ss = 2;
     float aspect = 0.5f, pitch = 4.0f, clipTime = 0.0f;
     bool report = false, joints = false, generate = false, draft = false;
     std::string blend;   /* "jawOpen=1,mouthSmileLeft=0.6": ARKit channels, generated avatars only */
@@ -217,6 +437,7 @@ int main(int argc, char** argv) {
         if (a == "--glb") glb = next(); else if (a == "--out") out = next(); else if (a == "--mode") mode = next();
         else if (a == "--height") height = std::atoi(next().c_str()); else if (a == "--aspect") aspect = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--pitch") pitch = static_cast<float>(std::atof(next().c_str()));
+        else if (a == "--ss") ss = std::atoi(next().c_str());
         else if (a == "--clip") clip = std::atoi(next().c_str()); else if (a == "--time") clipTime = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--report") report = true; else if (a == "--joints") joints = true;
         else if (a == "--blend") blend = next();
@@ -401,7 +622,19 @@ int main(int argc, char** argv) {
     const int subCount = af_engine_submesh_count(e), matCount = af_engine_material_count(e);
     const af_submesh* subs = af_engine_submeshes(e);
     const af_material* mats = af_engine_materials(e);
-    af_texture base{}; const bool hasBase = af_engine_texture(e, AF_TEX_BASE_COLOR, &base) == AF_OK && base.data;
+    af_texture base{}, normTex{}, mrTex{}, aoTex{}, sssTex{};
+    const bool hasBase = af_engine_texture(e, AF_TEX_BASE_COLOR, &base) == AF_OK && base.data;
+    const bool hasNorm = af_engine_texture(e, AF_TEX_NORMAL, &normTex) == AF_OK && normTex.data;
+    const bool hasMr   = af_engine_texture(e, AF_TEX_METALLIC_ROUGHNESS, &mrTex) == AF_OK && mrTex.data;
+    const bool hasAo   = af_engine_texture(e, AF_TEX_OCCLUSION, &aoTex) == AF_OK && aoTex.data;
+    const bool hasSss  = af_engine_texture(e, AF_TEX_SUBSURFACE, &sssTex) == AF_OK && sssTex.data;
+    const PbrMaps pbrMaps{
+        hasBase ? &base : nullptr,
+        hasNorm ? &normTex : nullptr,
+        hasMr   ? &mrTex : nullptr,
+        hasAo   ? &aoTex : nullptr,
+        hasSss  ? &sssTex : nullptr
+    };
 
     if (report) {
         float mn[3] = {1e30f, 1e30f, 1e30f}, mx[3] = {-1e30f, -1e30f, -1e30f};
@@ -451,7 +684,7 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> img(static_cast<size_t>(W) * height * 3, 255);
         for (size_t t = 0; t < tiles.size(); ++t) {
             std::vector<float> rgb;
-            renderTile(verts, idx, subs, subCount, mats, matCount, hasBase ? &base : nullptr, tiles[t], mode, pitch, tw, height, &rgb);
+            renderTile(verts, idx, subs, subCount, mats, matCount, pbrMaps, tiles[t], mode, pitch, tw, height, ss, &rgb);
             for (int y = 0; y < height; ++y) for (int x = 0; x < tw; ++x) for (int c = 0; c < 3; ++c) {
                 img[(static_cast<size_t>(y) * W + (t * (tw + gap) + x)) * 3 + c] =
                     static_cast<uint8_t>(rgb[(static_cast<size_t>(y) * tw + x) * 3 + c] * 255.0f + 0.5f);

@@ -201,7 +201,11 @@ class AppearanceSelectionTest {
 
         // 5) Signature archetypes (Gothic Corset, Biker Goth, Hellknight, Cyborg Synth) round-trip cleanly
         val presetIds = StudioPresets.builtIn.map { it.id }.toSet()
-        assertTrue(presetIds.containsAll(setOf("gothic_corset", "biker_goth", "hellknight", "cyborg_synth", "crimson_gown")))
+        assertTrue(
+            presetIds.containsAll(
+                setOf("gothic_corset", "biker_goth", "hellknight", "cyborg_synth", "crimson_gown", "chantilly_noir", "fishnet_rebel")
+            )
+        )
         for (preset in StudioPresets.builtIn) {
             val spec = preset.selection.toSpec().requireGeneratable()
             assertEquals(preset.selection.outfit, spec.outfit)
@@ -213,5 +217,7 @@ class AppearanceSelectionTest {
         assertEquals(12, Outfit.BIKER_GOTH.value)
         assertEquals(13, Outfit.HELLKNIGHT.value)
         assertEquals(14, Outfit.CYBORG.value)
+        assertEquals(15, Outfit.LACE_LINGERIE.value)
+        assertEquals(16, Outfit.FISHNET_GOTH.value)
     }
 }
