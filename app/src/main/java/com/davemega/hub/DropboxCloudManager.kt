@@ -133,9 +133,9 @@ internal object DropboxCloudManager {
     fun decodeState(rawJson: String?): DropboxProfileState {
         if (rawJson.isNullOrBlank()) return defaultState()
         val active = extractJsonStringField(rawJson, "active")
-        val profilesBlock = Regex(""""profiles"\s*:\s*\[(.*)]""", RegexOption.DOT_MATCHES_ALL)
+        val profilesBlock = Regex(""""profiles"\s*:\s*\[(.*)\]""", RegexOption.DOT_MATCHES_ALL)
             .find(rawJson)?.groupValues?.getOrNull(1).orEmpty()
-        val objectRegex = Regex("""\{[^{}]*}""")
+        val objectRegex = Regex("""\{[^{}]*\}""")
         val parsed = objectRegex.findAll(profilesBlock).mapNotNull { match ->
             val obj = match.value
             val id = extractJsonStringField(obj, "id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -285,7 +285,7 @@ internal object DropboxCloudManager {
         val results = mutableListOf<DropboxRemoteGlbEntry>()
         val seenPaths = HashSet<String>()
         // Match metadata blocks containing `.glb` names and paths.
-        val blockRegex = Regex("""\{[^{}]*"path_display"\s*:\s*"(?:\\.|[^"\\])*\.glb"[^{}]*}""", RegexOption.IGNORE_CASE)
+        val blockRegex = Regex("""\{[^{}]*"path_display"\s*:\s*"(?:\\.|[^"\\])*\.glb"[^{}]*\}""", RegexOption.IGNORE_CASE)
         for (match in blockRegex.findAll(responseJson)) {
             val block = match.value
             val pathDisplay = extractJsonStringField(block, "path_display") ?: continue

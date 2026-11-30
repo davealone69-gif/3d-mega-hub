@@ -356,7 +356,7 @@ internal fun DropboxMultiAccountCard(
                         if (!active.hasDirectToken) {
                             showAccountConfig = true
                             cloudStatus = "Paste an access token for ${active.label} to list its .glb files in-app, or tap \"Choose Dropbox / App\"."
-                            return@Button
+                            return@OutlinedButton
                         }
                         cloudBusy = true
                         cloudStatus = "Listing .glb files in ${active.label}…"
