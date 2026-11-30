@@ -94,6 +94,7 @@ import com.davemega.hub.export.PhotoBoothAspectPreset
 import com.davemega.hub.export.PhotoBoothBackdrop
 import com.davemega.hub.export.PhotoBoothComposer
 import com.davemega.hub.export.TurntableSweepPreset
+import com.davemega.hub.avatarforge.HeadLikenessProcessor
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
