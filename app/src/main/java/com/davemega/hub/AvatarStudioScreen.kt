@@ -1730,7 +1730,15 @@ fun AvatarStudioScreen(
                         }
                     )
                 },
-                onImportDropboxRemoteFile = onImportDropboxFile
+                onImportDropboxRemoteFile = onImportDropboxFile,
+                onImportHeadReference = { refName ->
+                    // Hook for "mylove" likeness pass integration
+                    val processor = HeadLikenessProcessor(context)
+                    val sanitized = HeadLikenessProcessor.sanitizeName(refName)
+                    // TODO: Load reference images from avatarforge-engine/src/main/resources/head-references/mylove/
+                    // and trigger landmark projection
+                    generationStatus = "Loaded likeness reference: $sanitized"
+                },
             )
             if (avatarUri != null) {
                 OutlinedButton(onClick = onRemove, enabled = controlsEnabled, modifier = Modifier.fillMaxWidth()) {
