@@ -1,5 +1,6 @@
 package com.davemega.hub
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -82,6 +83,7 @@ import com.davemega.hub.avatarforge.animation.AnimationPlaybackState
 import com.davemega.hub.avatarforge.animation.ExpressionPreset
 import com.davemega.hub.avatarforge.animation.ExpressionPresets
 import com.davemega.hub.avatarforge.animation.JointMask
+import com.davemega.hub.avatarforge.animation.SpeechEmotion
 import com.davemega.hub.export.AvatarMp4Exporter
 import java.io.File
 import java.text.SimpleDateFormat
@@ -115,7 +117,8 @@ fun AvatarStudioScreen(
     onGenerated: (Uri, String) -> Unit,
     isImporting: Boolean = false,
     importStatus: String = "",
-    onNavigateHub: (String) -> Unit = {}
+    onNavigateHub: (String) -> Unit = {},
+    speechController: AvatarSpeechController? = null
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -224,6 +227,20 @@ fun AvatarStudioScreen(
     var faceChannels by remember(avatarUri) { mutableStateOf<List<String>>(emptyList()) }
     var selectedExpressionPreset by remember(avatarUri) { mutableStateOf(ExpressionPresets.NEUTRAL) }
     var autoBlinkEnabled by remember(avatarUri) { mutableStateOf(true) }
+    var studioVoiceLine by remember {
+        mutableStateOf("Hello there! Think how smooth fifty-two GPU face channels look up close.")
+    }
+    val studioMicPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && speechController != null) {
+            avatarView?.focusCamera(true)
+            speechController.startListening { spoken ->
+                studioVoiceLine = spoken
+                speechController.speak(spoken)
+            }
+        }
+    }
     var avatarClip by remember(avatarUri) { mutableStateOf(AvatarForgeSurfaceView.NO_ANIMATION) }
     var overlayClip by remember(avatarUri) { mutableStateOf(AvatarForgeSurfaceView.NO_ANIMATION) }
     var selectedAnimCategory by remember(avatarUri) { mutableStateOf<AnimationCategory?>(null) }
@@ -624,6 +641,7 @@ fun AvatarStudioScreen(
                         onDispose {
                             viewportActive.set(false)
                             telemetryLines = emptyList()
+                            speechController?.unbindSurfaceView(avatarView)
                             avatarView = null
                         }
                     }
@@ -682,11 +700,13 @@ fun AvatarStudioScreen(
                                 view.setFlatShading(flatShading)
                                 view.setAutoTurntable(autoTurntable)
                                 view.setLiveMicroLife(liveMicroLife)
+                                speechController?.bindSurfaceView(view)
                                 avatarView = view
                             }
                         },
                         update = { view ->
                             view.viewportDragMode = viewportDragMode
+                            speechController?.bindSurfaceView(view)
                             avatarView = view
                         },
                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
@@ -1064,6 +1084,91 @@ fun AvatarStudioScreen(
                             CreatorChip(preset.label, selectedExpressionPreset.name == preset.name) {
                                 selectedExpressionPreset = preset
                                 avatarView?.setExpressionPreset(preset)
+                            }
+                        }
+                    }
+                    if (speechController != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (speechController.isSpeaking) {
+                                "LIVE VOICE & LIP-SYNC · VISEME ${speechController.activeViseme.name}"
+                            } else {
+                                "LIVE VOICE & LIP-SYNC (TTS + MIC)"
+                            },
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SpeechEmotion.entries.take(5).forEach { mood ->
+                                CreatorChip(mood.label, speechController.emotion == mood) {
+                                    speechController.emotion = mood
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = studioVoiceLine,
+                            onValueChange = { studioVoiceLine = it },
+                            label = { Text("Line for avatar to speak") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2,
+                            maxLines = 3
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CreatorChip("Greeting", false) {
+                                studioVoiceLine = "Hello there! Think how smooth fifty-two GPU face channels look up close."
+                                avatarView?.focusCamera(true)
+                                speechController.speak(studioVoiceLine)
+                            }
+                            CreatorChip("Surprise", false) {
+                                studioVoiceLine = "Wow, she chose the neon studio lights right now!"
+                                avatarView?.focusCamera(true)
+                                speechController.speak(studioVoiceLine, SpeechEmotion.SURPRISED)
+                            }
+                            CreatorChip("Question", false) {
+                                studioVoiceLine = "How would you like to customize my outfit or hair next?"
+                                avatarView?.focusCamera(true)
+                                speechController.speak(studioVoiceLine, SpeechEmotion.INQUISITIVE)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = {
+                                    if (speechController.isSpeaking) {
+                                        speechController.stopSpeaking()
+                                    } else {
+                                        avatarView?.focusCamera(true)
+                                        speechController.speak(studioVoiceLine)
+                                    }
+                                },
+                                enabled = studioVoiceLine.isNotBlank() || speechController.isSpeaking,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (speechController.isSpeaking) "Stop Speaking" else "Speak Line")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (speechController.isListening) {
+                                        speechController.stopListening()
+                                    } else if (speechController.hasRecordAudioPermission()) {
+                                        avatarView?.focusCamera(true)
+                                        speechController.startListening { spoken ->
+                                            studioVoiceLine = spoken
+                                            speechController.speak(spoken)
+                                        }
+                                    } else {
+                                        studioMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (speechController.isListening) "Listening…" else "Mic Echo")
                             }
                         }
                     }

@@ -1,18 +1,19 @@
 package com.davemega.hub
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.speech.tts.TextToSpeech
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -160,45 +161,31 @@ private fun MegaHubApp(
     var avatarName by remember { mutableStateOf(prefs.getString("avatar_name", "Built-in sample model") ?: "Built-in sample model") }
     var avatarImporting by remember { mutableStateOf(false) }
     var avatarImportStatus by remember { mutableStateOf("Imported GLB files are copied into app-private storage and validated before use.") }
-    var voiceText by remember { mutableStateOf("Hello. Your 3D Mega Hub voice output is ready.") }
-    var voiceStatus by remember { mutableStateOf("Android text-to-speech is available on this device.") }
-    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
-    var ttsReady by remember { mutableStateOf(false) }
-    var speech by remember {
-        mutableStateOf(SpeechSettings.decode(prefs.getString("speech_settings", null)))
+    var voiceText by remember {
+        mutableStateOf("Hello there! Think how smooth fifty-two GPU face channels feel when we talk face to face.")
     }
-    var availableVoices by remember { mutableStateOf(listOf<String>()) }
-    var defaultVoice by remember { mutableStateOf<String?>(null) }
+    var showAiAvatarStage by remember { mutableStateOf(prefs.getBoolean("show_ai_avatar_stage", true)) }
+    var autoSpeakAiReplies by remember { mutableStateOf(prefs.getBoolean("auto_speak_ai_replies", true)) }
 
-    fun applySpeech(engine: TextToSpeech?, settings: SpeechSettings) {
-        val clean = settings.normalized()
-        engine?.setSpeechRate(clean.rate)
-        engine?.setPitch(clean.pitch)
-        val voices = engine?.voices?.map { it.name }.orEmpty().sorted()
-        availableVoices = voices
-        if (defaultVoice == null) defaultVoice = engine?.voice?.name?.takeIf { it in voices }
-        val resolved = SpeechVoices.resolve(voices, clean.voiceName)
-            ?: defaultVoice?.takeIf { it in voices }
-        if (resolved != null) {
-            engine?.voices?.firstOrNull { it.name == resolved }?.let { engine.voice = it }
-        }
+    val speechController = remember(context) {
+        AvatarSpeechController(
+            context = context,
+            initialSettings = SpeechSettings.decode(prefs.getString("speech_settings", null)),
+            onPersistSettings = { saved ->
+                prefs.edit().putString("speech_settings", SpeechSettings.encode(saved)).apply()
+            }
+        )
     }
+    val speech = speechController.settings
+    val availableVoices = speechController.availableVoices
+    val voiceStatus = speechController.voiceStatus
 
     fun updateSpeech(updated: SpeechSettings) {
-        speech = updated.normalized()
-        applySpeech(tts, speech)
-        prefs.edit().putString("speech_settings", SpeechSettings.encode(speech)).apply()
+        speechController.updateSettings(updated)
     }
 
-    DisposableEffect(context) {
-        val engine = TextToSpeech(context) { result ->
-            ttsReady = result == TextToSpeech.SUCCESS
-            voiceStatus = if (ttsReady) "Speech engine ready" else "Speech engine failed to initialise"
-            if (ttsReady) applySpeech(tts, speech)
-        }
-        tts = engine
-        applySpeech(engine, speech)
-        onDispose { engine.stop(); engine.shutdown(); tts = null }
+    DisposableEffect(speechController) {
+        onDispose { speechController.shutdown() }
     }
 
     fun importAvatar(uri: Uri) {
@@ -388,9 +375,9 @@ private fun MegaHubApp(
         }
     }
 
-    fun sendPrompt() {
+    fun sendPrompt(overrideQuestion: String? = null) {
         if (busy) return
-        val question = prompt.trim()
+        val question = (overrideQuestion ?: prompt).trim()
         if (question.isEmpty()) return
         if (question.length > 32_768) {
             connection = "Message is too long. Keep it under 32,768 characters."
@@ -411,9 +398,10 @@ private fun MegaHubApp(
         endpoint = baseUrl
         model = modelName
         prefs.edit().putString("ollama_url", baseUrl).putString("ollama_model", modelName).apply()
+        val updatedHistory = history + ChatTurn(true, question)
         chat = chat + ChatLine(true, question)
-        history = history + ChatTurn(true, question)
-        prompt = ""
+        history = updatedHistory
+        if (overrideQuestion == null) prompt = ""
         busy = true
         pendingReply = true
         thread(name = "MegaHubOllamaChat") {
@@ -421,7 +409,7 @@ private fun MegaHubApp(
                 val payload = JSONObject()
                     .put("model", modelName)
                     .put("stream", false)
-                    .put("messages", ChatTranscript.messages(history))
+                    .put("messages", ChatTranscript.messages(updatedHistory))
                 val conn = (URL("$baseUrl/api/chat").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8_000
                     readTimeout = 120_000
@@ -448,11 +436,49 @@ private fun MegaHubApp(
             }
             (context as? ComponentActivity)?.runOnUiThread {
                 chat = chat + ChatLine(false, outcome.second)
-                if (outcome.first) history = history + ChatTurn(false, outcome.second)
+                if (outcome.first) {
+                    history = history + ChatTurn(false, outcome.second)
+                    if (autoSpeakAiReplies) {
+                        speechController.speak(outcome.second)
+                    }
+                }
                 pendingReply = false
                 busy = false
             }
         }
+    }
+
+    val aiMicPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            speechController.startListening { spoken ->
+                prompt = spoken
+                sendPrompt(spoken)
+            }
+        } else {
+            Toast.makeText(context, "Microphone permission is required for voice chat", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val voiceMicPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            speechController.startListening { spoken ->
+                voiceText = spoken
+                speechController.speak(spoken)
+            }
+        } else {
+            Toast.makeText(context, "Microphone permission is required for Mic Echo", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val onAvatarGeneratedShared: (Uri, String) -> Unit = { uri, name ->
+        avatarUri = uri
+        avatarName = name
+        prefs.edit().putString("avatar_uri", uri.toString())
+            .putString("avatar_name", name).apply()
     }
 
     val configuration = LocalConfiguration.current
@@ -485,15 +511,11 @@ private fun MegaHubApp(
                     avatarName = "Built-in sample model"
                     prefs.edit().remove("avatar_uri").remove("avatar_name").apply()
                 },
-                onGenerated = { uri, name ->
-                    avatarUri = uri
-                    avatarName = name
-                    prefs.edit().putString("avatar_uri", uri.toString())
-                        .putString("avatar_name", name).apply()
-                },
+                onGenerated = onAvatarGeneratedShared,
                 isImporting = avatarImporting,
                 importStatus = avatarImportStatus,
-                onNavigateHub = ::openHubDestination
+                onNavigateHub = ::openHubDestination,
+                speechController = speechController
             )
         }
         return
@@ -531,9 +553,9 @@ private fun MegaHubApp(
                 HubPage.HOME -> {
                     Text("Your creative workspace", style = MaterialTheme.typography.headlineSmall)
                     Text("A single hub for 3D assets, local AI and voice. Each integration reports its real connection state.")
-                    HubCard("3D / Avatar", avatarName, "Import a GLB or generate an avatar on-device.") { page = HubPage.AVATAR }
-                    HubCard("Local AI", connection, "Endpoint: $endpoint · Model: $model") { page = HubPage.AI }
-                    HubCard("Voice", voiceStatus, "Android speech output") { page = HubPage.VOICE }
+                    HubCard("3D / Avatar", avatarName, "Import a GLB or generate a 52-channel talking avatar on-device.") { page = HubPage.AVATAR }
+                    HubCard("Local AI + Companion", connection, "Endpoint: $endpoint · Model: $model · Spoken 3D avatar loop") { page = HubPage.AI }
+                    HubCard("Voice & Lip-Sync", voiceStatus, "Android TTS + 52 ARKit GPU viseme sync + live mic") { page = HubPage.VOICE }
                     HubCard("Device", "${Build.MANUFACTURER} ${Build.MODEL}", "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}") { page = HubPage.SETTINGS }
                 }
                 HubPage.AVATAR -> {
@@ -551,22 +573,56 @@ private fun MegaHubApp(
                             avatarName = "Built-in sample model"
                             prefs.edit().remove("avatar_uri").remove("avatar_name").apply()
                         },
-                        onGenerated = { uri, name ->
-                            avatarUri = uri
-                            avatarName = name
-                            prefs.edit().putString("avatar_uri", uri.toString())
-                                .putString("avatar_name", name).apply()
-                        },
+                        onGenerated = onAvatarGeneratedShared,
                         isImporting = avatarImporting,
                         importStatus = avatarImportStatus,
-                        onNavigateHub = ::openHubDestination
+                        onNavigateHub = ::openHubDestination,
+                        speechController = speechController
                     )
                 }
                 HubPage.AI -> {
-                    Text("Local AI assistant", style = MaterialTheme.typography.headlineSmall)
+                    Text("Local AI & talking companion", style = MaterialTheme.typography.headlineSmall)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = showAiAvatarStage,
+                            onClick = {
+                                showAiAvatarStage = !showAiAvatarStage
+                                prefs.edit().putBoolean("show_ai_avatar_stage", showAiAvatarStage).apply()
+                            },
+                            label = { Text(if (showAiAvatarStage) "3D Stage: ON" else "3D Stage: OFF") }
+                        )
+                        FilterChip(
+                            selected = autoSpeakAiReplies,
+                            onClick = {
+                                autoSpeakAiReplies = !autoSpeakAiReplies
+                                prefs.edit().putBoolean("auto_speak_ai_replies", autoSpeakAiReplies).apply()
+                            },
+                            label = { Text(if (autoSpeakAiReplies) "Auto-Speak: ON" else "Auto-Speak: OFF") }
+                        )
+                        if (speechController.isSpeaking) {
+                            OutlinedButton(onClick = { speechController.stopSpeaking() }) {
+                                Text("Stop Voice")
+                            }
+                        }
+                    }
+                    if (showAiAvatarStage) {
+                        TalkingAvatarStage(
+                            avatarUri = avatarUri,
+                            avatarName = avatarName,
+                            speechController = speechController,
+                            onAvatarGenerated = onAvatarGeneratedShared,
+                            onOpenStudio = { page = HubPage.AVATAR },
+                            viewportHeight = 250.dp,
+                            showEmotionSelector = true
+                        )
+                    }
                     OutlinedTextField(endpoint, { endpoint = it }, label = { Text("Ollama URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(model, { model = it }, label = { Text("Model name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = { checkOllama() }, enabled = !busy) { Text("Test connection") }
                         Text(connection, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     }
@@ -574,6 +630,13 @@ private fun MegaHubApp(
                         Text("Chat", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         OutlinedButton(
                             onClick = {
+                                speechController.speak("Hey! My fifty-two ARKit face channels are ready whenever your local Ollama model replies!")
+                            },
+                            enabled = !busy
+                        ) { Text("Demo Greeting") }
+                        OutlinedButton(
+                            onClick = {
+                                speechController.stopSpeaking()
                                 chat = emptyList()
                                 history = emptyList()
                                 pendingReply = false
@@ -584,8 +647,23 @@ private fun MegaHubApp(
                     }
                     chat.forEach { line ->
                         Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text(if (line.fromUser) "YOU" else "ASSISTANT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        if (line.fromUser) "YOU" else "ASSISTANT",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (!line.fromUser) {
+                                        TextButton(onClick = { speechController.speak(line.text) }) {
+                                            Text("Speak on Avatar")
+                                        }
+                                    }
+                                }
                                 Text(line.text)
                             }
                         }
@@ -603,14 +681,110 @@ private fun MegaHubApp(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(prompt, { prompt = it }, label = { Text("Message your local model") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                    Button(onClick = { sendPrompt() }, enabled = !busy && prompt.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Working…" else "Send to Ollama") }
-                    Text("This sends requests directly to the configured Ollama /api/chat endpoint. It does not use a cloud AI service.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(prompt, { prompt = it }, label = { Text("Message or speak to your local model") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { sendPrompt() },
+                            enabled = !busy && prompt.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (busy) "Working…" else "Send to Ollama")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (speechController.isListening) {
+                                    speechController.stopListening()
+                                } else if (speechController.hasRecordAudioPermission()) {
+                                    speechController.startListening { spoken ->
+                                        prompt = spoken
+                                        sendPrompt(spoken)
+                                    }
+                                } else {
+                                    aiMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            enabled = !busy
+                        ) {
+                            Text(if (speechController.isListening) "Listening…" else "🎙 Talk")
+                        }
+                    }
+                    Text(
+                        "${speechController.micStatus} · Sends directly to your configured Ollama /api/chat endpoint and speaks replies through the 3D avatar.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 HubPage.VOICE -> {
-                    Text("Voice output", style = MaterialTheme.typography.headlineSmall)
-                    Text(voiceStatus)
+                    Text("Voice & 3D viseme lip-sync", style = MaterialTheme.typography.headlineSmall)
+                    Text(voiceStatus, style = MaterialTheme.typography.bodyMedium)
+                    TalkingAvatarStage(
+                        avatarUri = avatarUri,
+                        avatarName = avatarName,
+                        speechController = speechController,
+                        onAvatarGenerated = onAvatarGeneratedShared,
+                        onOpenStudio = { page = HubPage.AVATAR },
+                        viewportHeight = 290.dp,
+                        showEmotionSelector = true
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AssistChip(
+                            onClick = {
+                                voiceText = "Hello there! Think how smooth fifty-two GPU face channels feel when we talk face to face."
+                                speechController.speak(voiceText)
+                            },
+                            label = { Text("Sample: Greeting") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                voiceText = "Wow, she chose the bright neon studio lighting right now!"
+                                speechController.speak(voiceText)
+                            },
+                            label = { Text("Sample: Surprise") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                voiceText = "Sorry to interrupt — how can your local AI companion help you today?"
+                                speechController.speak(voiceText)
+                            },
+                            label = { Text("Sample: Question") }
+                        )
+                    }
                     OutlinedTextField(voiceText, { voiceText = it }, label = { Text("Text to speak") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                if (speechController.isSpeaking) {
+                                    speechController.stopSpeaking()
+                                } else {
+                                    speechController.speak(voiceText)
+                                }
+                            },
+                            enabled = voiceText.isNotBlank() || speechController.isSpeaking,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (speechController.isSpeaking) "Stop Speaking" else "Speak on 3D Avatar")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (speechController.isListening) {
+                                    speechController.stopListening()
+                                } else if (speechController.hasRecordAudioPermission()) {
+                                    speechController.startListening { spoken ->
+                                        voiceText = spoken
+                                        speechController.speak(spoken)
+                                    }
+                                } else {
+                                    voiceMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        ) {
+                            Text(if (speechController.isListening) "Listening…" else "🎙 Mic Echo")
+                        }
+                    }
                     HubCard(
                         "Voice settings",
                         speech.describe(),
@@ -641,15 +815,15 @@ private fun MegaHubApp(
                             modifier = Modifier.weight(1f)
                         ) { Text("Reset") }
                         OutlinedButton(
-                            onClick = { tts?.stop() },
+                            onClick = { speechController.stopSpeaking() },
                             modifier = Modifier.weight(1f)
                         ) { Text("Stop speech") }
                     }
-                    Button(onClick = {
-                        if (ttsReady) tts?.speak(voiceText, TextToSpeech.QUEUE_FLUSH, null, "mega-hub-voice")
-                        else Toast.makeText(context, "Speech engine is not ready", Toast.LENGTH_SHORT).show()
-                    }, enabled = ttsReady, modifier = Modifier.fillMaxWidth()) { Text("Speak") }
-                    Text("Speech uses the Android voices installed on this phone. Viseme extraction and avatar lip-sync are not connected yet.")
+                    Text(
+                        "Connected live: Android TTS + UtteranceProgressListener.onRangeStart word resync -> 52-channel ARKit GPU FaceRig visemes, conversational brows, and blinks.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 HubPage.SETTINGS -> {
                     Text("System & settings", style = MaterialTheme.typography.headlineSmall)

@@ -21,10 +21,14 @@ import com.davemega.hub.avatarforge.animation.AnimationEvent
 import com.davemega.hub.avatarforge.animation.AnimationEventTracker
 import com.davemega.hub.avatarforge.animation.AnimationLibrary
 import com.davemega.hub.avatarforge.animation.AnimationPlaybackState
-import com.davemega.hub.avatarforge.animation.BlinkController
 import com.davemega.hub.avatarforge.animation.ExpressionPreset
 import com.davemega.hub.avatarforge.animation.ExpressionPresets
+import com.davemega.hub.avatarforge.animation.FaceAnimator
+import com.davemega.hub.avatarforge.animation.FaceChannels
 import com.davemega.hub.avatarforge.animation.JointMask
+import com.davemega.hub.avatarforge.animation.LipSyncTimeline
+import com.davemega.hub.avatarforge.animation.SpeechEmotion
+import com.davemega.hub.avatarforge.animation.Viseme
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -118,13 +122,15 @@ class AvatarForgeSurfaceView(
     private var customFaceWeights: Map<String, Float>? = null
     private var faceWeightsDirty = false
     private var autoBlink = true
-    private val blinkController = BlinkController(seed = 1337L)
+    @Volatile private var animatorChannelSignature: List<String> = FaceChannels.ARKIT
+    @Volatile private var faceAnimator = FaceAnimator(FaceChannels.ARKIT, seed = 1337L)
     private val eventTracker = AnimationEventTracker()
     @Volatile private var animationListener: ((List<AnimationClip>) -> Unit)? = null
     @Volatile private var animationLibraryListener: ((AnimationLibrary) -> Unit)? = null
     @Volatile private var playbackStateListener: ((AnimationPlaybackState) -> Unit)? = null
     @Volatile private var animationEventsListener: ((List<AnimationEvent>) -> Unit)? = null
     @Volatile private var faceChannelsListener: ((List<String>) -> Unit)? = null
+    @Volatile private var lipSyncStateListener: ((speaking: Boolean, viseme: Viseme, progress: Float) -> Unit)? = null
 
     /** The animations of the loaded model; empty until the renderer has started, or if it has none. */
     @Volatile
@@ -259,18 +265,29 @@ class AvatarForgeSurfaceView(
 
     /** Applies a GPU 54-kernel [ExpressionPreset]; [ExpressionPresets.NEUTRAL] or null restores micro-life. */
     fun setExpressionPreset(preset: ExpressionPreset?) {
+        val clean = preset?.takeUnless { it.weights.isEmpty() }
         synchronized(animationLock) {
-            activeExpressionPreset = preset?.takeUnless { it.weights.isEmpty() }
+            activeExpressionPreset = clean
             customFaceWeights = null
+            faceAnimator.clearChannels()
+            faceAnimator.setExpression(clean, if (clean != null) 1f else 0f)
             faceWeightsDirty = true
         }
     }
 
     /** Applies explicit ARKit channel weights on the GPU FaceRig; null restores micro-life. */
     fun setCustomFaceWeights(weights: Map<String, Float>?) {
+        val clean = weights?.takeIf { it.isNotEmpty() }
         synchronized(animationLock) {
-            customFaceWeights = weights?.takeIf { it.isNotEmpty() }
-            if (customFaceWeights == null) activeExpressionPreset = null
+            customFaceWeights = clean
+            if (clean == null) {
+                activeExpressionPreset = null
+                faceAnimator.setExpression(null, 0f)
+                faceAnimator.clearChannels()
+            } else {
+                faceAnimator.setExpression(null, 0f)
+                faceAnimator.setChannels(clean)
+            }
             faceWeightsDirty = true
         }
     }
@@ -278,7 +295,70 @@ class AvatarForgeSurfaceView(
     fun setAutoBlink(enabled: Boolean) {
         synchronized(animationLock) {
             autoBlink = enabled
+            faceAnimator.setBlinking(enabled)
             faceWeightsDirty = true
+        }
+    }
+
+    fun triggerBlink() {
+        faceAnimator.triggerBlink()
+    }
+
+    /**
+     * Drives real-time 52-channel ARKit viseme lip-sync, conversational upper-face prosody, and
+     * automatic blinking on the GPU FaceRig for [text]. Pair with [syncLipSyncToChar] from
+     * Android `UtteranceProgressListener.onRangeStart` to keep words locked to TTS audio.
+     */
+    fun speakWithLipSync(
+        text: String,
+        charsPerSecond: Float = LipSyncTimeline.DEFAULT_CHARS_PER_SECOND,
+        emotion: SpeechEmotion = SpeechEmotion.AUTO
+    ): LipSyncTimeline {
+        val timeline = faceAnimator.speakText(text, charsPerSecond, emotion)
+        synchronized(animationLock) {
+            faceWeightsDirty = true
+        }
+        return timeline
+    }
+
+    fun speakTimeline(timeline: LipSyncTimeline, emotion: SpeechEmotion = SpeechEmotion.AUTO) {
+        faceAnimator.speak(timeline, emotion)
+        synchronized(animationLock) {
+            faceWeightsDirty = true
+        }
+    }
+
+    /** Resynchronizes the active lip-sync clock to the spoken word offset reported by TTS. */
+    fun syncLipSyncToChar(charIndex: Int) {
+        faceAnimator.syncSpeechToChar(charIndex)
+    }
+
+    /** Feeds optional normalized `[0..1]` audio amplitude into the active viseme openness gain. */
+    fun setSpeechAmplitude(level01: Float?) {
+        faceAnimator.setSpeechAmplitude(level01)
+    }
+
+    /** Stops active lip-sync; residual mouth weights ease smoothly back to rest over ~150 ms. */
+    fun stopLipSync() {
+        faceAnimator.stopSpeech()
+        synchronized(animationLock) {
+            faceWeightsDirty = true
+        }
+    }
+
+    val isLipSyncActive: Boolean
+        get() = faceAnimator.speaking
+
+    val activeViseme: Viseme
+        get() = faceAnimator.activeViseme
+
+    val lipSyncProgress: Float
+        get() = faceAnimator.speechProgress
+
+    fun setLipSyncStateListener(listener: ((speaking: Boolean, viseme: Viseme, progress: Float) -> Unit)?) {
+        lipSyncStateListener = listener
+        listener?.let { cb ->
+            mainHandler.post { cb(faceAnimator.speaking, faceAnimator.activeViseme, faceAnimator.speechProgress) }
         }
     }
 
@@ -725,6 +805,9 @@ class AvatarForgeSurfaceView(
                 var reportedFrame = false
                 var slowStartReported = false
                 var stallReported = false
+                var wasOverridingFace = false
+                var lastLipSyncNotifyNs = 0L
+                var wasSpeakingOnUi = false
                 val frameWaitStarted = System.nanoTime()
                 while (running.get() && surfaceReady) {
                     val width = surfaceWidth
@@ -805,10 +888,7 @@ class AvatarForgeSurfaceView(
                     var loop = true
                     var paused = false
                     var seekSeconds = Float.NaN
-                    var exprPresetNow: ExpressionPreset? = null
-                    var customWeightsNow: Map<String, Float>? = null
                     var applyFaceNow = false
-                    var blinkEnabledNow = true
                     synchronized(animationLock) {
                         startAnimation = animationRequestPending
                         animationIndex = requestedAnimation
@@ -823,10 +903,7 @@ class AvatarForgeSurfaceView(
                         loop = requestedLoop
                         paused = requestedPaused
                         seekSeconds = requestedSeekSeconds
-                        exprPresetNow = activeExpressionPreset
-                        customWeightsNow = customFaceWeights
                         applyFaceNow = faceWeightsDirty
-                        blinkEnabledNow = autoBlink
                         animationRequestPending = false
                         pendingCrossFade = null
                         pendingOverlay = null
@@ -872,18 +949,29 @@ class AvatarForgeSurfaceView(
                     val delta = ((now - lastFrame).toDouble() / 1_000_000_000.0).coerceIn(0.001, 0.1).toFloat()
                     lastFrame = now
                     val channelsNow = faceChannels
-                    val activeFaceMap = customWeightsNow ?: exprPresetNow?.weights
                     if (channelsNow.isNotEmpty()) {
-                        if (activeFaceMap != null) {
-                            val blinkVal = if (blinkEnabledNow) blinkController.advance(delta) else 0f
-                            val arr = FloatArray(channelsNow.size) { idx ->
-                                val ch = channelsNow[idx]
-                                val base = (activeFaceMap[ch] ?: 0f).coerceIn(0f, 1f)
-                                if (ch == "eyeBlinkLeft" || ch == "eyeBlinkRight") maxOf(base, blinkVal) else base
+                        val animator = faceAnimator
+                        if (animator.hasActiveOverride()) {
+                            wasOverridingFace = true
+                            val weights = animator.tick(delta)
+                            if (weights != null) {
+                                nativeSetFaceWeights(nativeHandle, weights)
                             }
-                            nativeSetFaceWeights(nativeHandle, arr)
-                        } else if (applyFaceNow) {
+                        } else if (wasOverridingFace || applyFaceNow) {
+                            wasOverridingFace = false
+                            animator.resetSentState()
                             nativeSetFaceWeights(nativeHandle, null)
+                        }
+                        val speakingNow = animator.speaking
+                        if (speakingNow && now - lastLipSyncNotifyNs >= 50_000_000L) {
+                            lastLipSyncNotifyNs = now
+                            wasSpeakingOnUi = true
+                            val visemeNow = animator.activeViseme
+                            val progNow = animator.speechProgress
+                            lipSyncStateListener?.let { cb -> mainHandler.post { cb(true, visemeNow, progNow) } }
+                        } else if (!speakingNow && wasSpeakingOnUi) {
+                            wasSpeakingOnUi = false
+                            lipSyncStateListener?.let { cb -> mainHandler.post { cb(false, Viseme.REST, 0f) } }
                         }
                     }
                     if (lightingPresetId != null) {
@@ -1624,6 +1712,21 @@ class AvatarForgeSurfaceView(
         }
         val library = AnimationLibrary(entries)
         val channels = nativeGetFaceChannels(handle)?.toList().orEmpty()
+        if (channels.isNotEmpty() && channels != animatorChannelSignature) {
+            synchronized(animationLock) {
+                val nextAnimator = FaceAnimator(channels, seed = 1337L)
+                nextAnimator.setBlinking(autoBlink)
+                if (customFaceWeights != null) {
+                    nextAnimator.setChannels(customFaceWeights)
+                } else if (activeExpressionPreset != null) {
+                    nextAnimator.setExpression(activeExpressionPreset, 1f)
+                }
+                animatorChannelSignature = channels
+                faceAnimator = nextAnimator
+            }
+        } else if (channels.isNotEmpty()) {
+            faceAnimator.resetSentState()
+        }
         animationClips = clips
         animationLibrary = library
         faceChannels = channels

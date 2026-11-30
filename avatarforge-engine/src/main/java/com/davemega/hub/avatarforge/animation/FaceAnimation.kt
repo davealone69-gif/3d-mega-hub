@@ -2,6 +2,7 @@ package com.davemega.hub.avatarforge.animation
 
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sin
 import kotlin.random.Random
 
 /**
@@ -120,6 +121,11 @@ class BlinkController(
 
     private fun interval(): Float = minInterval + (maxInterval - minInterval) * random.nextFloat()
 
+    /** Starts an immediate natural eye blink if the eyes are currently open. */
+    fun triggerBlink() {
+        if (intoBlink < 0f) intoBlink = 0f
+    }
+
     /** Moves the clock on and returns how closed the eyes are, 0..1. */
     fun advance(deltaSeconds: Float): Float {
         var dt = if (deltaSeconds.isFinite() && deltaSeconds > 0f) deltaSeconds.coerceAtMost(1f) else 0f
@@ -180,12 +186,18 @@ enum class Viseme(val weights: Map<String, Float>) {
     MBP(mapOf("mouthPressLeft" to 0.55f, "mouthPressRight" to 0.55f, "mouthRollLower" to 0.2f, "mouthRollUpper" to 0.2f)),
     /** f, v: the lower lip under the upper teeth. */
     FV(mapOf("jawOpen" to 0.1f, "mouthRollLower" to 0.6f, "mouthUpperUpLeft" to 0.25f, "mouthUpperUpRight" to 0.25f)),
-    /** l, t, d, n, th: the tongue at the teeth, the mouth a little open. */
+    /** l, t, d, n: the tongue behind the teeth, the mouth a little open. */
     TD(mapOf("jawOpen" to 0.26f, "mouthLowerDownLeft" to 0.22f, "mouthLowerDownRight" to 0.22f)),
-    /** s, z, sh, ch, j: teeth nearly together, lips apart. */
+    /** th ("the", "think"): dental fricative with visible tongue tip between teeth. */
+    TH(mapOf("jawOpen" to 0.20f, "tongueOut" to 0.38f, "mouthLowerDownLeft" to 0.18f, "mouthLowerDownRight" to 0.18f)),
+    /** s, z: teeth nearly together, lips apart. */
     SZ(mapOf("jawOpen" to 0.1f, "mouthStretchLeft" to 0.35f, "mouthStretchRight" to 0.35f, "mouthUpperUpLeft" to 0.15f, "mouthUpperUpRight" to 0.15f)),
+    /** sh, ch, j: rounded postalveolar fricative/affricate. */
+    SH(mapOf("jawOpen" to 0.15f, "mouthFunnel" to 0.42f, "mouthPucker" to 0.24f, "mouthUpperUpLeft" to 0.12f, "mouthUpperUpRight" to 0.12f)),
     /** k, g, h, r and the rest: made in the throat, the mouth just open. */
     KG(mapOf("jawOpen" to 0.3f, "mouthStretchLeft" to 0.1f, "mouthStretchRight" to 0.1f));
+
+    fun isVowelLike(): Boolean = this == AA || this == EE || this == OH || this == OO
 
     companion object {
         /** The shape of one letter; null for anything that is not spoken (space, punctuation). */
@@ -197,7 +209,8 @@ enum class Viseme(val weights: Map<String, Float>) {
             'm', 'b', 'p' -> MBP
             'f', 'v' -> FV
             'l', 't', 'd', 'n' -> TD
-            's', 'z', 'c', 'j', 'x' -> SZ
+            's', 'z', 'c', 'x' -> SZ
+            'j' -> SH
             'k', 'g', 'h', 'r', 'q' -> KG
             else -> if (letter.isLetter()) KG else null
         }
@@ -205,12 +218,67 @@ enum class Viseme(val weights: Map<String, Float>) {
 }
 
 /**
- * The mouth shapes of a text over time, worked out from its letters.
+ * Automatic or user-selected emotional tone for spoken utterances.
+ * Drives non-mouth ARKit channels (brows, cheeks, squint) while [Viseme] owns the jaw and lips.
+ */
+enum class SpeechEmotion(val label: String) {
+    AUTO("Auto Mood"),
+    WARM("Warm Smile"),
+    JOYFUL("Happy"),
+    INQUISITIVE("Curious"),
+    SURPRISED("Surprised"),
+    SERIOUS("Serious"),
+    EMPATHETIC("Empathetic"),
+    PLAYFUL("Playful Wink"),
+    NEUTRAL("Neutral");
+
+    data class Resolved(val preset: ExpressionPreset, val strength: Float)
+
+    fun resolve(text: String): Resolved = when (this) {
+        WARM -> Resolved(ExpressionPresets.SMILE, 0.48f)
+        JOYFUL -> Resolved(ExpressionPresets.JOY, 0.55f)
+        INQUISITIVE -> Resolved(ExpressionPresets.SKEPTICAL, 0.42f)
+        SURPRISED -> Resolved(ExpressionPresets.SURPRISED, 0.45f)
+        SERIOUS -> Resolved(ExpressionPresets.ANGRY, 0.28f)
+        EMPATHETIC -> Resolved(ExpressionPresets.SAD, 0.38f)
+        PLAYFUL -> Resolved(ExpressionPresets.WINK, 0.45f)
+        NEUTRAL -> Resolved(ExpressionPresets.NEUTRAL, 0f)
+        AUTO -> detectFromText(text)
+    }
+
+    companion object {
+        private val JOY_WORDS = setOf(
+            "glad", "great", "awesome", "amazing", "love", "happy", "wonderful",
+            "welcome", "fantastic", "haha", "yay", "cheers", "brilliant", "nice"
+        )
+        private val SURPRISE_WORDS = setOf(
+            "wow", "whoa", "incredible", "unbelievable", "shocked", "omg", "seriously"
+        )
+        private val EMPATHY_WORDS = setOf(
+            "sorry", "unfortunately", "sad", "apologize", "afraid", "tough", "miss"
+        )
+
+        fun detectFromText(text: String): Resolved {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return Resolved(ExpressionPresets.NEUTRAL, 0f)
+            val words = trimmed.lowercase().split(Regex("[^a-z']+")).filter { it.isNotEmpty() }.toSet()
+            return when {
+                words.any { it in SURPRISE_WORDS } -> Resolved(ExpressionPresets.SURPRISED, 0.42f)
+                words.any { it in EMPATHY_WORDS } -> Resolved(ExpressionPresets.SAD, 0.36f)
+                words.any { it in JOY_WORDS } || trimmed.endsWith("!") -> Resolved(ExpressionPresets.SMILE, 0.48f)
+                trimmed.endsWith("?") -> Resolved(ExpressionPresets.SKEPTICAL, 0.36f)
+                else -> Resolved(ExpressionPresets.SMILE, 0.22f)
+            }
+        }
+    }
+}
+
+/**
+ * The mouth shapes of a text over time, worked out from English digraphs, diphthongs and letters.
  *
- * It is an estimate, not a recording: the speech engine gives no phonemes. Each letter gets a
- * shape and a share of time, vowels a little longer than consonants, with a pause at a space and
- * a longer one at punctuation. [timeOfChar] lets a caller pull the clock back in line whenever
- * the speech engine says which word it has reached.
+ * Each phoneme gets an ARKit [Viseme] shape and a natural vowel/consonant duration, with realistic
+ * pauses at spaces, commas and sentence boundaries. [timeOfChar] lets a caller lock the timeline
+ * directly to `UtteranceProgressListener.onRangeStart` word boundaries so long utterances never drift.
  */
 class LipSyncTimeline private constructor(
     val text: String,
@@ -236,6 +304,18 @@ class LipSyncTimeline private constructor(
         return best
     }
 
+    /** Dominant viseme active at [timeSeconds] for UI inspection/telemetry. */
+    fun visemeAt(timeSeconds: Float): Viseme {
+        if (keys.isEmpty() || !timeSeconds.isFinite() || timeSeconds < 0f || timeSeconds >= durationSeconds) {
+            return Viseme.REST
+        }
+        var active = Viseme.REST
+        for (k in keys) {
+            if (k.timeSeconds <= timeSeconds) active = k.viseme else break
+        }
+        return active
+    }
+
     /** The shape at [timeSeconds], blended between the letters either side of it, written into [into]. */
     fun weightsAt(timeSeconds: Float, into: MutableMap<String, Float>) {
         into.clear()
@@ -257,35 +337,108 @@ class LipSyncTimeline private constructor(
         /** About the rate of Android's speech engines at their normal speed. */
         const val DEFAULT_CHARS_PER_SECOND = 14f
 
+        private fun isBasicVowel(ch: Char): Boolean = ch.lowercaseChar() in "aeiouy"
+
+        private fun isSilentFinalE(text: String, index: Int): Boolean {
+            if (text[index].lowercaseChar() != 'e') return false
+            val nextIsBoundary = index + 1 >= text.length || !text[index + 1].isLetter()
+            if (!nextIsBoundary || index < 2) return false
+            val prev = text[index - 1]
+            val prev2 = text[index - 2]
+            if (!prev.isLetter() || isBasicVowel(prev)) return false
+            // Words like "the", "she", "he", "be", "me", "we" pronounce the final 'e'
+            var wordStart = index
+            while (wordStart > 0 && text[wordStart - 1].isLetter()) wordStart--
+            val wordLen = index - wordStart + 1
+            if (wordLen <= 3 && !isBasicVowel(prev2)) return false
+            return true
+        }
+
         fun fromText(text: String, charsPerSecond: Float = DEFAULT_CHARS_PER_SECOND): LipSyncTimeline {
             val rate = if (charsPerSecond.isFinite() && charsPerSecond > 1f) charsPerSecond else DEFAULT_CHARS_PER_SECOND
             val unit = 1f / rate
             val keys = ArrayList<Key>()
             var time = 0f
             var last: Viseme? = null
-            for ((index, c) in text.withIndex()) {
+
+            fun emit(v: Viseme, charIdx: Int, durationUnits: Float) {
+                if (v != last) keys += Key(time, v, charIdx)
+                time += unit * durationUnits
+                last = v
+            }
+
+            var i = 0
+            while (i < text.length) {
+                val c = text[i]
+                val low = c.lowercaseChar()
+                val nextLow = if (i + 1 < text.length) text[i + 1].lowercaseChar() else '\u0000'
+
+                // Markdown / formatting characters are silent without adding unnatural pauses
+                if (c == '*' || c == '`' || c == '#' || c == '_' || c == '~') {
+                    i++
+                    continue
+                }
+
+                // English digraphs & diphthongs
+                if (low == 't' && nextLow == 'h') {
+                    emit(Viseme.TH, i, 1.35f)
+                    i += 2
+                    continue
+                }
+                if ((low == 's' || low == 'c') && nextLow == 'h') {
+                    emit(Viseme.SH, i, 1.40f)
+                    i += 2
+                    continue
+                }
+                if (low == 'p' && nextLow == 'h') {
+                    emit(Viseme.FV, i, 1.35f)
+                    i += 2
+                    continue
+                }
+                if (low == 'o' && nextLow == 'o') {
+                    emit(Viseme.OO, i, 1.90f)
+                    i += 2
+                    continue
+                }
+                if (low == 'e' && (nextLow == 'e' || nextLow == 'a')) {
+                    emit(Viseme.EE, i, 1.85f)
+                    i += 2
+                    continue
+                }
+                if (low == 'o' && (nextLow == 'u' || nextLow == 'w')) {
+                    emit(Viseme.AA, i, 1.05f)
+                    emit(Viseme.OO, i + 1, 1.05f)
+                    i += 2
+                    continue
+                }
+                if (low == 'o' && (nextLow == 'i' || nextLow == 'y')) {
+                    emit(Viseme.OH, i, 1.05f)
+                    emit(Viseme.EE, i + 1, 1.05f)
+                    i += 2
+                    continue
+                }
+                if (isSilentFinalE(text, i)) {
+                    i++
+                    continue
+                }
+
                 val viseme = Viseme.ofLetter(c)
                 if (viseme != null) {
-                    /* A doubled shape ("ll", "ee") is one shape held, not two. */
-                    if (viseme != last) keys += Key(time, viseme, index)
-                    time += unit * (if (viseme == Viseme.AA || viseme == Viseme.EE || viseme == Viseme.OH || viseme == Viseme.OO) 1.25f else 0.85f)
-                    last = viseme
+                    emit(viseme, i, if (viseme.isVowelLike()) 1.25f else 0.85f)
                 } else if (c.isDigit()) {
-                    /* A digit is read as a word: open and spread, about three letters long. */
-                    keys += Key(time, Viseme.AA, index)
-                    keys += Key(time + unit * 1.5f, Viseme.EE, index)
-                    time += unit * 3f
-                    last = Viseme.EE
+                    emit(Viseme.AA, i, 1.5f)
+                    emit(Viseme.EE, i, 1.5f)
                 } else {
                     val pause = when (c) {
                         '.', '!', '?', ';', ':' -> 5f
                         ',', '\n', '(', ')', '-' -> 2.5f
                         else -> 0.6f
                     }
-                    if (last != Viseme.REST && keys.isNotEmpty()) keys += Key(time, Viseme.REST, index)
+                    if (last != Viseme.REST && keys.isNotEmpty()) keys += Key(time, Viseme.REST, i)
                     time += unit * pause
                     last = Viseme.REST
                 }
+                i++
             }
             if (keys.isNotEmpty() && keys.last().viseme != Viseme.REST) keys += Key(time, Viseme.REST, text.length)
             return LipSyncTimeline(text, keys, if (keys.isEmpty()) 0f else time + unit)
@@ -325,6 +478,9 @@ class FaceAnimator(channelNames: List<String>, seed: Long = 1L) {
     private var blinking = true
     private var timeline: LipSyncTimeline? = null
     private var speechTime = 0f
+    private var speechEmotion: SpeechEmotion = SpeechEmotion.NEUTRAL
+    private var speechMood: SpeechEmotion.Resolved = SpeechEmotion.Resolved(ExpressionPresets.NEUTRAL, 0f)
+    private var amplitudeGain = 1f
 
     val channelCount: Int get() = names.size
 
@@ -338,16 +494,53 @@ class FaceAnimator(channelNames: List<String>, seed: Long = 1L) {
         if (!weight.isFinite() || weight <= 0f) manual.remove(name) else manual[name] = weight.coerceIn(0f, 1f)
     }
 
+    /** Replaces the entire manual channel map at once (used by Studio per-channel sliders). */
+    @Synchronized fun setChannels(weights: Map<String, Float>?) {
+        manual.clear()
+        weights?.forEach { (name, w) ->
+            if (w.isFinite() && w > 0f) manual[name] = w.coerceIn(0f, 1f)
+        }
+    }
+
     @Synchronized fun clearChannels() = manual.clear()
 
     @Synchronized fun setBlinking(enabled: Boolean) {
         blinking = enabled
     }
 
-    /** Starts the mouth on [speech] from its beginning. */
-    @Synchronized fun speak(speech: LipSyncTimeline) {
+    @Synchronized fun triggerBlink() {
+        blink.triggerBlink()
+    }
+
+    /** Starts the mouth on [speech] from its beginning with optional conversational [emotion]. */
+    @Synchronized fun speak(speech: LipSyncTimeline, emotion: SpeechEmotion = SpeechEmotion.NEUTRAL) {
         timeline = speech
         speechTime = 0f
+        speechEmotion = emotion
+        speechMood = emotion.resolve(speech.text)
+    }
+
+    /** Convenience helper that builds a [LipSyncTimeline] and starts speaking with [emotion]. */
+    @Synchronized fun speakText(
+        text: String,
+        charsPerSecond: Float = LipSyncTimeline.DEFAULT_CHARS_PER_SECOND,
+        emotion: SpeechEmotion = SpeechEmotion.AUTO
+    ): LipSyncTimeline {
+        val built = LipSyncTimeline.fromText(text, charsPerSecond)
+        speak(built, emotion)
+        return built
+    }
+
+    /**
+     * Optional live audio amplitude envelope in `[0..1]`; pass `null` to return to deterministic
+     * text-viseme weights (`1.0x`).
+     */
+    @Synchronized fun setSpeechAmplitude(level01: Float?) {
+        amplitudeGain = if (level01 == null || !level01.isFinite()) {
+            1f
+        } else {
+            0.78f + 0.42f * level01.coerceIn(0f, 1f)
+        }
     }
 
     /** The speech engine has reached the character at [charIndex]: put the mouth there. */
@@ -362,10 +555,45 @@ class FaceAnimator(channelNames: List<String>, seed: Long = 1L) {
     @Synchronized fun stopSpeech() {
         timeline = null
         speechTime = 0f
+        speechMood = SpeechEmotion.Resolved(ExpressionPresets.NEUTRAL, 0f)
+        amplitudeGain = 1f
     }
 
     val speaking: Boolean
         @Synchronized get() = timeline != null
+
+    val activeViseme: Viseme
+        @Synchronized get() = timeline?.visemeAt(speechTime) ?: Viseme.REST
+
+    val speechProgress: Float
+        @Synchronized get() {
+            val running = timeline ?: return 0f
+            if (running.durationSeconds <= 1e-5f) return 0f
+            return (speechTime / running.durationSeconds).coerceIn(0f, 1f)
+        }
+
+    val currentSpeechEmotion: SpeechEmotion
+        @Synchronized get() = speechEmotion
+
+    /**
+     * True while speech, an expression preset, manual sliders, or residual eased motion are active.
+     * When false, the renderer can release `userFaceOverride` (`null` weights) so native C++
+     * procedural micro-life resumes cleanly after the mouth has eased shut.
+     */
+    @Synchronized fun hasActiveOverride(): Boolean {
+        if (timeline != null) return true
+        if (expression.weights.isNotEmpty() && intensity > 0.0005f) return true
+        if (manual.isNotEmpty()) return true
+        for (v in eased) {
+            if (abs(v) > 0.001f) return true
+        }
+        return false
+    }
+
+    @Synchronized fun resetSentState() {
+        everSent = false
+        java.util.Arrays.fill(sent, 0f)
+    }
 
     /** The weight last computed for [name]; 0 for a channel the model does not have. */
     @Synchronized fun weightOf(name: String): Float = indexOf[name]?.let { output[it] } ?: 0f
@@ -379,30 +607,60 @@ class FaceAnimator(channelNames: List<String>, seed: Long = 1L) {
         val dt = if (deltaSeconds.isFinite() && deltaSeconds > 0f) deltaSeconds.coerceAtMost(0.25f) else 0f
 
         var speech = 0f
+        var currentSpeechClock = 0f
         val running = timeline
         if (running != null) {
             speechTime += dt
             if (speechTime >= running.durationSeconds) {
                 timeline = null
                 speechTime = 0f
+                speechMood = SpeechEmotion.Resolved(ExpressionPresets.NEUTRAL, 0f)
+                amplitudeGain = 1f
                 speechWeights.clear()
             } else {
                 running.weightsAt(speechTime, speechWeights)
                 speech = 1f
+                currentSpeechClock = speechTime
             }
         } else {
             speechWeights.clear()
         }
 
         java.util.Arrays.fill(target, 0f)
-        for ((name, weight) in expression.weights) {
-            val i = indexOf[name] ?: continue
-            target[i] = weight * intensity * (if (mouth[i]) 1f - 0.75f * speech else 1f)
+
+        val hasExplicitExpr = expression.weights.isNotEmpty() && intensity > 0.0005f
+        if (hasExplicitExpr) {
+            for ((name, weight) in expression.weights) {
+                val i = indexOf[name] ?: continue
+                target[i] = weight * intensity * (if (mouth[i]) 1f - 0.75f * speech else 1f)
+            }
+        } else if (speech > 0f && speechMood.strength > 0f) {
+            for ((name, weight) in speechMood.preset.weights) {
+                val i = indexOf[name] ?: continue
+                target[i] = weight * speechMood.strength * (if (mouth[i]) 0.22f else 1f)
+            }
         }
+
+        var syllableOpenness = 0f
         for ((name, weight) in speechWeights) {
             val i = indexOf[name] ?: continue
-            target[i] = (target[i] + weight).coerceAtMost(1f)
+            val scaled = (weight * amplitudeGain).coerceIn(0f, 1f)
+            target[i] = (target[i] + scaled).coerceAtMost(1f)
+            if (name == "jawOpen" || name == "mouthFunnel") {
+                syllableOpenness = maxOf(syllableOpenness, scaled)
+            }
         }
+
+        // Conversational upper-face prosody: subtle brow cadence on open syllables during live speech
+        if (speech > 0f && speechEmotion != SpeechEmotion.NEUTRAL) {
+            val cadence = 0.5f + 0.5f * sin(currentSpeechClock * 3.2f)
+            val innerLift = 0.08f * syllableOpenness + 0.04f * cadence
+            val outerLift = 0.05f * syllableOpenness + 0.02f * cadence
+            indexOf["browInnerUp"]?.let { idx -> target[idx] = (target[idx] + innerLift).coerceAtMost(1f) }
+            indexOf["browOuterUpLeft"]?.let { idx -> target[idx] = (target[idx] + outerLift).coerceAtMost(1f) }
+            indexOf["browOuterUpRight"]?.let { idx -> target[idx] = (target[idx] + outerLift).coerceAtMost(1f) }
+        }
+
         for ((name, weight) in manual) {
             val i = indexOf[name] ?: continue
             target[i] = weight
