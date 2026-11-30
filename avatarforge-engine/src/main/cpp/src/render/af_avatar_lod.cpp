@@ -57,14 +57,13 @@ bool measureIndexRangeAreaM2(const af_vertex* vertices, size_t vertexCount,
     return true;
 }
 
-/* Mobile-first simplification targets: approximately 12% and 5% of source triangles for general
-   surface submeshes. Hair, lash, hair-card, and facial detail submeshes carry silhouettes made of
-   many narrow shapes rather than smooth sheets; a 5% cluster grid merges neighbouring strands into
-   thin spikes, so those regions keep higher fractions when simplified. */
-constexpr float kLodFractions[2] = {0.12f, 0.05f};
+/* Mobile-first simplification targets: approximately 20% and 8% of source triangles for general
+   surface submeshes (well within the [5%, 100%] screen-density policy band while keeping smooth
+   curved limbs). Hair, lash, hair-card, and facial detail submeshes carry silhouettes made of
+   many narrow shapes rather than smooth sheets, so those regions keep higher fractions. */
+constexpr float kLodFractions[2] = {0.20f, 0.08f};
 constexpr float kFibreLodFractions[2] = {0.55f, 0.28f};
 constexpr float kDetailLodFractions[2] = {0.75f, 0.50f};
-constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
 
 constexpr int32_t kRegionEyeL     = 1;
 constexpr int32_t kRegionEyeR     = 2;
@@ -101,34 +100,35 @@ struct EdgeHash {
     }
 };
 
-struct TriangleKey {
+struct EdgeIncidence {
+    int32_t firstFace = -1;
+    uint32_t count = 0;
+};
+
+struct UnorderedTriKey {
     uint32_t v[3];
-    bool operator==(const TriangleKey& other) const {
+    bool operator==(const UnorderedTriKey& other) const {
         return v[0] == other.v[0] && v[1] == other.v[1] && v[2] == other.v[2];
     }
 };
 
-struct TriangleHash {
-    size_t operator()(const TriangleKey& triangle) const {
+struct UnorderedTriHash {
+    size_t operator()(const UnorderedTriKey& triangle) const {
         uint64_t x = (static_cast<uint64_t>(triangle.v[0]) << 32) | triangle.v[1];
         x ^= static_cast<uint64_t>(triangle.v[2]) + 0x9e3779b97f4a7c15ull + (x << 6) + (x >> 2);
         return static_cast<size_t>(x ^ (x >> 32));
     }
 };
 
-/* The cluster identity preserves disconnected chart islands and quantised skin influence. */
+/* Pure spatial + chart-component cluster key for strictly interior manifold vertices.
+   Boundary / UV-seam vertices are pinned to themselves so adjacent UV islands never separate,
+   and omitting quantized bone-weight bins prevents tearing contour-ring cracks across limbs. */
 struct ClusterKey {
     int32_t chart;
     int32_t x, y, z;
-    uint16_t joints[4];
-    uint8_t weights[4];
 
     bool operator==(const ClusterKey& other) const {
-        if (chart != other.chart || x != other.x || y != other.y || z != other.z) return false;
-        for (int i = 0; i < 4; ++i) {
-            if (joints[i] != other.joints[i] || weights[i] != other.weights[i]) return false;
-        }
-        return true;
+        return chart == other.chart && x == other.x && y == other.y && z == other.z;
     }
 };
 
@@ -141,9 +141,6 @@ struct ClusterHash {
         mix(static_cast<uint32_t>(key.x));
         mix(static_cast<uint32_t>(key.y));
         mix(static_cast<uint32_t>(key.z));
-        for (int i = 0; i < 4; ++i) {
-            mix((static_cast<uint64_t>(key.joints[i]) << 8) | key.weights[i]);
-        }
         return static_cast<size_t>(h ^ (h >> 32));
     }
 };
@@ -184,22 +181,18 @@ ClusterKey makeKey(const af_vertex& vertex, int32_t chart, const float lo[3],
         else if (axis == 1) key.y = bounded;
         else key.z = bounded;
     }
-    for (int influence = 0; influence < 4; ++influence) {
-        key.joints[influence] = vertex.joints[influence];
-        const float weight = std::isfinite(vertex.weights[influence])
-                                 ? std::max(0.0f, std::min(1.0f, vertex.weights[influence]))
-                                 : 0.0f;
-        key.weights[influence] = static_cast<uint8_t>(std::lround(weight * 16.0f));
-    }
     return key;
 }
 
 /*
- * Simplifies one submesh by collapsing corners to representative source vertices. Adjacent faces
- * are labelled by shared index edges first, so UV-split chart islands do not collapse into one
- * another. Distinct joint sets and coarse weight bins also stay separate. Every output index is an
- * original source index; deformed positions, normals, UVs, weights and morph deltas remain sourced
- * from the engine's live vertex stream.
+ * Watertight simplicial clustering for one submesh:
+ *   1. Every vertex incident to a boundary / UV-seam / non-manifold edge (incidence != 2) or a
+ *      pinch point between charts is PINNED to itself (remap(v) = v), locking all UV chart seams
+ *      and garment hems vertex-for-vertex with zero cracks.
+ *   2. Interior manifold vertices map via a single-valued chart+voxel key to the cluster member
+ *      closest to the cluster's 3D centroid, avoiding both bone-weight contour tears and arbitrary
+ *      voxel-corner snapping.
+ *   3. Opposite-winding folded triangle pairs cancel so exact oriented boundary homology is kept.
  */
 std::vector<uint32_t> simplifySubmesh(const af_vertex* vertices, size_t vertexCount,
                                       const uint32_t* indices, size_t first, size_t count,
@@ -211,17 +204,21 @@ std::vector<uint32_t> simplifySubmesh(const af_vertex* vertices, size_t vertexCo
 
     std::vector<int32_t> parent(triangleCount);
     for (size_t i = 0; i < triangleCount; ++i) parent[i] = static_cast<int32_t>(i);
-    std::unordered_map<EdgeKey, int32_t, EdgeHash> edgeFace;
-    edgeFace.reserve(count);
+    std::unordered_map<EdgeKey, EdgeIncidence, EdgeHash> edgeMap;
+    edgeMap.reserve(count);
     for (size_t face = 0; face < triangleCount; ++face) {
         const uint32_t* tri = &source[face * 3];
         for (int edge = 0; edge < 3; ++edge) {
             uint32_t a = tri[edge];
             uint32_t b = tri[(edge + 1) % 3];
             if (a > b) std::swap(a, b);
-            const EdgeKey key{a, b};
-            const auto inserted = edgeFace.emplace(key, static_cast<int32_t>(face));
-            if (!inserted.second) join(&parent, static_cast<int32_t>(face), inserted.first->second);
+            EdgeIncidence& inc = edgeMap[EdgeKey{a, b}];
+            if (inc.count == 0) {
+                inc.firstFace = static_cast<int32_t>(face);
+            } else if (inc.count == 1) {
+                join(&parent, static_cast<int32_t>(face), inc.firstFace);
+            }
+            ++inc.count;
         }
     }
 
@@ -233,16 +230,39 @@ std::vector<uint32_t> simplifySubmesh(const af_vertex* vertices, size_t vertexCo
         charts[face] = it.first->second;
     }
 
+    struct LocalVertInfo {
+        int32_t chart = -1;
+        bool pinned = false;
+    };
+    std::unordered_map<uint32_t, LocalVertInfo> localVerts;
+    localVerts.reserve(triangleCount + 16);
+
     float lo[3] = {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(),
                    std::numeric_limits<float>::infinity()};
     float hi[3] = {-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
                    -std::numeric_limits<float>::infinity()};
-    for (uint32_t index : source) {
-        const af_vertex& vertex = vertices[index];
-        if (!finitePosition(vertex)) return source;
-        for (int axis = 0; axis < 3; ++axis) {
-            lo[axis] = std::min(lo[axis], vertex.pos[axis]);
-            hi[axis] = std::max(hi[axis], vertex.pos[axis]);
+
+    for (size_t face = 0; face < triangleCount; ++face) {
+        const int32_t fc = charts[face];
+        for (int corner = 0; corner < 3; ++corner) {
+            const uint32_t vIdx = source[face * 3 + static_cast<size_t>(corner)];
+            const af_vertex& vertex = vertices[vIdx];
+            if (!finitePosition(vertex)) return source;
+            for (int axis = 0; axis < 3; ++axis) {
+                lo[axis] = std::min(lo[axis], vertex.pos[axis]);
+                hi[axis] = std::max(hi[axis], vertex.pos[axis]);
+            }
+            LocalVertInfo& info = localVerts[vIdx];
+            if (info.chart < 0) info.chart = fc;
+            else if (info.chart != fc) info.pinned = true; /* bowtie / pinch vertex across charts */
+        }
+    }
+
+    /* Pin every vertex on any boundary / UV-split / non-manifold edge (incidence != 2). */
+    for (const auto& kv : edgeMap) {
+        if (kv.second.count != 2) {
+            localVerts[kv.first.a].pinned = true;
+            localVerts[kv.first.b].pinned = true;
         }
     }
 
@@ -255,26 +275,118 @@ std::vector<uint32_t> simplifySubmesh(const af_vertex* vertices, size_t vertexCo
         invCell[axis] = extent > 1e-8f ? static_cast<float>(cells) / extent : 0.0f;
     }
 
-    std::unordered_map<ClusterKey, uint32_t, ClusterHash> representatives;
-    representatives.reserve(source.size());
-    std::vector<uint32_t> simplified;
-    simplified.reserve(source.size());
-    std::unordered_set<TriangleKey, TriangleHash> uniqueTriangles;
-    uniqueTriangles.reserve(triangleCount);
+    struct ClusterAccum {
+        double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+        uint32_t count = 0;
+        uint32_t bestVertex = 0;
+        double bestDistSq = std::numeric_limits<double>::infinity();
+    };
+    std::unordered_map<ClusterKey, ClusterAccum, ClusterHash> clusters;
+    clusters.reserve(localVerts.size());
+
+    for (const auto& kv : localVerts) {
+        if (kv.second.pinned) continue;
+        const af_vertex& v = vertices[kv.first];
+        ClusterAccum& acc = clusters[makeKey(v, kv.second.chart, lo, invCell, cells)];
+        acc.sumX += v.pos[0];
+        acc.sumY += v.pos[1];
+        acc.sumZ += v.pos[2];
+        ++acc.count;
+    }
+
+    for (const auto& kv : localVerts) {
+        if (kv.second.pinned) continue;
+        const uint32_t vIdx = kv.first;
+        const af_vertex& v = vertices[vIdx];
+        ClusterAccum& acc = clusters[makeKey(v, kv.second.chart, lo, invCell, cells)];
+        if (acc.count == 0) continue;
+        const double invN = 1.0 / static_cast<double>(acc.count);
+        const double dx = double(v.pos[0]) - acc.sumX * invN;
+        const double dy = double(v.pos[1]) - acc.sumY * invN;
+        const double dz = double(v.pos[2]) - acc.sumZ * invN;
+        const double d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < acc.bestDistSq || (d2 == acc.bestDistSq && vIdx < acc.bestVertex)) {
+            acc.bestDistSq = d2;
+            acc.bestVertex = vIdx;
+        }
+    }
+
+    std::unordered_map<uint32_t, uint32_t> remap;
+    remap.reserve(localVerts.size());
+    for (const auto& kv : localVerts) {
+        const uint32_t vIdx = kv.first;
+        if (kv.second.pinned) {
+            remap[vIdx] = vIdx;
+        } else {
+            const auto it = clusters.find(makeKey(vertices[vIdx], kv.second.chart, lo, invCell, cells));
+            remap[vIdx] = (it != clusters.end() && it->second.count > 0) ? it->second.bestVertex : vIdx;
+        }
+    }
+
+    struct OrientedAccum {
+        uint32_t posOrder[3] = {0, 0, 0};
+        int32_t netSign = 0;
+        size_t firstOrder = 0;
+    };
+    std::unordered_map<UnorderedTriKey, OrientedAccum, UnorderedTriHash> emitted;
+    emitted.reserve(triangleCount);
 
     for (size_t face = 0; face < triangleCount; ++face) {
-        uint32_t mapped[3];
-        for (int corner = 0; corner < 3; ++corner) {
-            const uint32_t original = source[face * 3 + static_cast<size_t>(corner)];
-            const ClusterKey key = makeKey(vertices[original], charts[face], lo, invCell, cells);
-            auto it = representatives.emplace(key, original);
-            mapped[corner] = it.first->second;
+        const uint32_t m0 = remap[source[face * 3 + 0]];
+        const uint32_t m1 = remap[source[face * 3 + 1]];
+        const uint32_t m2 = remap[source[face * 3 + 2]];
+        if (m0 == m1 || m1 == m2 || m0 == m2) continue;
+
+        /* Sort vertices to form canonical unordered key and track permutation parity (+1 / -1)
+           so folded opposite-orientation pairs (A,B,C) + (A,C,B) cancel without leaving flaps. */
+        uint32_t s[3] = {m0, m1, m2};
+        int swaps = 0;
+        if (s[0] > s[1]) { std::swap(s[0], s[1]); ++swaps; }
+        if (s[1] > s[2]) { std::swap(s[1], s[2]); ++swaps; }
+        if (s[0] > s[1]) { std::swap(s[0], s[1]); ++swaps; }
+        const int32_t sign = (swaps % 2 == 0) ? 1 : -1;
+
+        const UnorderedTriKey ukey{{s[0], s[1], s[2]}};
+        auto [it, inserted] = emitted.emplace(ukey, OrientedAccum{});
+        if (inserted) {
+            it->second.posOrder[0] = s[0];
+            it->second.posOrder[1] = s[1];
+            it->second.posOrder[2] = s[2];
+            it->second.firstOrder = face;
         }
-        if (mapped[0] == mapped[1] || mapped[1] == mapped[2] || mapped[0] == mapped[2]) continue;
-        TriangleKey key{{mapped[0], mapped[1], mapped[2]}};
-        std::sort(key.v, key.v + 3);
-        if (!uniqueTriangles.insert(key).second) continue;
-        simplified.insert(simplified.end(), {mapped[0], mapped[1], mapped[2]});
+        it->second.netSign += sign;
+    }
+
+    struct OrderedTri {
+        size_t order;
+        uint32_t v[3];
+    };
+    std::vector<OrderedTri> kept;
+    kept.reserve(emitted.size());
+    for (const auto& kv : emitted) {
+        if (kv.second.netSign == 0) continue;
+        OrderedTri tri{};
+        tri.order = kv.second.firstOrder;
+        tri.v[0] = kv.second.posOrder[0];
+        if (kv.second.netSign > 0) {
+            tri.v[1] = kv.second.posOrder[1];
+            tri.v[2] = kv.second.posOrder[2];
+        } else {
+            tri.v[1] = kv.second.posOrder[2];
+            tri.v[2] = kv.second.posOrder[1];
+        }
+        kept.push_back(tri);
+    }
+    std::sort(kept.begin(), kept.end(), [](const OrderedTri& a, const OrderedTri& b) {
+        return a.order < b.order;
+    });
+
+    std::vector<uint32_t> simplified;
+    simplified.reserve(kept.size() * 3);
+    for (const OrderedTri& tri : kept) {
+        simplified.push_back(tri.v[0]);
+        simplified.push_back(tri.v[1]);
+        simplified.push_back(tri.v[2]);
     }
 
     /* Keep a usable source submesh if clustering collapses too much or makes no progress. */

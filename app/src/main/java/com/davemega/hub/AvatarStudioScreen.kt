@@ -121,6 +121,8 @@ fun AvatarStudioScreen(
     avatarUri: Uri?,
     avatarName: String,
     onImport: () -> Unit,
+    onImportChooseApp: () -> Unit = onImport,
+    onImportDropboxFile: (DropboxAccountProfile, String) -> Unit = { _, _ -> },
     onImportUrl: (String) -> Unit = {},
     onRemove: () -> Unit,
     onGenerated: (Uri, String) -> Unit,
@@ -433,13 +435,71 @@ fun AvatarStudioScreen(
         }
     }
 
+    var dropboxState by remember {
+        mutableStateOf(DropboxCloudManager.decodeState(creatorPrefs.getString("dropbox_profiles_v1", null)))
+    }
+    fun updateDropboxState(next: DropboxProfileState) {
+        dropboxState = next
+        creatorPrefs.edit().putString("dropbox_profiles_v1", DropboxCloudManager.encodeState(next)).apply()
+    }
+    var pendingCloudSaveSourceFile by remember { mutableStateOf<File?>(null) }
+    var dropboxExportTargetFile by remember { mutableStateOf<File?>(null) }
+    var tallPortraitViewport by remember { mutableStateOf(false) }
+
+    val saveGlbDocumentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { destUri ->
+        val src = pendingCloudSaveSourceFile
+        pendingCloudSaveSourceFile = null
+        if (destUri == null || src == null || !src.isFile) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = context.contentResolver.openOutputStream(destUri)
+                        ?: error("Cloud / folder provider did not open an output stream.")
+                    out.use { target ->
+                        src.inputStream().use { input -> input.copyTo(target, 64 * 1024) }
+                    }
+                }
+            }
+            generationStatus = saved.fold(
+                onSuccess = { "Saved ${src.name} (${src.length() / 1024L} KiB) to selected cloud / Dropbox folder." },
+                onFailure = { err -> "Cloud save failed: ${err.message ?: err.javaClass.simpleName}" }
+            )
+        }
+    }
+
+    fun launchCloudFolderSavePicker(file: File, suggestedName: String) {
+        pendingCloudSaveSourceFile = file
+        saveGlbDocumentLauncher.launch(DropboxCloudManager.sanitizeGlbFileName(suggestedName))
+    }
+
+    fun suggestedGlbExportName(source: File): String {
+        val cleanAvatarName = avatarName.trim()
+        return if (cleanAvatarName.endsWith(".glb", ignoreCase = true)) {
+            DropboxCloudManager.sanitizeGlbFileName(cleanAvatarName)
+        } else {
+            DropboxCloudManager.sanitizeGlbFileName(source.name)
+        }
+    }
+
     fun shareAppFile(file: File, mimeType: String, chooserTitle: String) {
         runCatching {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            // Android Dropbox ("Add to Dropbox") filters ACTION_SEND on application/octet-stream rather than
+            // model/gltf-binary; using application/octet-stream ensures all installed Dropbox instances appear.
+            val effectiveMime = if (file.name.endsWith(".glb", ignoreCase = true) || mimeType == "model/gltf-binary") {
+                "application/octet-stream"
+            } else {
+                mimeType
+            }
+            val displayName = if (file.name.endsWith(".glb", ignoreCase = true)) suggestedGlbExportName(file) else file.name
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType
+                type = effectiveMime
                 putExtra(Intent.EXTRA_STREAM, uri)
-                clipData = ClipData.newUri(context.contentResolver, file.name, uri)
+                putExtra(Intent.EXTRA_TITLE, displayName)
+                putExtra(Intent.EXTRA_SUBJECT, displayName)
+                clipData = ClipData.newUri(context.contentResolver, displayName, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
@@ -1640,23 +1700,41 @@ fun AvatarStudioScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("IMPORT GLB / OUTFIT & TEXT GENERATOR", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("IMPORT GLB / CLOUD DROPBOX & TEXT GENERATOR", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text("Current model: $avatarName", color = palette.textMuted, fontSize = 11.sp)
             if (importStatus.isNotBlank()) {
                 Text(importStatus, color = palette.accent, fontSize = 11.sp)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onImport,
-                    enabled = controlsEnabled,
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
-                ) {
-                    Text(if (isImporting) "Importing…" else "Import Local .GLB")
-                }
-                if (avatarUri != null) {
-                    OutlinedButton(onClick = onRemove, enabled = controlsEnabled) {
-                        Text("Reset to Sample")
-                    }
+            DropboxMultiAccountCard(
+                palette = palette,
+                dropboxState = dropboxState,
+                onUpdateDropboxState = ::updateDropboxState,
+                currentGlbFile = importedFile,
+                suggestedExportName = importedFile?.let(::suggestedGlbExportName) ?: "avatar_export.glb",
+                controlsEnabled = controlsEnabled,
+                onImportChooseApp = onImportChooseApp,
+                onImportDocumentPicker = onImport,
+                onShareGlbChooseApp = { file ->
+                    shareAppFile(file, "application/octet-stream", "Upload / Send .GLB — Choose Dropbox or App")
+                },
+                onSaveGlbToCloudFolder = ::launchCloudFolderSavePicker,
+                onSaveGlbToDownloads = { file ->
+                    runCatching {
+                        AvatarForgeEngine.saveGlbToDownloads(context, file, suggestedGlbExportName(file))
+                    }.fold(
+                        onSuccess = {
+                            generationStatus = "Saved ${suggestedGlbExportName(file)} to Downloads/3D Mega Hub/"
+                        },
+                        onFailure = { err ->
+                            generationStatus = "Save failed: ${err.message ?: err.javaClass.simpleName}"
+                        }
+                    )
+                },
+                onImportDropboxRemoteFile = onImportDropboxFile
+            )
+            if (avatarUri != null) {
+                OutlinedButton(onClick = onRemove, enabled = controlsEnabled, modifier = Modifier.fillMaxWidth()) {
+                    Text("Reset Model to Built-In Sample")
                 }
             }
             OutlinedTextField(
@@ -1728,11 +1806,11 @@ fun AvatarStudioScreen(
                             Text("Save to Downloads", fontSize = 11.sp)
                         }
                         OutlinedButton(
-                            onClick = { shareAppFile(importedFile, "model/gltf-binary", "Export Rigged GLB") },
+                            onClick = { dropboxExportTargetFile = importedFile },
                             enabled = controlsEnabled,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Share .GLB", fontSize = 11.sp)
+                            Text("Dropbox / Share .GLB", fontSize = 11.sp)
                         }
                     }
                 }
@@ -2214,11 +2292,11 @@ fun AvatarStudioScreen(
                                     .background(palette.bgCard)
                                     .border(1.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
                                     .clickable(enabled = controlsEnabled) {
-                                        shareAppFile(importedFile, "model/gltf-binary", "Export Avatar (.glb)")
+                                        dropboxExportTargetFile = importedFile
                                     }
                                     .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
-                                Text("EXPORT .GLB", color = palette.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                Text("DROPBOX / .GLB", color = palette.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -2232,7 +2310,7 @@ fun AvatarStudioScreen(
                                     if (needsRender) {
                                         triggerGenerateAvatar(appearance)
                                     } else if (importedFile != null) {
-                                        shareAppFile(importedFile, "model/gltf-binary", "Save Avatar (.glb)")
+                                        dropboxExportTargetFile = importedFile
                                     }
                                 }
                                 .padding(horizontal = 18.dp, vertical = 7.dp)
@@ -2253,16 +2331,21 @@ fun AvatarStudioScreen(
                 }
             } else {
                 /* ============================================================================
-                 * UPRIGHT PORTRAIT MODE: CLEAN, MINIMAL BUTTON DENSITY + MAXIMIZED 3D STAGE
+                 * UPRIGHT PORTRAIT MODE: BALANCED 3D STAGE + SPACIOUS BUILDER DRAWER
                  * ============================================================================ */
+                val portraitStageHeight = if (tallPortraitViewport) {
+                    380.dp
+                } else {
+                    (configuration.screenHeightDp * 0.37f).dp.coerceIn(248.dp, 304.dp)
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Brush.verticalGradient(listOf(Color(0xFF130C24), palette.bgDeep)))
-                        .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .border(1.dp, palette.border, RoundedCornerShape(20.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StudioTopHeaderBar(
                         activeTab = topTab,
@@ -2287,18 +2370,41 @@ fun AvatarStudioScreen(
                         palette = palette
                     )
 
-                    if (isDebuggable) {
-                        OutlinedButton(
-                            onClick = ::triggerDiagnosticRun,
-                            enabled = engineHealth.usable && !generating && !isImporting,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (generating) "Diagnostic running…" else "Run generated-avatar GLES diagnostic")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (tallPortraitViewport) "Stage: Tall ▾" else "Stage: Balanced ▴",
+                            color = palette.textMuted,
+                            fontSize = 9.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(palette.bgPanel)
+                                .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+                                .clickable { tallPortraitViewport = !tallPortraitViewport }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                        if (isDebuggable) {
+                            Text(
+                                text = if (generating) "Diagnostic running…" else "Run generated-avatar GLES diagnostic",
+                                color = palette.textMuted,
+                                fontSize = 9.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.bgPanel)
+                                    .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+                                    .clickable(enabled = engineHealth.usable && !generating && !isImporting) {
+                                        triggerDiagnosticRun()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
                         }
                     }
 
-                    // Clean 3D Stage (maximizes viewport with only a subtle 4-button pill at bottom)
-                    StudioViewportStage(modifier = Modifier.fillMaxWidth().height(372.dp))
+                    // Clean 3D Stage (balanced height so active Builder / Booth / Pose controls stay uncrushed)
+                    StudioViewportStage(modifier = Modifier.fillMaxWidth().height(portraitStageHeight))
 
                     // Accessible clip strip for imported glTF files (height >= 50dp for GlbClipPreviewTest)
                     if (useFilamentAnimationPreview && animationNames.isNotEmpty()) {
@@ -2409,12 +2515,12 @@ fun AvatarStudioScreen(
                                     .background(palette.bgPanel)
                                     .border(1.dp, palette.accent, RoundedCornerShape(14.dp))
                                     .clickable(enabled = controlsEnabled) {
-                                        shareAppFile(importedFile, "model/gltf-binary", "Save Avatar (.glb)")
+                                        dropboxExportTargetFile = importedFile
                                     }
                                     .padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("SAVE .GLB", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("SAVE / DROPBOX", color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -2452,6 +2558,36 @@ fun AvatarStudioScreen(
                         )
                     }
                 }
+            }
+
+            dropboxExportTargetFile?.takeIf { it.isFile }?.let { exportFile ->
+                ChooseDropboxExportDialog(
+                    palette = palette,
+                    file = exportFile,
+                    suggestedFileName = suggestedGlbExportName(exportFile),
+                    dropboxState = dropboxState,
+                    onUpdateDropboxState = ::updateDropboxState,
+                    onDismiss = { dropboxExportTargetFile = null },
+                    onShareToChosenApp = { target ->
+                        shareAppFile(target, "application/octet-stream", "Upload / Send .GLB — Choose Dropbox or App")
+                    },
+                    onSaveToCloudFolder = ::launchCloudFolderSavePicker,
+                    onSaveToDownloads = { target ->
+                        runCatching {
+                            AvatarForgeEngine.saveGlbToDownloads(context, target, suggestedGlbExportName(target))
+                        }.fold(
+                            onSuccess = {
+                                generationStatus = "Saved ${suggestedGlbExportName(target)} to Downloads/3D Mega Hub/"
+                            },
+                            onFailure = { err ->
+                                generationStatus = "Save failed: ${err.message ?: err.javaClass.simpleName}"
+                            }
+                        )
+                    },
+                    onOpenFullCloudConfig = {
+                        topTab = StudioTopTab.IMPORT
+                    }
+                )
             }
         }
     }

@@ -24,11 +24,28 @@ internal object RemoteGlbUrl {
     fun extractUrl(raw: String): String {
         val trimmed = raw.trim()
         require(trimmed.isNotEmpty()) { "Enter an HTTPS or Dropbox .glb link." }
-        val match = urlTokenRegex.find(trimmed)
-        return (match?.value ?: trimmed)
+        val normalizedRaw = if (
+            (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) &&
+            trimmed.none { it == '\n' || it == '\r' || it == '\t' } &&
+            trimmed.contains(".glb", ignoreCase = true) &&
+            trimmed.substringAfterLast(".glb", "").none { it.isWhitespace() }
+        ) {
+            trimmed.replace(" ", "%20")
+        } else {
+            trimmed
+        }
+        val match = urlTokenRegex.find(normalizedRaw)
+        var candidate = (match?.value ?: normalizedRaw)
             .replace("&amp;", "&", ignoreCase = true)
             .replace("\\_", "_")
-            .trimEnd('.', ',', ';', ')', ']')
+            .trimEnd('.', ',', ';')
+        while (candidate.endsWith(')') && candidate.count { it == ')' } > candidate.count { it == '(' }) {
+            candidate = candidate.dropLast(1)
+        }
+        while (candidate.endsWith(']') && candidate.count { it == ']' } > candidate.count { it == '[' }) {
+            candidate = candidate.dropLast(1)
+        }
+        return candidate
     }
 
     fun normalizeDownloadUrl(raw: String): URI {
@@ -47,18 +64,17 @@ internal object RemoteGlbUrl {
         validateAllowedUri(uri, allowLoopbackHttp = true)
 
         val host = uri.host.lowercase(Locale.ROOT)
+        val portPart = if (uri.port != -1) ":${uri.port}" else ""
         if (isDropboxShareHost(host)) {
             val rewrittenQuery = rewriteDropboxQueryToDirectDownload(uri.rawQuery)
-            return URI(
-                uri.scheme.lowercase(Locale.ROOT),
-                null,
-                host,
-                uri.port,
-                uri.rawPath,
-                null,
-                null
-            ).let { base ->
-                URI("$base?$rewrittenQuery")
+            val rawPath = uri.rawPath.orEmpty().ifEmpty { "/" }
+            // Preserve rawPath verbatim so existing %20 / %28 / %29 escapes are never double-encoded into %25xx.
+            return URI("${uri.scheme.lowercase(Locale.ROOT)}://$host$portPart$rawPath?$rewrittenQuery")
+        }
+        if (host == "drive.google.com") {
+            val fileId = Regex("""/file/d/([A-Za-z0-9_-]+)""").find(uri.rawPath.orEmpty())?.groupValues?.getOrNull(1)
+            if (!fileId.isNullOrEmpty()) {
+                return URI("https://drive.google.com/uc?export=download&id=$fileId")
             }
         }
         return uri

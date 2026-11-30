@@ -197,6 +197,7 @@ private:
     bool canPlaySkinned(int animation) const;
     void leaveCpuClip();
     void updateFace();
+    void selectFrameLod();
     void drawShadowPass();
     void drawForwardPass();
     void drawBloom();
@@ -1772,6 +1773,61 @@ void GlRenderer::setClip(int clip, float speed, bool loop) {
 /* ============================================================================================
  *  Draw
  * ============================================================================================ */
+void GlRenderer::selectFrameLod() {
+    lodSelection_ = AvatarLodSelection{};
+    if (!engine_ || !geometryValid_ || vertexCount_ <= 0 || indexCount_ <= 0) return;
+    const af_submesh* submeshes = af_engine_submeshes(engine_);
+    const int n = af_engine_submesh_count(engine_);
+    const bool debugMagenta = options_.debugMagenta;
+    if (lodReady_ && lodIndexIbo_ != 0 && !debugMagenta && avatarLods_.levelCount() > 1 &&
+        avatarLods_.areasValid() && submeshes != nullptr && n > 0) {
+        /* The REST bounds, not scene_.modelMin/modelMax: those are widened by 0.60 m on X and Z
+           when skinning is active to keep posed limbs inside the frustum test, which would
+           move the measured centre and shorten the view distance. */
+        float restMin[3], restMax[3];
+        bool hasRestBounds = false;
+        modelBounds(engine_, restMin, restMax, &hasRestBounds);
+        const float extent = hasRestBounds
+            ? std::max(restMax[0] - restMin[0], std::max(restMax[1] - restMin[1], restMax[2] - restMin[2]))
+            : 0.0f;
+        if (hasRestBounds && extent > 1e-3f) {
+            const float cx = 0.5f * (restMin[0] + restMax[0]);
+            const float cy = 0.5f * (restMin[1] + restMax[1]);
+            const float cz = 0.5f * (restMin[2] + restMax[2]);
+            const float dx = cx - scene_.eye.x, dy = cy - scene_.eye.y, dz = cz - scene_.eye.z;
+            const float viewDistance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (std::isfinite(viewDistance) && viewDistance > 0.0f) {
+                AvatarLodScreenMetrics metrics[kAvatarLodLevels];
+                const int levels = avatarLods_.levelCount();
+                bool allMeasured = true;
+                for (int level = 0; level < levels && level < kAvatarLodLevels; ++level) {
+                    metrics[level].viewportHeightPx = static_cast<float>(surfaceHeight_);
+                    metrics[level].fovDeg = camera_.fovDeg;
+                    metrics[level].viewDistanceM = viewDistance;
+                    metrics[level].meanTriAreaM2 = avatarLods_.meanTriangleAreaM2(level);
+                    if (!(metrics[level].meanTriAreaM2 > 0.0f)) allMeasured = false;
+                }
+                if (allMeasured && levels > 0 && levels <= kAvatarLodLevels) {
+                    lodSelection_ = selectAvatarLodByScreenDensity(
+                        metrics, levels, lastLodLevel_, kAvatarLodPixelEdgeTarget, kAvatarLodHysteresis);
+                }
+            }
+        }
+    }
+    const bool useLodIndices = lodReady_ && lodIndexIbo_ != 0 && !debugMagenta && lodSelection_.measured;
+    if (useLodIndices) lastLodLevel_ = lodSelection_.level;
+    if (useLodIndices != lodSelectionLogged_ || lodSelection_.level != lodSelectionLoggedLevel_) {
+        AF_GL_LOGI("Avatar LOD selected: level=%d of %d sourceTriangles=%d drawnTriangles=%d "
+                   "pixelEdge=%.3f target=%.3f distance=%.3fm viewportH=%d fov=%.1f measured=%d",
+                   lodSelection_.level, avatarLods_.levelCount(), indexCount_ / 3,
+                   avatarLods_.triangleCount(lodSelection_.level), lodSelection_.pixelEdge,
+                   lodSelection_.pixelEdgeTarget, camera_.distance, surfaceHeight_, camera_.fovDeg,
+                   lodSelection_.measured ? 1 : 0);
+        lodSelectionLogged_ = useLodIndices;
+        lodSelectionLoggedLevel_ = lodSelection_.level;
+    }
+}
+
 void GlRenderer::drawShadowPass() {
     if (!options_.enableShadows || !engine_ || !geometryValid_ || indexCount_ == 0) return;
     const int size = options_.shadowMapSize;
@@ -1782,22 +1838,21 @@ void GlRenderer::drawShadowPass() {
     glDepthMask(GL_TRUE);
     glClear(GL_DEPTH_BUFFER_BIT);
 
-    /* Slope-scaled bias is not part of ES; the equivalent constant is applied here and the
-       normal-offset in the shader handles the rest. glPolygonOffset does exactly this. */
+    /* Slope-scaled bias in ES via glPolygonOffset paired with the shader's normal-scaled bias. */
     glEnable(GL_POLYGON_OFFSET_FILL);
-    glPolygonOffset(1.25f, 1.75f);
+    glPolygonOffset(1.8f, 2.5f);
     glUseProgram(shadowProgram_);
     glBindVertexArray(avatarVao_);
     glBindBuffer(GL_ARRAY_BUFFER, vertexVbo_);
 
-    /* The shadow map is a low-resolution depth target, so submitting every source triangle
-       needlessly doubles the cost of very dense generated avatars. Use the coarsest validated
-       index-only LOD for shadows. It addresses the original vertex stream, preserving the exact
-       live/skinned vertex attributes and leaving the forward colour pass free to choose its own
-       screen-density LOD (af_lod_select.h). Fall back to the full source IBO when LOD data is
-       unavailable. */
-    if (lodReady_ && lodIndexIbo_ != 0 && avatarLods_.levelCount() > 2) {
-        const auto& shadowRanges = avatarLods_.level(2).submeshes;
+    /* Render the EXACT same LOD level into the shadow map that drawForwardPass() shades.
+       Drawing a coarser shadow LOD against a finer forward LOD caused 4-10 mm chordal triangle
+       protrusions through curved skin that cast polygonal self-shadow blotches across torso/limbs. */
+    const bool useShadowLod = lodReady_ && lodIndexIbo_ != 0 && !options_.debugMagenta &&
+                              lodSelection_.measured && lodSelection_.level > 0 &&
+                              lodSelection_.level < avatarLods_.levelCount();
+    if (useShadowLod) {
+        const auto& shadowRanges = avatarLods_.level(lodSelection_.level).submeshes;
         const af_submesh* submeshes = af_engine_submeshes(engine_);
         const int submeshCount = af_engine_submesh_count(engine_);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, lodIndexIbo_);
@@ -1909,64 +1964,9 @@ void GlRenderer::drawForwardPass() {
         const af_submesh* submeshes = af_engine_submeshes(engine_);
         const int n = af_engine_submesh_count(engine_);
 
-        /* ---- choose this frame's LOD level once, for the whole avatar ---- */
-        lodSelection_ = AvatarLodSelection{};
-        if (lodReady_ && lodIndexIbo_ != 0 && !debugMagenta && avatarLods_.levelCount() > 1 &&
-            avatarLods_.areasValid() && submeshes != nullptr && n > 0) {
-            /* The REST bounds, not scene_.modelMin/modelMax: those are widened by 0.60 m on X and Z
-               when skinning is active to keep posed limbs inside the frustum test, which would
-               move the measured centre and shorten the view distance. modelBounds() is the same
-               helper that fills the scene, called again here so the number is the union it really
-               is and not the inflated copy. */
-            float restMin[3], restMax[3];
-            bool hasRestBounds = false;
-            modelBounds(engine_, restMin, restMax, &hasRestBounds);
-            /* std::max, not af_math.h's maxf: this translation unit does not include af_math.h.
-               std::max is NaN-safe for this guard -- a NaN extent fails the > 1e-3f test below and
-               the frame falls back to the exact source mesh. */
-            const float extent = hasRestBounds
-                ? std::max(restMax[0] - restMin[0], std::max(restMax[1] - restMin[1], restMax[2] - restMin[2]))
-                : 0.0f;
-            /* Below a millimetre the bounds describe nothing an avatar could be, and the centre
-               would be noise; leave the selection unmeasured and draw the source mesh. */
-            if (hasRestBounds && extent > 1e-3f) {
-                const float cx = 0.5f * (restMin[0] + restMax[0]);
-                const float cy = 0.5f * (restMin[1] + restMax[1]);
-                const float cz = 0.5f * (restMin[2] + restMax[2]);
-                const float dx = cx - scene_.eye.x, dy = cy - scene_.eye.y, dz = cz - scene_.eye.z;
-                const float viewDistance = std::sqrt(dx * dx + dy * dy + dz * dz);
-                if (std::isfinite(viewDistance) && viewDistance > 0.0f) {
-                    AvatarLodScreenMetrics metrics[kAvatarLodLevels];
-                    const int levels = avatarLods_.levelCount();
-                    bool allMeasured = true;
-                    for (int level = 0; level < levels && level < kAvatarLodLevels; ++level) {
-                        metrics[level].viewportHeightPx = static_cast<float>(surfaceHeight_);
-                        metrics[level].fovDeg = camera_.fovDeg;
-                        metrics[level].viewDistanceM = viewDistance;
-                        metrics[level].meanTriAreaM2 = avatarLods_.meanTriangleAreaM2(level);
-                        if (!(metrics[level].meanTriAreaM2 > 0.0f)) allMeasured = false;
-                    }
-                    if (allMeasured && levels > 0 && levels <= kAvatarLodLevels) {
-                        lodSelection_ = selectAvatarLodByScreenDensity(
-                            metrics, levels, lastLodLevel_, kAvatarLodPixelEdgeTarget, kAvatarLodHysteresis);
-                    }
-                }
-            }
-        }
-        /* Only a level that was actually measured may replace the source index stream. Anything
-           else keeps the previous behaviour exactly: draw every source triangle. */
+        /* lodSelection_ was computed at the start of the frame by selectFrameLod() so both
+           drawShadowPass() and drawForwardPass() draw the identical LOD mesh. */
         const bool useLodIndices = lodReady_ && lodIndexIbo_ != 0 && !debugMagenta && lodSelection_.measured;
-        if (useLodIndices) lastLodLevel_ = lodSelection_.level;
-        if (useLodIndices != lodSelectionLogged_ || lodSelection_.level != lodSelectionLoggedLevel_) {
-            AF_GL_LOGI("Avatar LOD selected: level=%d of %d sourceTriangles=%d drawnTriangles=%d "
-                       "pixelEdge=%.3f target=%.3f distance=%.3fm viewportH=%d fov=%.1f measured=%d",
-                       lodSelection_.level, avatarLods_.levelCount(), indexCount_ / 3,
-                       avatarLods_.triangleCount(lodSelection_.level), lodSelection_.pixelEdge,
-                       lodSelection_.pixelEdgeTarget, camera_.distance, surfaceHeight_, camera_.fovDeg,
-                       lodSelection_.measured ? 1 : 0);
-            lodSelectionLogged_ = useLodIndices;
-            lodSelectionLoggedLevel_ = lodSelection_.level;
-        }
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, useLodIndices ? lodIndexIbo_ : indexIbo_);
         const int drawCount = visibilityReady_ ? static_cast<int>(visibility_.size()) : n;
         /* Two-pass forward draw: pass 0 draws opaque anatomy/sclera/iris/hair cards with depth
@@ -2212,6 +2212,7 @@ bool GlRenderer::captureOffscreenRgba(int width, int height, bool transparentCut
     updateAnimation(deltaSeconds);
     updateScene(deltaSeconds);
     ensureGeometryBuffers();
+    selectFrameLod();
     drawShadowPass();
     drawForwardPass();
     drawBloom();
@@ -2352,6 +2353,7 @@ void GlRenderer::renderFrame(float deltaSeconds) {
         stats_.boundsAllCornersInDepthRange = false;
     }
 
+    selectFrameLod();
     drawShadowPass();
     drawForwardPass();
     drawBloom();

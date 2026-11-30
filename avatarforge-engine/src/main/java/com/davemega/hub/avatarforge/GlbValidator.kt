@@ -19,7 +19,7 @@ object GlbValidator {
     private const val GLB_MAGIC = 0x46546C67L
     private const val JSON_CHUNK = 0x4E4F534AL
     private const val MAX_JSON_CHUNK_BYTES = 16L * 1024L * 1024L
-    const val MAX_GLB_BYTES = 128L * 1024L * 1024L
+    const val MAX_GLB_BYTES = 256L * 1024L * 1024L
     private val INDEX_COMPONENT_TYPES = setOf(5121, 5123, 5125)
     private val MORPH_SEMANTICS = setOf("POSITION", "NORMAL", "TANGENT")
 

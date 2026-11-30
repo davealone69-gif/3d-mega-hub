@@ -1,12 +1,14 @@
 package com.davemega.hub
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -26,7 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -47,7 +51,16 @@ private enum class HubPage(val label: String) {
 
 private data class ChatLine(val fromUser: Boolean, val text: String)
 
+private data class IncomingGlbRequest(
+    val seq: Int,
+    val url: String? = null,
+    val uri: Uri? = null
+)
+
 class MainActivity : ComponentActivity() {
+    private var incomingRequest by mutableStateOf<IncomingGlbRequest?>(null)
+    private var incomingSeq = 0
+
     /**
      * Auto-hides Android's on-screen navigation buttons / gesture pill and status bar using
      * sticky transient swipe mode: swiping from an edge reveals system bars briefly and Android
@@ -67,9 +80,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun dispatchIncomingIntent(sourceIntent: Intent?) {
+        val url = extractIncomingGlbUrl(sourceIntent)
+        val uri = if (url == null) extractIncomingGlbUri(sourceIntent) else null
+        if (!url.isNullOrBlank() || uri != null) {
+            incomingSeq += 1
+            incomingRequest = IncomingGlbRequest(seq = incomingSeq, url = url, uri = uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyImmersiveSystemBars()
+        if (savedInstanceState == null) {
+            dispatchIncomingIntent(intent)
+        }
         val initialImportUrl = extractIncomingGlbUrl(intent)
         val initialImportUri = if (initialImportUrl == null) extractIncomingGlbUri(intent) else null
         val startPage = resolveHubStartPage(
@@ -81,12 +106,17 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     MegaHubApp(
                         startPage = startPage,
-                        initialImportUrl = if (savedInstanceState == null) initialImportUrl else null,
-                        initialImportUri = if (savedInstanceState == null) initialImportUri else null
+                        incomingRequest = incomingRequest
                     )
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchIncomingIntent(intent)
     }
 
     override fun onResume() {
@@ -140,8 +170,7 @@ private fun extractIncomingGlbUri(intent: Intent?): Uri? {
 @Composable
 private fun MegaHubApp(
     startPage: HubStartPage,
-    initialImportUrl: String? = null,
-    initialImportUri: Uri? = null
+    incomingRequest: IncomingGlbRequest? = null
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("mega_hub", Context.MODE_PRIVATE) }
@@ -188,6 +217,20 @@ private fun MegaHubApp(
         onDispose { speechController.shutdown() }
     }
 
+    fun queryDisplayName(uri: Uri): String? {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (col >= 0 && !cursor.isNull(col)) {
+                        return cursor.getString(col)?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     fun importAvatar(uri: Uri) {
         if (avatarImporting) return
         val activity = context as? ComponentActivity ?: return
@@ -200,7 +243,10 @@ private fun MegaHubApp(
                 check(directory.isDirectory || directory.mkdirs()) { "Could not create the private avatar library directory." }
                 val outputFile = File.createTempFile("imported-avatar-", ".glb.part", directory)
                 temporaryFile = outputFile
+                val sourceDisplayName = queryDisplayName(uri)
+                    ?.let { DropboxCloudManager.sanitizeGlbFileName(it) }
                 val input = context.contentResolver.openInputStream(uri)
+                    ?: context.contentResolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
                     ?: error("Android could not open the selected document.")
                 input.use { source ->
                     outputFile.outputStream().use { target ->
@@ -225,19 +271,25 @@ private fun MegaHubApp(
                     }
                 }
                 temporaryFile = prepared.file
-                val fileName = "imported-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.glb"
+                val safeStem = (sourceDisplayName ?: "imported.glb")
+                    .removeSuffix(".glb")
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    .take(48)
+                    .ifEmpty { "imported" }
+                val fileName = "$safeStem-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.glb"
+                val shownName = sourceDisplayName ?: fileName
                 val destination = File(directory, fileName)
                 Files.move(prepared.file.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 temporaryFile = null
                 val importedUri = Uri.fromFile(destination)
                 prefs.edit().putString("avatar_uri", importedUri.toString())
-                    .putString("avatar_name", fileName).apply()
+                    .putString("avatar_name", shownName).apply()
                 if (!activity.isFinishing && !activity.isDestroyed) {
                     activity.runOnUiThread {
                         avatarUri = importedUri
-                        avatarName = fileName
+                        avatarName = shownName
                         avatarImporting = false
-                        avatarImportStatus = "Imported and structurally validated · ${destination.length() / 1024L} KiB" +
+                        avatarImportStatus = "Imported $shownName · ${destination.length() / 1024L} KiB" +
                             (prepared.note?.let { " · $it" } ?: "")
                     }
                 }
@@ -323,15 +375,108 @@ private fun MegaHubApp(
         }
     }
 
-    LaunchedEffect(initialImportUrl, initialImportUri) {
+    fun importDropboxFile(profile: DropboxAccountProfile, remotePath: String) {
+        if (avatarImporting) return
+        val activity = context as? ComponentActivity ?: return
+        avatarImporting = true
+        avatarImportStatus = "Downloading ${remotePath.substringAfterLast('/')} from ${profile.label}…"
+        thread(name = "MegaHubDropboxGlbImport") {
+            var temporaryFile: File? = null
+            try {
+                val directory = File(context.filesDir, "avatars")
+                check(directory.isDirectory || directory.mkdirs()) { "Could not create the private avatar library directory." }
+                val outputFile = File.createTempFile("dropbox-avatar-", ".glb.part", directory)
+                temporaryFile = outputFile
+                var lastProgressStep = -1L
+                val displayName = DropboxCloudManager.downloadGlbToFile(
+                    profile = profile,
+                    remotePath = remotePath,
+                    destinationTempFile = outputFile,
+                    maxBytes = GlbValidator.MAX_GLB_BYTES
+                ) { downloadedBytes, totalBytes ->
+                    val step = downloadedBytes / (512L * 1024L)
+                    if (step != lastProgressStep && !activity.isFinishing && !activity.isDestroyed) {
+                        lastProgressStep = step
+                        val mb = String.format(Locale.US, "%.1f", downloadedBytes / (1024.0 * 1024.0))
+                        val progressLabel = if (totalBytes > 0L) {
+                            val totalMb = String.format(Locale.US, "%.1f", totalBytes / (1024.0 * 1024.0))
+                            "Downloading from ${profile.label}… $mb / $totalMb MiB"
+                        } else {
+                            "Downloading from ${profile.label}… $mb MiB"
+                        }
+                        activity.runOnUiThread { avatarImportStatus = progressLabel }
+                    }
+                }
+                val prepared = ImportedGlbPreparation.fitTextures(outputFile, AndroidGlbImageScaler) { progress ->
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.runOnUiThread { avatarImportStatus = progress }
+                    }
+                }
+                temporaryFile = prepared.file
+                val safeStem = displayName.removeSuffix(".glb").replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifEmpty { "dropbox" }
+                val fileName = "$safeStem-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.glb"
+                val destination = File(directory, fileName)
+                Files.move(prepared.file.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                temporaryFile = null
+                val importedUri = Uri.fromFile(destination)
+                prefs.edit().putString("avatar_uri", importedUri.toString())
+                    .putString("avatar_name", displayName).apply()
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    activity.runOnUiThread {
+                        avatarUri = importedUri
+                        avatarName = displayName
+                        avatarImporting = false
+                        avatarImportStatus = "Imported $displayName from ${profile.label} · ${destination.length() / 1024L} KiB" +
+                            (prepared.note?.let { " · $it" } ?: "")
+                    }
+                }
+            } catch (failure: Exception) {
+                temporaryFile?.delete()
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    activity.runOnUiThread {
+                        avatarImporting = false
+                        avatarImportStatus = "Dropbox import failed: ${failure.message ?: failure.javaClass.simpleName}"
+                        Toast.makeText(context, avatarImportStatus, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(incomingRequest?.seq) {
+        val req = incomingRequest ?: return@LaunchedEffect
+        page = HubPage.AVATAR
         when {
-            !initialImportUrl.isNullOrBlank() -> importAvatarUrl(initialImportUrl)
-            initialImportUri != null -> importAvatar(initialImportUri)
+            !req.url.isNullOrBlank() -> importAvatarUrl(req.url)
+            req.uri != null -> importAvatar(req.uri)
         }
     }
 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importAvatar(uri)
+    }
+
+    val avatarChooserLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            if (uri != null) importAvatar(uri)
+        }
+    }
+
+    fun launchChooseDropboxOrFileApp() {
+        runCatching {
+            val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+            }
+            avatarChooserLauncher.launch(
+                Intent.createChooser(getContent, "Choose Which Dropbox or Cloud App (.GLB)")
+            )
+        }.onFailure {
+            avatarPicker.launch(arrayOf("*/*"))
+        }
     }
 
     fun checkOllama() {
@@ -505,6 +650,8 @@ private fun MegaHubApp(
                 avatarUri = avatarUri,
                 avatarName = avatarName,
                 onImport = { avatarPicker.launch(arrayOf("*/*")) },
+                onImportChooseApp = ::launchChooseDropboxOrFileApp,
+                onImportDropboxFile = ::importDropboxFile,
                 onImportUrl = { url -> importAvatarUrl(url) },
                 onRemove = {
                     avatarUri = null
@@ -533,8 +680,17 @@ private fun MegaHubApp(
                     NavigationBarItem(
                         selected = page == item,
                         onClick = { page = item },
+                        alwaysShowLabel = true,
                         icon = { Text(when (item) { HubPage.HOME -> "⌂"; HubPage.AVATAR -> "◇"; HubPage.AI -> "✦"; HubPage.VOICE -> "♫"; HubPage.SETTINGS -> "⚙" }) },
-                        label = { Text(item.label) }
+                        label = {
+                            Text(
+                                text = item.label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 11.sp
+                            )
+                        }
                     )
                 }
             }
@@ -567,6 +723,8 @@ private fun MegaHubApp(
                             // GlbValidator strictly verifies binary glTF 2.0 headers and chunks on import.
                             avatarPicker.launch(arrayOf("*/*"))
                         },
+                        onImportChooseApp = ::launchChooseDropboxOrFileApp,
+                        onImportDropboxFile = ::importDropboxFile,
                         onImportUrl = { url -> importAvatarUrl(url) },
                         onRemove = {
                             avatarUri = null

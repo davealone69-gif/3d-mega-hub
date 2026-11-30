@@ -52,5 +52,34 @@ class RemoteGlbUrlTest {
         )
         assertEquals("showcase_pack_-_14_anims.glb", RemoteGlbUrl.deriveDisplayName(normalized))
     }
+
+    @Test
+    fun preservesPercentEncodedSpacesAndParenthesesInDropboxPathWithoutDoubleEncoding() {
+        val input =
+            "https://www.dropbox.com/scl/fi/abc123/heather%20%281%29.glb?rlkey=xyz987&st=123456&dl=0"
+        val normalized = RemoteGlbUrl.normalizeDownloadUrl(input)
+        assertEquals(
+            "https://www.dropbox.com/scl/fi/abc123/heather%20%281%29.glb?rlkey=xyz987&st=123456&dl=1",
+            normalized.toString()
+        )
+        assertEquals("heather (1).glb", RemoteGlbUrl.deriveDisplayName(normalized))
+    }
+
+    @Test
+    fun encodesRawSpacesInDirectDropboxUrlAndRewritesGoogleDriveViewLink() {
+        val rawSpaced = "https://www.dropbox.com/scl/fi/abc123/New folder/gothic duelist (1).glb?rlkey=key1&dl=0"
+        val normalizedDropbox = RemoteGlbUrl.normalizeDownloadUrl(rawSpaced)
+        assertEquals(
+            "https://www.dropbox.com/scl/fi/abc123/New%20folder/gothic%20duelist%20(1).glb?rlkey=key1&dl=1",
+            normalizedDropbox.toString()
+        )
+        assertEquals("gothic duelist (1).glb", RemoteGlbUrl.deriveDisplayName(normalizedDropbox))
+
+        val driveView = "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view?usp=sharing"
+        assertEquals(
+            "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUv",
+            RemoteGlbUrl.normalizeDownloadUrl(driveView).toString()
+        )
+    }
 }
 
