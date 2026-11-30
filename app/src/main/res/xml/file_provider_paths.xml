@@ -4,4 +4,7 @@
     <external-files-path name="renderer_diagnostics" path="." />
     <!-- Avatars made or imported in the app, so "Save" can hand one to the share sheet. -->
     <files-path name="avatars" path="avatars/" />
+    <!-- Photo-booth PNGs, turntable GIFs/MP4s, and saved pose presets when external-files-dir is unavailable. -->
+    <files-path name="exports" path="exports/" />
+    <files-path name="avatar_poses" path="avatar_poses/" />
 </paths>

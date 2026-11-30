@@ -29,6 +29,7 @@ import com.davemega.hub.avatarforge.animation.JointMask
 import com.davemega.hub.avatarforge.animation.LipSyncTimeline
 import com.davemega.hub.avatarforge.animation.SpeechEmotion
 import com.davemega.hub.avatarforge.animation.Viseme
+import com.davemega.hub.avatarforge.pose.AvatarPose
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -107,12 +108,32 @@ class AvatarForgeSurfaceView(
         val onResult: (MotionImportResult) -> Unit
     )
 
+    private data class OffscreenCaptureRequest(
+        val width: Int,
+        val height: Int,
+        val transparentCutout: Boolean,
+        val onResult: (Result<Bitmap>) -> Unit,
+    )
+
+    private data class TurntableCaptureRequest(
+        val width: Int,
+        val height: Int,
+        val frameCount: Int,
+        val totalYawDegrees: Float,
+        val fps: Int,
+        val transparentCutout: Boolean,
+        val onFrame: (frameIndex: Int, argbPixels: IntArray) -> Boolean,
+        val onComplete: (Result<Int>) -> Unit,
+    )
+
     private val animationLock = Any()
     private var requestedAnimation = NO_ANIMATION
     private var animationRequestPending = false
     private var pendingCrossFade: CrossFadeRequest? = null
     private var pendingOverlay: OverlayRequest? = null
     private val pendingMotionImports = ArrayDeque<MotionImportRequest>()
+    private val pendingOffscreenCaptures = ArrayDeque<OffscreenCaptureRequest>()
+    private val pendingTurntableCaptures = ArrayDeque<TurntableCaptureRequest>()
     private var requestedSpeed = 1f
     private var requestedLoop = true
     private var requestedPaused = false
@@ -121,6 +142,8 @@ class AvatarForgeSurfaceView(
     private var activeExpressionPreset: ExpressionPreset? = null
     private var customFaceWeights: Map<String, Float>? = null
     private var faceWeightsDirty = false
+    private var activePose: AvatarPose? = null
+    private var poseDirty = false
     private var autoBlink = true
     @Volatile private var animatorChannelSignature: List<String> = FaceChannels.ARKIT
     @Volatile private var faceAnimator = FaceAnimator(FaceChannels.ARKIT, seed = 1337L)
@@ -130,6 +153,7 @@ class AvatarForgeSurfaceView(
     @Volatile private var playbackStateListener: ((AnimationPlaybackState) -> Unit)? = null
     @Volatile private var animationEventsListener: ((List<AnimationEvent>) -> Unit)? = null
     @Volatile private var faceChannelsListener: ((List<String>) -> Unit)? = null
+    @Volatile private var jointNamesListener: ((List<String>) -> Unit)? = null
     @Volatile private var lipSyncStateListener: ((speaking: Boolean, viseme: Viseme, progress: Float) -> Unit)? = null
 
     /** The animations of the loaded model; empty until the renderer has started, or if it has none. */
@@ -150,6 +174,11 @@ class AvatarForgeSurfaceView(
     /** The 52 ARKit face channel names reported by [nativeGetFaceChannels], or empty if unsupported. */
     @Volatile
     var faceChannels: List<String> = emptyList()
+        private set
+
+    /** Ordered rig joint names reported by [nativeGetJointNames], or empty if unrigged. */
+    @Volatile
+    var jointNames: List<String> = emptyList()
         private set
 
     /** The animation now playing ([NO_ANIMATION] at rest) and where it is, as the renderer reports them. */
@@ -366,6 +395,91 @@ class AvatarForgeSurfaceView(
     fun importMotionsFromGlb(file: File, onResult: (MotionImportResult) -> Unit) {
         synchronized(animationLock) {
             pendingMotionImports.addLast(MotionImportRequest(file.absolutePath, onResult))
+        }
+    }
+
+    fun setJointNamesListener(listener: ((List<String>) -> Unit)?) {
+        jointNamesListener = listener
+        val known = jointNames
+        if (listener != null && known.isNotEmpty()) mainHandler.post { listener(known) }
+    }
+
+    /** Applies an [AvatarPose] (FK joint Euler overrides + pelvis offset + 2-bone limb IK) on the GPU rig. */
+    fun applyPose(pose: AvatarPose?) {
+        synchronized(animationLock) {
+            activePose = pose?.takeUnless { it.isIdentity }
+            poseDirty = true
+        }
+    }
+
+    /** Clears any active pose override and returns control to animation/rest pose. */
+    fun clearPose() {
+        applyPose(null)
+    }
+
+    /**
+     * Renders an offscreen RGBA8 frame at `(width, height)` on the native GLES render thread
+     * (with true `alpha = 0` silhouette cutout when [transparentCutout] is true) and delivers an
+     * `ARGB_8888` [Bitmap] on the main thread.
+     */
+    fun captureOffscreenBitmap(
+        width: Int,
+        height: Int,
+        transparentCutout: Boolean = false,
+        onResult: (Result<Bitmap>) -> Unit,
+    ) {
+        if (!running.get() || !surfaceReady) {
+            mainHandler.post {
+                onResult(Result.failure(IllegalStateException("AvatarForge 3D renderer is not active yet.")))
+            }
+            return
+        }
+        val safeW = width.coerceIn(64, 2048)
+        val safeH = height.coerceIn(64, 2048)
+        synchronized(animationLock) {
+            pendingOffscreenCaptures.addLast(OffscreenCaptureRequest(safeW, safeH, transparentCutout, onResult))
+        }
+    }
+
+    /**
+     * Streams a deterministic multi-frame turntable or animation sequence at `(width, height)`
+     * directly from the GLES render thread without buffering full bitmaps in memory.
+     * [onFrame] runs on the render thread (or consumer worker) per frame; returning `false` cancels early.
+     * [onComplete] is posted to the main thread with the number of captured frames.
+     */
+    fun captureTurntableFrames(
+        width: Int,
+        height: Int,
+        frameCount: Int,
+        totalYawDegrees: Float = 360f,
+        fps: Int = 24,
+        transparentCutout: Boolean = false,
+        onFrame: (frameIndex: Int, argbPixels: IntArray) -> Boolean,
+        onComplete: (Result<Int>) -> Unit,
+    ) {
+        if (!running.get() || !surfaceReady) {
+            mainHandler.post {
+                onComplete(Result.failure(IllegalStateException("AvatarForge 3D renderer is not active yet.")))
+            }
+            return
+        }
+        val safeW = width.coerceIn(64, 2048)
+        val safeH = height.coerceIn(64, 2048)
+        val safeFrames = frameCount.coerceIn(1, 600)
+        val safeFps = fps.coerceIn(4, 60)
+        synchronized(animationLock) {
+            pendingTurntableCaptures.addLast(
+                TurntableCaptureRequest(
+                    width = safeW,
+                    height = safeH,
+                    frameCount = safeFrames,
+                    totalYawDegrees = if (totalYawDegrees.isFinite()) totalYawDegrees else 360f,
+                    fps = safeFps,
+                    transparentCutout = transparentCutout,
+                    onFrame = onFrame,
+                    onComplete = onComplete,
+                )
+            )
         }
     }
 
@@ -798,6 +912,9 @@ class AvatarForgeSurfaceView(
                     if (activeExpressionPreset != null || customFaceWeights != null) {
                         faceWeightsDirty = true
                     }
+                    if (activePose != null) {
+                        poseDirty = true
+                    }
                 }
                 var lastFrame = System.nanoTime()
                 var lastWidth = surfaceWidth
@@ -883,12 +1000,16 @@ class AvatarForgeSurfaceView(
                     var crossFadeNow: CrossFadeRequest? = null
                     var overlayNow: OverlayRequest? = null
                     var importRequestsNow: List<MotionImportRequest> = emptyList()
+                    var offscreenCapturesNow: List<OffscreenCaptureRequest> = emptyList()
+                    var turntableCapturesNow: List<TurntableCaptureRequest> = emptyList()
                     var playbackChanged = false
                     var speed = 1f
                     var loop = true
                     var paused = false
                     var seekSeconds = Float.NaN
                     var applyFaceNow = false
+                    var applyPoseNow = false
+                    var poseSnapshot: AvatarPose? = null
                     synchronized(animationLock) {
                         startAnimation = animationRequestPending
                         animationIndex = requestedAnimation
@@ -898,18 +1019,29 @@ class AvatarForgeSurfaceView(
                             importRequestsNow = pendingMotionImports.toList()
                             pendingMotionImports.clear()
                         }
+                        if (pendingOffscreenCaptures.isNotEmpty()) {
+                            offscreenCapturesNow = pendingOffscreenCaptures.toList()
+                            pendingOffscreenCaptures.clear()
+                        }
+                        if (pendingTurntableCaptures.isNotEmpty()) {
+                            turntableCapturesNow = pendingTurntableCaptures.toList()
+                            pendingTurntableCaptures.clear()
+                        }
                         playbackChanged = playbackRequestPending
                         speed = requestedSpeed
                         loop = requestedLoop
                         paused = requestedPaused
                         seekSeconds = requestedSeekSeconds
                         applyFaceNow = faceWeightsDirty
+                        applyPoseNow = poseDirty
+                        poseSnapshot = activePose
                         animationRequestPending = false
                         pendingCrossFade = null
                         pendingOverlay = null
                         playbackRequestPending = false
                         requestedSeekSeconds = Float.NaN
                         faceWeightsDirty = false
+                        poseDirty = false
                     }
                     if (importRequestsNow.isNotEmpty()) {
                         var addedAny = false
@@ -1019,6 +1151,76 @@ class AvatarForgeSurfaceView(
                             val hitDist = picked[1]
                             mainHandler.post { onRegionPicked(hitRegion, hitDist) }
                         }
+                    }
+                    if (applyPoseNow) {
+                        val packed = poseSnapshot?.packForEngine(jointNames)
+                        if (packed == null || packed.isEmpty) {
+                            nativeSetPoseOverride(nativeHandle, null, null, null)
+                        } else {
+                            nativeSetPoseOverride(nativeHandle, packed.eulerDeg, packed.hipsOffset, packed.ikChains)
+                        }
+                    }
+                    if (offscreenCapturesNow.isNotEmpty()) {
+                        for (cap in offscreenCapturesNow) {
+                            val pixels = nativeCaptureOffscreenFrame(
+                                nativeHandle, cap.width, cap.height, cap.transparentCutout, 0f
+                            )
+                            val outcome = if (pixels != null && pixels.size == cap.width * cap.height) {
+                                runCatching {
+                                    Bitmap.createBitmap(pixels, cap.width, cap.height, Bitmap.Config.ARGB_8888)
+                                }
+                            } else {
+                                Result.failure(IllegalStateException("Offscreen GLES capture returned empty buffer."))
+                            }
+                            mainHandler.post { cap.onResult(outcome) }
+                        }
+                        lastFrame = System.nanoTime()
+                    }
+                    if (turntableCapturesNow.isNotEmpty()) {
+                        for (req in turntableCapturesNow) {
+                            val stepDt = 1f / req.fps.toFloat()
+                            val stepYaw = if (req.frameCount > 0) req.totalYawDegrees / req.frameCount.toFloat() else 0f
+                            var orbitedYaw = 0f
+                            var captured = 0
+                            var failReason: Throwable? = null
+                            for (fi in 0 until req.frameCount) {
+                                if (!running.get() || !surfaceReady) {
+                                    failReason = IllegalStateException("3D surface closed during turntable capture.")
+                                    break
+                                }
+                                if (channelsNow.isNotEmpty() && faceAnimator.hasActiveOverride()) {
+                                    val w = faceAnimator.tick(stepDt)
+                                    if (w != null) nativeSetFaceWeights(nativeHandle, w)
+                                }
+                                val pixels = nativeCaptureOffscreenFrame(
+                                    nativeHandle, req.width, req.height, req.transparentCutout, stepDt
+                                )
+                                if (pixels == null || pixels.size != req.width * req.height) {
+                                    failReason = IllegalStateException("Offscreen capture failed on frame ${fi + 1}/${req.frameCount}.")
+                                    break
+                                }
+                                captured++
+                                val keepGoing = runCatching { req.onFrame(fi, pixels) }.getOrElse { err ->
+                                    failReason = err
+                                    false
+                                }
+                                if (!keepGoing) break
+                                if (stepYaw != 0f) {
+                                    nativeOrbitCamera(nativeHandle, stepYaw, 0f, 1f)
+                                    orbitedYaw += stepYaw
+                                }
+                            }
+                            if (orbitedYaw != 0f) {
+                                nativeOrbitCamera(nativeHandle, -orbitedYaw, 0f, 1f)
+                            }
+                            val doneOutcome = if (failReason != null) {
+                                Result.failure(failReason!!)
+                            } else {
+                                Result.success(captured)
+                            }
+                            mainHandler.post { req.onComplete(doneOutcome) }
+                        }
+                        lastFrame = System.nanoTime()
                     }
                     val presentedThisFrame = nativeRender(nativeHandle, delta)
                     val rawState = nativeGetAnimationState(nativeHandle)
@@ -1153,6 +1355,28 @@ class AvatarForgeSurfaceView(
                     persistTelemetry(finalSnapshot, terminalStatus)
                 }
                 running.set(false)
+                var strandedOffscreen: List<OffscreenCaptureRequest> = emptyList()
+                var strandedTurntable: List<TurntableCaptureRequest> = emptyList()
+                synchronized(animationLock) {
+                    if (pendingOffscreenCaptures.isNotEmpty()) {
+                        strandedOffscreen = pendingOffscreenCaptures.toList()
+                        pendingOffscreenCaptures.clear()
+                    }
+                    if (pendingTurntableCaptures.isNotEmpty()) {
+                        strandedTurntable = pendingTurntableCaptures.toList()
+                        pendingTurntableCaptures.clear()
+                    }
+                }
+                for (cap in strandedOffscreen) {
+                    mainHandler.post {
+                        cap.onResult(Result.failure(IllegalStateException("Renderer stopped before capture completed.")))
+                    }
+                }
+                for (req in strandedTurntable) {
+                    mainHandler.post {
+                        req.onComplete(Result.failure(IllegalStateException("Renderer stopped before turntable completed.")))
+                    }
+                }
                 if (renderThread === Thread.currentThread()) renderThread = null
                 /* The reason a session ended must remain the last status. Reporting a generic
                    "stopped" line here used to overwrite the failure message, which is how the
@@ -1689,6 +1913,9 @@ class AvatarForgeSurfaceView(
     private external fun nativeGetFaceChannels(handle: Long): Array<String>?
     private external fun nativeSetFaceWeights(handle: Long, weights: FloatArray?): Boolean
     private external fun nativeImportMotions(handle: Long, path: String): String?
+    private external fun nativeGetJointNames(handle: Long): Array<String>?
+    private external fun nativeSetPoseOverride(handle: Long, eulerDeg: FloatArray?, hipsOffset: FloatArray?, ikChains: FloatArray?): Boolean
+    private external fun nativeCaptureOffscreenFrame(handle: Long, width: Int, height: Int, transparentCutout: Boolean, deltaSeconds: Float): IntArray?
     private external fun nativeDestroy(handle: Long)
 
     private fun refreshAnimationsAndFaceRig(handle: Long) {
@@ -1712,6 +1939,7 @@ class AvatarForgeSurfaceView(
         }
         val library = AnimationLibrary(entries)
         val channels = nativeGetFaceChannels(handle)?.toList().orEmpty()
+        val joints = nativeGetJointNames(handle)?.toList().orEmpty()
         if (channels.isNotEmpty() && channels != animatorChannelSignature) {
             synchronized(animationLock) {
                 val nextAnimator = FaceAnimator(channels, seed = 1337L)
@@ -1730,10 +1958,12 @@ class AvatarForgeSurfaceView(
         animationClips = clips
         animationLibrary = library
         faceChannels = channels
-        Log.i(TAG, "ANIMATIONS count=${clips.size} faceChannels=${channels.size} names=${clips.joinToString(",") { it.name }}")
+        jointNames = joints
+        Log.i(TAG, "ANIMATIONS count=${clips.size} faceChannels=${channels.size} joints=${joints.size} names=${clips.joinToString(",") { it.name }}")
         animationListener?.let { listener -> mainHandler.post { listener(clips) } }
         animationLibraryListener?.let { listener -> mainHandler.post { listener(library) } }
         faceChannelsListener?.let { listener -> mainHandler.post { listener(channels) } }
+        jointNamesListener?.let { listener -> mainHandler.post { listener(joints) } }
     }
 
     private fun parseMotionImport(line: String?): MotionImportResult {

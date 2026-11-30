@@ -1512,6 +1512,230 @@ int32_t af_engine_evaluate_layers(const af_engine* engine, const af_animation_la
     }
 }
 
+int32_t af_engine_evaluate_pose(const af_engine* engine,
+                                const af_animation_layer* layers, int32_t layer_count,
+                                const float* joint_euler_deg, int32_t euler_joint_count,
+                                const float* hips_offset_xyz,
+                                const float* ik_chains20,
+                                float* out_skin_matrices4x4, int32_t max_joints) {
+    if (!engine || !out_skin_matrices4x4 || layer_count < 0 || (layer_count > 0 && !layers)) {
+        return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+    }
+    if (euler_joint_count < 0 || (euler_joint_count > 0 && !joint_euler_deg)) {
+        return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+    }
+    const int J = engine->rig.jointCount();
+    if (J == 0) return 0;
+    if (max_joints < J) return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+    if (engine->rig.inverseBind().size() != static_cast<size_t>(J)) {
+        return static_cast<int32_t>(AF_ERR_NOT_READY);
+    }
+
+    try {
+        thread_local std::vector<float> quats, offsets, layerQuats, layerOffsets;
+        thread_local std::vector<Quat> locals, worldRots;
+        thread_local std::vector<Vec3> translations;
+
+        const size_t n = static_cast<size_t>(J);
+        const std::vector<Joint>& joints = engine->rig.joints();
+        quats.resize(n * 4);
+        for (size_t j = 0; j < n; ++j) {
+            const Quat& rr = joints[j].restRotation;
+            quats[j * 4 + 0] = rr.x;
+            quats[j * 4 + 1] = rr.y;
+            quats[j * 4 + 2] = rr.z;
+            quats[j * 4 + 3] = rr.w;
+        }
+        offsets.assign(n * 3, 0.0f);
+
+        if (layer_count > 0) {
+            layerQuats.resize(n * 4);
+            layerOffsets.resize(n * 3);
+            const bool masksReady = engine->jointMasks.size() == n;
+            for (int32_t li = 0; li < layer_count; ++li) {
+                const af_animation_layer& layer = layers[li];
+                const float weight = std::isfinite(layer.weight) ? std::max(0.0f, std::min(1.0f, layer.weight)) : 0.0f;
+                if (weight <= 0.0f) continue;
+                if (layer.animation >= af_engine_animation_count(engine)) return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+                const int32_t mask = (layer.mask >= 0 && layer.mask < AF_MASK_COUNT) ? layer.mask : AF_MASK_FULL_BODY;
+                const int32_t rc = sampleAnimationInto(engine, layer.animation, layer.time_seconds, layerQuats.data(), J, layerOffsets.data());
+                if (rc != AF_OK) return rc;
+                for (size_t j = 0; j < n; ++j) {
+                    if (mask != AF_MASK_FULL_BODY && !(masksReady && (engine->jointMasks[j] & (1u << mask)))) continue;
+                    float* q = &quats[j * 4];
+                    const float* lq = &layerQuats[j * 4];
+                    const float sgn = (q[0] * lq[0] + q[1] * lq[1] + q[2] * lq[2] + q[3] * lq[3]) < 0.0f ? -1.0f : 1.0f;
+                    float b[4];
+                    float len2 = 0.0f;
+                    for (int k = 0; k < 4; ++k) { b[k] = q[k] + (lq[k] * sgn - q[k]) * weight; len2 += b[k] * b[k]; }
+                    if (len2 > 1e-12f) {
+                        const float inv = 1.0f / std::sqrt(len2);
+                        for (int k = 0; k < 4; ++k) q[k] = b[k] * inv;
+                    } else {
+                        for (int k = 0; k < 4; ++k) q[k] = lq[k];
+                    }
+                    float* o = &offsets[j * 3];
+                    const float* lo = &layerOffsets[j * 3];
+                    for (int k = 0; k < 3; ++k) o[k] += (lo[k] - o[k]) * weight;
+                }
+            }
+        }
+
+        locals.resize(n);
+        translations.resize(n);
+        for (size_t j = 0; j < n; ++j) {
+            locals[j] = Quat(quats[j * 4 + 0], quats[j * 4 + 1], quats[j * 4 + 2], quats[j * 4 + 3]).normalized();
+            translations[j] = Vec3(offsets[j * 3 + 0], offsets[j * 3 + 1], offsets[j * 3 + 2]);
+        }
+
+        /* 1. Per-joint FK Euler overrides (degrees -> local post-rotation) */
+        const int fkCount = std::min(J, euler_joint_count);
+        for (int j = 0; j < fkCount; ++j) {
+            const float rx = joint_euler_deg[j * 3 + 0];
+            const float ry = joint_euler_deg[j * 3 + 1];
+            const float rz = joint_euler_deg[j * 3 + 2];
+            if (!std::isfinite(rx) || !std::isfinite(ry) || !std::isfinite(rz)) continue;
+            if (std::fabs(rx) < 1e-4f && std::fabs(ry) < 1e-4f && std::fabs(rz) < 1e-4f) continue;
+            const Quat dq = Quat::fromEulerXYZ(Vec3(radians(rx), radians(ry), radians(rz)));
+            locals[static_cast<size_t>(j)] = (locals[static_cast<size_t>(j)] * dq).normalized();
+        }
+
+        /* Share 45% of wrist Y-axis pronation/supination onto forearm_twist to avoid candy-wrapper collapse. */
+        if (fkCount > 0) {
+            const char* sides[2] = {"_L", "_R"};
+            for (int s = 0; s < 2; ++s) {
+                const int handIdx = engine->rig.jointIndex((std::string("hand") + sides[s]).c_str());
+                const int twistIdx = engine->rig.jointIndex((std::string("forearm_twist") + sides[s]).c_str());
+                if (handIdx >= 0 && handIdx < fkCount && twistIdx >= 0) {
+                    const float ry = joint_euler_deg[handIdx * 3 + 1];
+                    if (std::isfinite(ry) && std::fabs(ry) > 1e-3f) {
+                        const Quat twistQ = Quat::fromAxisAngle(Vec3(0, 1, 0), radians(ry * 0.45f));
+                        locals[static_cast<size_t>(twistIdx)] = (locals[static_cast<size_t>(twistIdx)] * twistQ).normalized();
+                    }
+                }
+            }
+        }
+
+        /* 2. Optional pelvis/hips translation offset (crouch, jump, shift weight) */
+        if (hips_offset_xyz) {
+            int hipsIdx = engine->rig.jointIndex("hips");
+            if (hipsIdx < 0) hipsIdx = 0;
+            const float hx = std::isfinite(hips_offset_xyz[0]) ? clampf(hips_offset_xyz[0], -1.5f, 1.5f) : 0.0f;
+            const float hy = std::isfinite(hips_offset_xyz[1]) ? clampf(hips_offset_xyz[1], -1.2f, 1.5f) : 0.0f;
+            const float hz = std::isfinite(hips_offset_xyz[2]) ? clampf(hips_offset_xyz[2], -1.5f, 1.5f) : 0.0f;
+            translations[static_cast<size_t>(hipsIdx)] += Vec3(hx, hy, hz);
+        }
+
+        std::vector<Mat4> world = engine->rig.computeWorld(locals, translations);
+
+        /* 3. Analytic 2-bone limb IK (Law of Cosines + anatomical elbow/knee pole + swivel) */
+        if (ik_chains20) {
+            struct ChainSpec {
+                const char* rootName;
+                const char* midName;
+                const char* endName;
+                Vec3 defaultPole;
+            };
+            static const ChainSpec kSpecs[4] = {
+                {"upperarm_01_L", "forearm_01_L", "hand_L", Vec3( 0.40f, -0.20f,  0.90f)},
+                {"upperarm_01_R", "forearm_01_R", "hand_R", Vec3(-0.40f, -0.20f,  0.90f)},
+                {"thigh_L",       "shin_L",       "foot_L", Vec3( 0.05f,  0.10f, -0.99f)},
+                {"thigh_R",       "shin_R",       "foot_R", Vec3(-0.05f,  0.10f, -0.99f)},
+            };
+
+            auto refreshWorldRots = [&]() {
+                worldRots.resize(n);
+                for (size_t j = 0; j < n; ++j) {
+                    const int p = joints[j].parent;
+                    worldRots[j] = (p >= 0) ? (worldRots[static_cast<size_t>(p)] * locals[j]).normalized() : locals[j];
+                }
+            };
+
+            auto matPos = [](const Mat4& m) -> Vec3 { return Vec3(m.m[12], m.m[13], m.m[14]); };
+
+            for (int ci = 0; ci < 4; ++ci) {
+                const float* cp = &ik_chains20[ci * 5];
+                const float w = std::isfinite(cp[0]) ? clampf(cp[0], 0.0f, 1.0f) : 0.0f;
+                if (w <= 0.0005f) continue;
+
+                const int rootIdx = engine->rig.jointIndex(kSpecs[ci].rootName);
+                const int midIdx  = engine->rig.jointIndex(kSpecs[ci].midName);
+                const int endIdx  = engine->rig.jointIndex(kSpecs[ci].endName);
+                if (rootIdx < 0 || midIdx < 0 || endIdx < 0) continue;
+
+                const float dx = std::isfinite(cp[1]) ? clampf(cp[1], -1.5f, 1.5f) : 0.0f;
+                const float dy = std::isfinite(cp[2]) ? clampf(cp[2], -1.5f, 1.5f) : 0.0f;
+                const float dz = std::isfinite(cp[3]) ? clampf(cp[3], -1.5f, 1.5f) : 0.0f;
+                const float swivelRad = std::isfinite(cp[4]) ? radians(cp[4]) : 0.0f;
+
+                const Vec3 A = matPos(world[static_cast<size_t>(rootIdx)]);
+                const Vec3 B = matPos(world[static_cast<size_t>(midIdx)]);
+                const Vec3 C = matPos(world[static_cast<size_t>(endIdx)]);
+                const float L1 = (B - A).length();
+                const float L2 = (C - B).length();
+                if (L1 < 1e-4f || L2 < 1e-4f) continue;
+
+                const Vec3 target = C + Vec3(dx, dy, dz) * w;
+                const Vec3 AT = target - A;
+                const float rawDist = AT.length();
+                const float minReach = std::fabs(L1 - L2) + 1e-4f;
+                const float maxReach = (L1 + L2) * 0.9992f;
+                const float d = clampf(rawDist, minReach, maxReach);
+                const Vec3 dirAT = (rawDist > 1e-5f) ? (AT / rawDist) : (C - A).normalizedOr(Vec3(0, -1, 0));
+
+                Vec3 pole = kSpecs[ci].defaultPole.normalized();
+                Vec3 bendNormal = pole - dirAT * pole.dot(dirAT);
+                if (bendNormal.lengthSq() < 1e-6f) {
+                    bendNormal = Vec3(0, 0, 1) - dirAT * dirAT.z;
+                    if (bendNormal.lengthSq() < 1e-6f) bendNormal = Vec3(1, 0, 0) - dirAT * dirAT.x;
+                }
+                bendNormal = bendNormal.normalizedOr(Vec3(0, 0, 1));
+                if (std::fabs(swivelRad) > 1e-5f) {
+                    bendNormal = Quat::fromAxisAngle(dirAT, swivelRad).rotate(bendNormal).normalizedOr(bendNormal);
+                }
+
+                const float cosAlpha = clampf((L1 * L1 + d * d - L2 * L2) / (2.0f * L1 * d), -1.0f, 1.0f);
+                const float sinAlpha = std::sqrt(std::max(0.0f, 1.0f - cosAlpha * cosAlpha));
+                const Vec3 BNew = A + dirAT * (L1 * cosAlpha) + bendNormal * (L1 * sinAlpha);
+                const Vec3 CNew = A + dirAT * d;
+
+                refreshWorldRots();
+                const Quat qSwingRoot = Quat::fromTo((B - A).normalized(), (BNew - A).normalized());
+                const int rootParent = joints[static_cast<size_t>(rootIdx)].parent;
+                const Quat rRootParent = (rootParent >= 0) ? worldRots[static_cast<size_t>(rootParent)] : Quat::identity();
+                const Quat rRootNewWorld = (qSwingRoot * worldRots[static_cast<size_t>(rootIdx)]).normalized();
+                const Quat rootSolvedLocal = (rRootParent.conjugate() * rRootNewWorld).normalized();
+                locals[static_cast<size_t>(rootIdx)] = Quat::slerp(locals[static_cast<size_t>(rootIdx)], rootSolvedLocal, w);
+
+                world = engine->rig.computeWorld(locals, translations);
+                refreshWorldRots();
+
+                const Vec3 BAfter = matPos(world[static_cast<size_t>(midIdx)]);
+                const Vec3 CAfter = matPos(world[static_cast<size_t>(endIdx)]);
+                const Quat qSwingMid = Quat::fromTo((CAfter - BAfter).normalized(), (CNew - BAfter).normalized());
+                const int midParent = joints[static_cast<size_t>(midIdx)].parent;
+                const Quat rMidParent = (midParent >= 0) ? worldRots[static_cast<size_t>(midParent)] : Quat::identity();
+                const Quat rMidNewWorld = (qSwingMid * worldRots[static_cast<size_t>(midIdx)]).normalized();
+                const Quat midSolvedLocal = (rMidParent.conjugate() * rMidNewWorld).normalized();
+                locals[static_cast<size_t>(midIdx)] = Quat::slerp(locals[static_cast<size_t>(midIdx)], midSolvedLocal, w);
+
+                world = engine->rig.computeWorld(locals, translations);
+            }
+        }
+
+        const std::vector<Mat4>& ib = engine->rig.inverseBind();
+        for (size_t j = 0; j < n; ++j) {
+            const Mat4 skin = world[j] * ib[j];
+            std::memcpy(out_skin_matrices4x4 + j * 16, skin.m, 16 * sizeof(float));
+        }
+        return J;
+    } catch (const std::bad_alloc&) {
+        return static_cast<int32_t>(AF_ERR_OUT_OF_MEMORY);
+    } catch (...) {
+        return static_cast<int32_t>(AF_ERR_INTERNAL);
+    }
+}
+
 /* ==============================================================================================
  * Motion from another skeleton
  * ============================================================================================ */

@@ -258,6 +258,23 @@ public:
     }
     virtual int   faceKernelsActive() const { return 0; }
 
+    /* Interactive Pose Mode & 2-bone analytic limb IK over the GPU skinning block.
+       Passing nullptr/0 clears all pose overrides and hands control back to AnimationPlayer. */
+    virtual bool  setPoseOverride(const float* eulerDeg3PerJoint, int jointCount,
+                                  const float* hipsOffset3, const float* ikChains20) {
+        (void)eulerDeg3PerJoint; (void)jointCount; (void)hipsOffset3; (void)ikChains20;
+        return false;
+    }
+
+    /* Renders a deterministic offscreen RGBA8 frame at `(width, height)` (with optional alpha=0
+       silhouette cutout when `transparentCutout` is true) and writes top-down RGBA8 bytes into
+       `outRgbaTopDown`. Window targets automatically restore on the next `renderFrame()`. */
+    virtual bool  captureOffscreenRgba(int width, int height, bool transparentCutout,
+                                       float deltaSeconds, std::vector<uint8_t>* outRgbaTopDown) {
+        (void)width; (void)height; (void)transparentCutout; (void)deltaSeconds; (void)outRgbaTopDown;
+        return false;
+    }
+
     /* Waits for the GPU to idle. Needed before the engine frees or rebuilds buffers that the
        renderer may still be reading (e.g. before af_engine_destroy or a geometry rebuild). */
     virtual void waitIdle() = 0;

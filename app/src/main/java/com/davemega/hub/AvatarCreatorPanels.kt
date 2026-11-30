@@ -122,7 +122,9 @@ enum class CreatorCategory(val label: String, val glyph: String) {
     ACCESSORIES("Shoes & Gear", "\uD83E\uDD7E"),
     AUGMENTS("Augments", "\u26A1"),
     TATTOOS("Tattoos", "\u2736"),
-    MOTION("Animations", "\u25B6\uFE0F")
+    POSE("Pose & IK", "\uD83E\uDD38"),
+    MOTION("Animations", "\u25B6\uFE0F"),
+    BOOTH("Photo Booth", "\uD83D\uDCF8")
 }
 
 /**

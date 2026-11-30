@@ -171,6 +171,10 @@ public:
     }
     bool setFaceWeights(const float* weights, int count) override;
     int faceKernelsActive() const override { return faceKernels_; }
+    bool setPoseOverride(const float* eulerDeg3PerJoint, int jointCount,
+                         const float* hipsOffset3, const float* ikChains20) override;
+    bool captureOffscreenRgba(int width, int height, bool transparentCutout,
+                              float deltaSeconds, std::vector<uint8_t>* outRgbaTopDown) override;
     void waitIdle() override { glFinish(); }
     RendererStats stats() const override { return stats_; }
     std::vector<uint8_t> readbackPixels() const override { return verificationPixels_; }
@@ -197,6 +201,7 @@ private:
     void drawForwardPass();
     void drawBloom();
     void drawComposite();
+    void drawCompositeTo(GLuint targetFbo);
     void destroyTargets();
     void destroyAll();
     bool verifyResolvePath();
@@ -293,6 +298,16 @@ private:
     /* What plays when: the blend stack, the overlay and their clocks (af_anim_player.h). */
     AnimationPlayer player_;
     std::vector<float> skinBlock_;
+    bool poseOverrideActive_ = false;
+    std::vector<float> poseEulerDeg_;
+    int poseJointCount_ = 0;
+    float poseHipsOffset_[3] = {0.0f, 0.0f, 0.0f};
+    bool poseHasHipsOffset_ = false;
+    float poseIkChains_[20] = {};
+    bool poseHasIk_ = false;
+    bool transparentClear_ = false;
+    GLuint captureFbo_ = 0, captureTexture_ = 0;
+    int captureWidth_ = 0, captureHeight_ = 0;
     /* Face animation: one std140 block { vec4 boxMin, boxMax, params; vec4 kernels[4 * 64]; } at
        binding 4, filled by af_engine_pack_face. params.x is the number of kernels. The rig has
        54 kernels, so every channel can be on at once and none is left out. */
@@ -1563,20 +1578,32 @@ void GlRenderer::updateSkinnedAnimation(float deltaSeconds) {
     }
     af_animation_layer layers[AnimationPlayer::kMaxLayers];
     const int count = player_.advance(deltaSeconds, layers, AnimationPlayer::kMaxLayers);
-    if (count == 0) {
+    if (count == 0 && !poseOverrideActive_) {
         /* A fade to the rest pose has arrived: stop skinning, the vertex shader passes through. */
         if (skinActive_) bindPose();
         return;
     }
-    /* One clip at full weight goes the way it always went; anything more is blended. */
-    const bool single = count == 1 && layers[0].weight >= 1.0f && layers[0].mask == AF_MASK_FULL_BODY;
-    const int written = single
-        ? af_engine_evaluate_animation(engine_, layers[0].animation, layers[0].time_seconds, skinBlock_.data(), kMaxSkinJoints)
-        : af_engine_evaluate_layers(engine_, layers, count, skinBlock_.data(), kMaxSkinJoints);
+    int written = 0;
+    if (poseOverrideActive_) {
+        written = af_engine_evaluate_pose(
+            engine_,
+            count > 0 ? layers : nullptr, count,
+            poseJointCount_ > 0 ? poseEulerDeg_.data() : nullptr, poseJointCount_,
+            poseHasHipsOffset_ ? poseHipsOffset_ : nullptr,
+            poseHasIk_ ? poseIkChains_ : nullptr,
+            skinBlock_.data(), kMaxSkinJoints);
+    } else {
+        /* One clip at full weight goes the way it always went; anything more is blended. */
+        const bool single = count == 1 && layers[0].weight >= 1.0f && layers[0].mask == AF_MASK_FULL_BODY;
+        written = single
+            ? af_engine_evaluate_animation(engine_, layers[0].animation, layers[0].time_seconds, skinBlock_.data(), kMaxSkinJoints)
+            : af_engine_evaluate_layers(engine_, layers, count, skinBlock_.data(), kMaxSkinJoints);
+    }
     if (written != joints) {
-        AF_GL_LOGE("Animation %d (%d layer(s)) could not be evaluated (rc=%d, joints=%d); returning to the bind pose",
-                   layers[0].animation, count, written, joints);
+        AF_GL_LOGE("Pose/animation (%d layer(s), poseOverride=%d) could not be evaluated (rc=%d, joints=%d); returning to the bind pose",
+                   count, poseOverrideActive_ ? 1 : 0, written, joints);
         player_.reset();
+        poseOverrideActive_ = false;
         bindPose();
         return;
     }
@@ -1648,6 +1675,49 @@ bool GlRenderer::setFaceWeights(const float* weights, int count) {
     return true;
 }
 
+bool GlRenderer::setPoseOverride(const float* eulerDeg3PerJoint, int jointCount,
+                                 const float* hipsOffset3, const float* ikChains20) {
+    if ((!eulerDeg3PerJoint || jointCount <= 0) && !hipsOffset3 && !ikChains20) {
+        poseOverrideActive_ = false;
+        poseEulerDeg_.clear();
+        poseJointCount_ = 0;
+        poseHasHipsOffset_ = false;
+        poseHasIk_ = false;
+        return true;
+    }
+    if (!engine_ || !supportsSkinnedPlayback()) return false;
+    const int skinJoints = af_engine_skin_joint_count(engine_);
+    if (skinJoints <= 0 || skinJoints > kMaxSkinJoints) return false;
+    leaveCpuClip();
+
+    if (eulerDeg3PerJoint && jointCount > 0) {
+        poseJointCount_ = std::min(jointCount, kMaxSkinJoints);
+        poseEulerDeg_.assign(eulerDeg3PerJoint, eulerDeg3PerJoint + static_cast<size_t>(poseJointCount_) * 3u);
+    } else {
+        poseJointCount_ = 0;
+        poseEulerDeg_.clear();
+    }
+
+    if (hipsOffset3) {
+        poseHipsOffset_[0] = hipsOffset3[0];
+        poseHipsOffset_[1] = hipsOffset3[1];
+        poseHipsOffset_[2] = hipsOffset3[2];
+        poseHasHipsOffset_ = true;
+    } else {
+        poseHasHipsOffset_ = false;
+    }
+
+    if (ikChains20) {
+        std::memcpy(poseIkChains_, ikChains20, sizeof(poseIkChains_));
+        poseHasIk_ = true;
+    } else {
+        poseHasIk_ = false;
+    }
+
+    poseOverrideActive_ = (poseJointCount_ > 0) || poseHasHipsOffset_ || poseHasIk_;
+    return true;
+}
+
 /* Packs the kernels the present weights need and uploads them: at most 4 kB, and only when a
    weight has changed. */
 void GlRenderer::updateFace() {
@@ -1666,7 +1736,7 @@ void GlRenderer::updateFace() {
 void GlRenderer::updateAnimation(float deltaSeconds) {
     if (!engine_) return;
     updateFace();
-    if (player_.active()) {
+    if (player_.active() || poseOverrideActive_) {
         updateSkinnedAnimation(deltaSeconds);
         return;
     }
@@ -1773,7 +1843,11 @@ void GlRenderer::drawForwardPass() {
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
-    glClearColor(0.024f, 0.028f, 0.036f, 1.0f);
+    if (transparentClear_) {
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    } else {
+        glClearColor(0.024f, 0.028f, 0.036f, 1.0f);
+    }
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     glBindBufferRange(GL_UNIFORM_BUFFER, 0, cameraUbo_, GLintptr(frame) * cameraStride_, sizeof(CameraUbo));
@@ -1782,7 +1856,7 @@ void GlRenderer::drawForwardPass() {
     const bool debugMagenta = options_.debugMagenta;
 
     /* ---- studio ground ---- */
-    if (!debugMagenta && options_.groundPlane && engine_ && vertexCount_ > 0) {
+    if (!debugMagenta && options_.groundPlane && !transparentClear_ && engine_ && vertexCount_ > 0) {
         glUseProgram(groundProgram_);
         glBindVertexArray(groundVao_);
         glBindBuffer(GL_ARRAY_BUFFER, groundVbo_);
@@ -2063,7 +2137,11 @@ void GlRenderer::drawBloom() {
 }
 
 void GlRenderer::drawComposite() {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    drawCompositeTo(0);
+}
+
+void GlRenderer::drawCompositeTo(GLuint targetFbo) {
+    glBindFramebuffer(GL_FRAMEBUFFER, targetFbo);
     glViewport(0, 0, surfaceWidth_, surfaceHeight_);
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
@@ -2079,10 +2157,87 @@ void GlRenderer::drawComposite() {
                       sizeof(PostUbo));
     glDrawArrays(GL_TRIANGLES, 0, 3);
     ++drawCalls_;
-    /* The window's default framebuffer has no depth; restore the state the next frame expects. */
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
-    glClear(GL_DEPTH_BUFFER_BIT);
+    if (targetFbo == 0) {
+        /* The window's default framebuffer has no depth; restore the state the next frame expects. */
+        glClear(GL_DEPTH_BUFFER_BIT);
+    }
+}
+
+bool GlRenderer::captureOffscreenRgba(int width, int height, bool transparentCutout,
+                                      float deltaSeconds, std::vector<uint8_t>* outRgbaTopDown) {
+    if (!outRgbaTopDown || contextLost_ || display_ == EGL_NO_DISPLAY || context_ == EGL_NO_CONTEXT) {
+        return false;
+    }
+    const int targetW = std::max(64, std::min(2048, width));
+    const int targetH = std::max(64, std::min(2048, height));
+
+    if (eglGetCurrentContext() != context_) {
+        if (eglMakeCurrent(display_, surface_, surface_, context_) != EGL_TRUE) {
+            return false;
+        }
+    }
+
+    if (targetsDirty_) {
+        targetsDirty_ = false;
+        destroyTargets();
+        std::string err;
+        if (!createTargets(&err)) return false;
+        activeTargetOptions_ = options_;
+    }
+
+    if (targetW != surfaceWidth_ || targetH != surfaceHeight_) {
+        if (!resize(targetW, targetH)) return false;
+    }
+
+    if (captureFbo_ == 0 || captureTexture_ == 0 || captureWidth_ != targetW || captureHeight_ != targetH) {
+        if (captureFbo_) { glDeleteFramebuffers(1, &captureFbo_); captureFbo_ = 0; }
+        if (captureTexture_) { glDeleteTextures(1, &captureTexture_); captureTexture_ = 0; }
+        if (!makeFramebufferWithTexture(&captureFbo_, &captureTexture_, targetW, targetH,
+                                        GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, false)) {
+            return false;
+        }
+        captureWidth_ = targetW;
+        captureHeight_ = targetH;
+    }
+
+    const bool prevSkeleton = skeletonVisible_;
+    if (transparentCutout) skeletonVisible_ = false;
+    transparentClear_ = transparentCutout;
+
+    stats_.frames++;
+    drawCalls_ = 0;
+    triangles_ = 0;
+    updateAnimation(deltaSeconds);
+    updateScene(deltaSeconds);
+    ensureGeometryBuffers();
+    drawShadowPass();
+    drawForwardPass();
+    drawBloom();
+    drawCompositeTo(captureFbo_);
+
+    transparentClear_ = false;
+    skeletonVisible_ = prevSkeleton;
+
+    const size_t rowBytes = static_cast<size_t>(targetW) * 4u;
+    std::vector<uint8_t> bottomUp(rowBytes * static_cast<size_t>(targetH));
+    glBindFramebuffer(GL_FRAMEBUFFER, captureFbo_);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, targetW, targetH, GL_RGBA, GL_UNSIGNED_BYTE, bottomUp.data());
+    const GLenum readErr = glGetError();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (readErr != GL_NO_ERROR) {
+        return false;
+    }
+
+    outRgbaTopDown->resize(rowBytes * static_cast<size_t>(targetH));
+    for (int y = 0; y < targetH; ++y) {
+        const uint8_t* srcRow = bottomUp.data() + static_cast<size_t>(targetH - 1 - y) * rowBytes;
+        uint8_t* dstRow = outRgbaTopDown->data() + static_cast<size_t>(y) * rowBytes;
+        std::memcpy(dstRow, srcRow, rowBytes);
+    }
+    return true;
 }
 
 void GlRenderer::renderFrame(float deltaSeconds) {
@@ -2386,6 +2541,9 @@ void GlRenderer::destroyTargets() {
     };
     dropFbo(&hdrFbo_, &hdrTexture_);
     dropFbo(&shadowFbo_, &shadowTexture_);
+    dropFbo(&captureFbo_, &captureTexture_);
+    captureWidth_ = 0;
+    captureHeight_ = 0;
     for (int i = 0; i < 5; ++i) dropFbo(&bloomFbo_[i], &bloomTexture_[i]);
     if (msaaFbo_) { glDeleteFramebuffers(1, &msaaFbo_); msaaFbo_ = 0; }
     if (msaaColorRb_) { glDeleteRenderbuffers(1, &msaaColorRb_); msaaColorRb_ = 0; }

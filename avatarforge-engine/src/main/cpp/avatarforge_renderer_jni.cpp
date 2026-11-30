@@ -1414,6 +1414,125 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeImportMotions(
     return env->NewStringUTF(line.c_str());
 }
 
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeGetJointNames(
+    JNIEnv* env, jobject, jlong handle) {
+    auto* session = reinterpret_cast<NativeAvatarSession*>(handle);
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (!stringClass) return nullptr;
+    int count = 0;
+    if (session && session->engine && session->renderer && session->renderer->supportsSkinnedPlayback()) {
+        count = std::max(0, std::min(128, static_cast<int>(af_engine_joint_count(session->engine))));
+    }
+    jobjectArray result = env->NewObjectArray(count, stringClass, nullptr);
+    if (!result) return nullptr;
+    for (int i = 0; i < count; ++i) {
+        af_joint_info info{};
+        if (af_engine_joint_info(session->engine, i, &info) != AF_OK) {
+            info.name[0] = '\0';
+        }
+        info.name[sizeof(info.name) - 1] = '\0';
+        jstring text = env->NewStringUTF(info.name);
+        if (!text) return result;
+        env->SetObjectArrayElement(result, i, text);
+        env->DeleteLocalRef(text);
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeSetPoseOverride(
+    JNIEnv* env, jobject, jlong handle, jfloatArray eulerDeg, jfloatArray hipsOffset, jfloatArray ikChains) {
+    auto* session = reinterpret_cast<NativeAvatarSession*>(handle);
+    if (!session || !session->renderer) return JNI_FALSE;
+
+    std::vector<jfloat> eulerBuf;
+    int jointCount = 0;
+    if (eulerDeg) {
+        const jsize len = env->GetArrayLength(eulerDeg);
+        if (len >= 3) {
+            const jsize clamped = std::min<jsize>(128 * 3, (len / 3) * 3);
+            eulerBuf.resize(static_cast<size_t>(clamped));
+            env->GetFloatArrayRegion(eulerDeg, 0, clamped, eulerBuf.data());
+            if (env->ExceptionCheck()) return JNI_FALSE;
+            jointCount = static_cast<int>(clamped / 3);
+        }
+    }
+
+    jfloat hipsBuf[3] = {0.0f, 0.0f, 0.0f};
+    bool hasHips = false;
+    if (hipsOffset && env->GetArrayLength(hipsOffset) >= 3) {
+        env->GetFloatArrayRegion(hipsOffset, 0, 3, hipsBuf);
+        if (env->ExceptionCheck()) return JNI_FALSE;
+        hasHips = (std::fabs(hipsBuf[0]) > 1e-5f || std::fabs(hipsBuf[1]) > 1e-5f || std::fabs(hipsBuf[2]) > 1e-5f);
+    }
+
+    jfloat ikBuf[20] = {};
+    bool hasIk = false;
+    if (ikChains && env->GetArrayLength(ikChains) >= 20) {
+        env->GetFloatArrayRegion(ikChains, 0, 20, ikBuf);
+        if (env->ExceptionCheck()) return JNI_FALSE;
+        for (int c = 0; c < 4; ++c) {
+            if (ikBuf[c * 5] > 0.0005f) { hasIk = true; break; }
+        }
+    }
+
+    return jniBarrier<jboolean>(env, "AvatarForge pose override", JNI_FALSE, [&]() -> jboolean {
+        return session->renderer->setPoseOverride(
+            jointCount > 0 ? eulerBuf.data() : nullptr,
+            jointCount,
+            hasHips ? hipsBuf : nullptr,
+            hasIk ? ikBuf : nullptr
+        ) ? JNI_TRUE : JNI_FALSE;
+    });
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeCaptureOffscreenFrame(
+    JNIEnv* env, jobject, jlong handle, jint width, jint height, jboolean transparentCutout, jfloat deltaSeconds) {
+    auto* session = reinterpret_cast<NativeAvatarSession*>(handle);
+    if (!session || !session->renderer || width <= 0 || height <= 0) return nullptr;
+
+    const int targetW = std::max(64, std::min(2048, static_cast<int>(width)));
+    const int targetH = std::max(64, std::min(2048, static_cast<int>(height)));
+    std::vector<uint8_t> rgba;
+    const jboolean ok = jniBarrier<jboolean>(env, "AvatarForge offscreen capture", JNI_FALSE, [&]() -> jboolean {
+        if (session->cameraGliding) {
+            session->camera = session->targetCamera;
+            session->cameraGliding = false;
+            session->renderer->setCamera(session->camera);
+        }
+        if (deltaSeconds > 0.0f && !session->userFaceOverride && session->engine && session->renderer->supportsFaceAnimation()) {
+            const float relYaw = session->allForeignSubmeshes
+                ? af::wrapAngleDeltaDeg(session->camera.yawDeg, session->initialCamera.yawDeg)
+                : af::wrapAngleDeltaDeg(session->initialCamera.yawDeg, session->camera.yawDeg);
+            std::array<float, 52> weights{};
+            if (session->microLife.step(deltaSeconds, relYaw, session->camera.pitchDeg, &weights)) {
+                session->renderer->setFaceWeights(weights.data(), 52);
+            }
+        }
+        return session->renderer->captureOffscreenRgba(
+            targetW, targetH, transparentCutout == JNI_TRUE, std::max(0.0f, deltaSeconds), &rgba
+        ) ? JNI_TRUE : JNI_FALSE;
+    });
+    if (ok != JNI_TRUE) return nullptr;
+
+    const size_t pixelCount = static_cast<size_t>(targetW) * static_cast<size_t>(targetH);
+    if (rgba.size() != pixelCount * 4u) return nullptr;
+
+    std::vector<jint> argb(pixelCount);
+    for (size_t i = 0; i < pixelCount; ++i) {
+        const uint32_t r = rgba[i * 4u + 0];
+        const uint32_t g = rgba[i * 4u + 1];
+        const uint32_t b = rgba[i * 4u + 2];
+        const uint32_t a = rgba[i * 4u + 3];
+        argb[i] = static_cast<jint>((a << 24u) | (r << 16u) | (g << 8u) | b);
+    }
+    jintArray out = env->NewIntArray(static_cast<jsize>(pixelCount));
+    if (out) env->SetIntArrayRegion(out, 0, static_cast<jsize>(pixelCount), argb.data());
+    return out;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeDestroy(
     JNIEnv*, jobject, jlong handle) {

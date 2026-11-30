@@ -84,7 +84,16 @@ import com.davemega.hub.avatarforge.animation.ExpressionPreset
 import com.davemega.hub.avatarforge.animation.ExpressionPresets
 import com.davemega.hub.avatarforge.animation.JointMask
 import com.davemega.hub.avatarforge.animation.SpeechEmotion
+import com.davemega.hub.avatarforge.pose.AvatarPose
+import com.davemega.hub.avatarforge.pose.AvatarPoseLibrary
+import com.davemega.hub.export.AvatarGifExporter
+import com.davemega.hub.export.AvatarGlesMp4Exporter
 import com.davemega.hub.export.AvatarMp4Exporter
+import com.davemega.hub.export.ExportArtifact
+import com.davemega.hub.export.PhotoBoothAspectPreset
+import com.davemega.hub.export.PhotoBoothBackdrop
+import com.davemega.hub.export.PhotoBoothComposer
+import com.davemega.hub.export.TurntableSweepPreset
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -269,12 +278,29 @@ fun AvatarStudioScreen(
     var mp4Status by remember(avatarUri) { mutableStateOf("") }
     var lastExportedMp4 by remember(avatarUri) { mutableStateOf<File?>(null) }
 
+    // Pose Mode (FK + 2-bone IK + saved JSON library) & Photo/Video Booth state
+    val poseStorageDir = remember(context) { File(context.filesDir, "avatar_poses") }
+    var rigJointNames by remember(avatarUri) { mutableStateOf<List<String>>(emptyList()) }
+    var currentPose by remember { mutableStateOf(AvatarPose.neutral()) }
+    var savedPoses by remember { mutableStateOf<List<AvatarPose>>(emptyList()) }
+    var boothAspect by remember { mutableStateOf(PhotoBoothAspectPreset.PORTRAIT_4_5) }
+    var boothBackdrop by remember { mutableStateOf(PhotoBoothBackdrop.TRANSPARENT_CUTOUT) }
+    var boothSweep by remember { mutableStateOf(TurntableSweepPreset.ORBIT_360) }
+    var boothExporting by remember { mutableStateOf(false) }
+    var boothProgress by remember { mutableStateOf(0f) }
+    var boothStatus by remember(avatarUri) { mutableStateOf("") }
+    var lastBoothArtifact by remember { mutableStateOf<ExportArtifact?>(null) }
+
+    LaunchedEffect(poseStorageDir) {
+        savedPoses = withContext(Dispatchers.IO) { AvatarPoseLibrary.loadSavedPoses(poseStorageDir) }
+    }
+
     var generationJob by remember { mutableStateOf<Job?>(null) }
     var isAutoRigging by remember { mutableStateOf(false) }
     var autoRigStatus by remember { mutableStateOf("") }
     var autoPlayAfterRig by remember { mutableStateOf(false) }
     val generating = generationJob?.isActive == true
-    val controlsEnabled = !generating && !isImporting && !mp4Exporting && !isImportingMotion
+    val controlsEnabled = !generating && !isImporting && !mp4Exporting && !boothExporting && !isImportingMotion
     val isDiagnosticActive = pixelDiagnosticPath != null && avatarUri?.path == pixelDiagnosticPath
     val isStaticImportedMesh = importedFile != null &&
         (fileSummary?.skinCount ?: 0) == 0 &&
@@ -598,20 +624,202 @@ fun AvatarStudioScreen(
         generationStatus = "Studio Lighting: ${next.label}"
     }
 
-    fun capturePhoto() {
+    fun runBoothPngCapture() {
         val view = avatarView
         if (view == null) {
-            Toast.makeText(context, "Render a 3D avatar first to capture an HD photo.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Render a 3D avatar in the GLES Studio first.", Toast.LENGTH_SHORT).show()
             return
         }
-        snapshotStatus = "Capturing HD studio snapshot…"
-        view.captureStudioSnapshot { result ->
-            snapshotStatus = result.fold(
-                onSuccess = { file -> "HD photo saved: ${file.name}" },
-                onFailure = { err -> "Snapshot failed: ${err.message ?: "unknown error"}" }
+        if (boothExporting) return
+        boothExporting = true
+        boothProgress = 0.25f
+        boothStatus = "Rendering ${boothAspect.photoWidth}×${boothAspect.photoHeight} ${boothBackdrop.label} PNG…"
+        snapshotStatus = boothStatus
+        scope.launch {
+            val outcome = runCatching {
+                PhotoBoothComposer.capturePhotoBoothPng(
+                    context = context,
+                    surfaceView = view,
+                    aspect = boothAspect,
+                    backdrop = boothBackdrop,
+                    saveToGallery = true,
+                )
+            }
+            boothExporting = false
+            boothProgress = 1f
+            outcome.fold(
+                onSuccess = { artifact ->
+                    lastBoothArtifact = artifact
+                    boothStatus = "Saved ${artifact.summary} to Gallery."
+                    snapshotStatus = boothStatus
+                    Toast.makeText(context, boothStatus, Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { err ->
+                    boothStatus = "PNG capture failed: ${err.message ?: err.javaClass.simpleName}"
+                    snapshotStatus = boothStatus
+                    Toast.makeText(context, boothStatus, Toast.LENGTH_SHORT).show()
+                }
             )
-            Toast.makeText(context, snapshotStatus, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    fun runBoothGifExport() {
+        val view = avatarView
+        if (view == null) {
+            Toast.makeText(context, "Switch to the GLES Studio viewport to export an animated GIF.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (boothExporting) return
+        boothExporting = true
+        boothProgress = 0f
+        boothStatus = "Encoding ${boothAspect.gifWidth}×${boothAspect.gifHeight} ${boothBackdrop.label} GIF89a…"
+        scope.launch {
+            val outcome = runCatching {
+                AvatarGifExporter.recordGlesGif(
+                    context = context,
+                    surfaceView = view,
+                    aspect = boothAspect,
+                    backdrop = boothBackdrop,
+                    sweep = boothSweep,
+                    fps = 12,
+                    saveToGallery = true,
+                    onProgress = { p -> boothProgress = p },
+                )
+            }
+            boothExporting = false
+            outcome.fold(
+                onSuccess = { artifact ->
+                    lastBoothArtifact = artifact
+                    val kb = artifact.file.length() / 1024L
+                    boothStatus = "Saved ${artifact.summary} ($kb KiB) to Gallery."
+                    Toast.makeText(context, boothStatus, Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { err ->
+                    boothStatus = "GIF export failed: ${err.message ?: err.javaClass.simpleName}"
+                    Toast.makeText(context, boothStatus, Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
+
+    fun runBoothMp4Export() {
+        if (boothExporting || mp4Exporting) return
+        val glesView = avatarView
+        val filView = filamentPreviewView
+        if (glesView != null && !useFilamentAnimationPreview) {
+            boothExporting = true
+            boothProgress = 0f
+            boothStatus = "Encoding ${boothAspect.videoWidth}×${boothAspect.videoHeight} H.264 MP4…"
+            mp4Exporting = true
+            mp4Progress = 0f
+            mp4Status = boothStatus
+            scope.launch {
+                val outcome = runCatching {
+                    AvatarGlesMp4Exporter.recordTurntableMp4(
+                        context = context,
+                        surfaceView = glesView,
+                        aspect = boothAspect,
+                        backdrop = boothBackdrop,
+                        sweep = boothSweep,
+                        fps = 24,
+                        saveToGallery = true,
+                        onProgress = { p ->
+                            boothProgress = p
+                            mp4Progress = p
+                        },
+                    )
+                }
+                boothExporting = false
+                mp4Exporting = false
+                outcome.fold(
+                    onSuccess = { artifact ->
+                        lastBoothArtifact = artifact
+                        lastExportedMp4 = artifact.file
+                        val kb = artifact.file.length() / 1024L
+                        boothStatus = "Saved ${artifact.summary} ($kb KiB) to Gallery."
+                        mp4Status = boothStatus
+                        Toast.makeText(context, boothStatus, Toast.LENGTH_SHORT).show()
+                    },
+                    onFailure = { err ->
+                        boothStatus = "MP4 export failed: ${err.message ?: err.javaClass.simpleName}"
+                        mp4Status = boothStatus
+                        Toast.makeText(context, boothStatus, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+            return
+        }
+
+        if (filView != null) {
+            boothExporting = true
+            boothProgress = 0f
+            mp4Exporting = true
+            mp4Progress = 0f
+            val w = boothAspect.videoWidth and -2
+            val h = boothAspect.videoHeight and -2
+            boothStatus = "Encoding ${w}×${h} 30 fps H.264 MP4…"
+            mp4Status = boothStatus
+            scope.launch {
+                val result = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val outDir = PhotoBoothComposer.exportDirectory(context, "videos")
+                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                        val outFile = File(outDir, "avatar_preview_${w}x${h}_$stamp.mp4")
+                        AvatarMp4Exporter.exportMp4(
+                            view = filView,
+                            file = outFile,
+                            width = w,
+                            height = h,
+                            fps = 30,
+                            seconds = boothSweep.durationSec.roundToInt().coerceIn(3, 12),
+                            turntable = boothSweep.yawDegrees != 0f,
+                            onProgress = { p ->
+                                boothProgress = p
+                                mp4Progress = p
+                            }
+                        )
+                    }
+                }
+                boothExporting = false
+                mp4Exporting = false
+                result.fold(
+                    onSuccess = { exported ->
+                        val galleryUri = runCatching {
+                            PhotoBoothComposer.saveFileToMediaStore(
+                                context = context,
+                                sourceFile = exported.file,
+                                displayName = exported.file.name,
+                                mimeType = "video/mp4",
+                                isVideo = true,
+                            )
+                        }.getOrNull()
+                        val artifact = ExportArtifact(
+                            file = exported.file,
+                            galleryUri = galleryUri,
+                            mimeType = "video/mp4",
+                            width = w,
+                            height = h,
+                            summary = "${boothAspect.badge} Turntable MP4 (${w}×${h})",
+                        )
+                        lastBoothArtifact = artifact
+                        lastExportedMp4 = exported.file
+                        val kb = exported.container.bytes / 1024L
+                        boothStatus = "Exported ${exported.file.name} ($kb KiB · ${exported.framesSubmitted} frames)."
+                        mp4Status = boothStatus
+                    },
+                    onFailure = { err ->
+                        boothStatus = "MP4 export failed: ${err.message ?: err.javaClass.simpleName}"
+                        mp4Status = boothStatus
+                    }
+                )
+            }
+        } else {
+            Toast.makeText(context, "Render or load a 3D avatar first.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun capturePhoto() {
+        runBoothPngCapture()
     }
 
     @Composable
@@ -694,12 +902,18 @@ fun AvatarStudioScreen(
                                 view.setFaceChannelsListener { channels ->
                                     if (viewportActive.get()) faceChannels = channels
                                 }
+                                view.setJointNamesListener { joints ->
+                                    if (viewportActive.get()) rigJointNames = joints
+                                }
                                 val initialLight = if (isDiagnosticSession) LightingPreset.STUDIO else selectedLightingPreset
                                 view.setLightingPreset(initialLight)
                                 view.setSkeletonVisible(showSkeleton)
                                 view.setFlatShading(flatShading)
                                 view.setAutoTurntable(autoTurntable)
                                 view.setLiveMicroLife(liveMicroLife)
+                                if (!isDiagnosticSession && !currentPose.isIdentity) {
+                                    view.applyPose(currentPose)
+                                }
                                 speechController?.bindSurfaceView(view)
                                 avatarView = view
                             }
@@ -1227,7 +1441,77 @@ fun AvatarStudioScreen(
                 }
                 DetailsAddOnsRow(appearance, palette, controlsEnabled) { updateAppearance(it) }
             }
+            CreatorCategory.POSE -> {
+                val rigReady = avatarView != null && (liveJointCount > 0 || rigJointNames.isNotEmpty())
+                PoseAndIkStudioPanel(
+                    palette = palette,
+                    currentPose = currentPose,
+                    savedPoses = savedPoses,
+                    rigReady = rigReady,
+                    onPoseChange = { nextPose ->
+                        currentPose = nextPose
+                        avatarView?.applyPose(nextPose)
+                    },
+                    onSavePose = { poseName ->
+                        val slug = "saved_${System.currentTimeMillis()}"
+                        val toSave = currentPose.copy(id = slug, name = poseName, category = "Saved", builtIn = false)
+                        currentPose = toSave
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                AvatarPoseLibrary.savePoseToDisk(poseStorageDir, toSave)
+                            }
+                            savedPoses = withContext(Dispatchers.IO) {
+                                AvatarPoseLibrary.loadSavedPoses(poseStorageDir)
+                            }
+                            Toast.makeText(context, "Saved pose \"${toSave.name}\"", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDeleteSavedPose = { poseId ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                AvatarPoseLibrary.deleteSavedPose(poseStorageDir, poseId)
+                            }
+                            savedPoses = withContext(Dispatchers.IO) {
+                                AvatarPoseLibrary.loadSavedPoses(poseStorageDir)
+                            }
+                            if (currentPose.id == poseId) {
+                                currentPose = AvatarPose.neutral()
+                                avatarView?.clearPose()
+                            }
+                        }
+                    },
+                    onCopyPoseJson = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("AvatarForge Pose JSON", currentPose.toJson()))
+                        Toast.makeText(context, "Pose JSON copied to clipboard.", Toast.LENGTH_SHORT).show()
+                    },
+                    onImportPoseJsonFromClipboard = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        if (clipText.isBlank()) {
+                            Toast.makeText(context, "Clipboard is empty.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            runCatching { AvatarPose.fromJson(clipText) }.fold(
+                                onSuccess = { imported ->
+                                    currentPose = imported
+                                    avatarView?.applyPose(imported)
+                                    Toast.makeText(context, "Applied pose \"${imported.name}\"", Toast.LENGTH_SHORT).show()
+                                },
+                                onFailure = { err ->
+                                    Toast.makeText(context, "Invalid Pose JSON: ${err.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    },
+                )
+            }
             CreatorCategory.MOTION -> {
+                OutlinedButton(
+                    onClick = { category = CreatorCategory.BOOTH },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("\uD83D\uDCF8 Open Photo / GIF / Turntable MP4 Booth \u2192")
+                }
                 MotionAndVideoPanel(
                     useFilamentAnimationPreview = useFilamentAnimationPreview,
                     animationCount = animationCount,
@@ -1257,44 +1541,7 @@ fun AvatarStudioScreen(
                     mp4Progress = mp4Progress,
                     mp4Status = mp4Status,
                     lastExportedMp4 = lastExportedMp4,
-                    onExportMp4 = {
-                        val preview = filamentPreviewView ?: return@MotionAndVideoPanel
-                        mp4Exporting = true
-                        mp4Progress = 0f
-                        mp4Status = "Encoding 720x1280 30 fps H.264 MP4…"
-                        scope.launch {
-                            val result = withContext(Dispatchers.Default) {
-                                runCatching {
-                                    val outDir = context.getExternalFilesDir("exports")
-                                        ?: File(context.filesDir, "avatars").apply { mkdirs() }
-                                    outDir.mkdirs()
-                                    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                    val outFile = File(outDir, "avatar_preview_$stamp.mp4")
-                                    AvatarMp4Exporter.exportMp4(
-                                        view = preview,
-                                        file = outFile,
-                                        width = 720,
-                                        height = 1280,
-                                        fps = 30,
-                                        seconds = 6,
-                                        turntable = mp4Turntable,
-                                        onProgress = { p -> mp4Progress = p }
-                                    )
-                                }
-                            }
-                            mp4Exporting = false
-                            result.fold(
-                                onSuccess = { exported ->
-                                    lastExportedMp4 = exported.file
-                                    val kb = exported.container.bytes / 1024L
-                                    mp4Status = "Exported ${exported.file.name} ($kb KiB · ${exported.framesSubmitted} frames)."
-                                },
-                                onFailure = { err ->
-                                    mp4Status = "MP4 export failed: ${err.message ?: err.javaClass.simpleName}"
-                                }
-                            )
-                        }
-                    },
+                    onExportMp4 = ::runBoothMp4Export,
                     onShareMp4 = { file -> shareAppFile(file, "video/mp4", "Share exported MP4 video") },
                     avatarLibrary = avatarLibrary,
                     avatarClips = avatarClips,
@@ -1349,6 +1596,34 @@ fun AvatarStudioScreen(
                     canAutoRig = importedFile != null && !GlbPreviewRouting.isAvatarForgeExport(fileSummary) && engineHealth.usable,
                     isAutoRigging = isAutoRigging,
                     onAutoRig = ::triggerAutoRigImported
+                )
+            }
+            CreatorCategory.BOOTH -> {
+                val rendererReady = (avatarView != null && !useFilamentAnimationPreview) || filamentPreviewView != null
+                PhotoVideoBoothPanel(
+                    palette = palette,
+                    aspect = boothAspect,
+                    onSelectAspect = { boothAspect = it },
+                    backdrop = boothBackdrop,
+                    onSelectBackdrop = { boothBackdrop = it },
+                    sweep = boothSweep,
+                    onSelectSweep = { boothSweep = it },
+                    rendererReady = rendererReady,
+                    isExporting = boothExporting || mp4Exporting,
+                    exportProgress = if (boothExporting) boothProgress else mp4Progress,
+                    exportStatus = boothStatus.ifBlank { mp4Status },
+                    lastArtifact = lastBoothArtifact,
+                    onCapturePng = ::runBoothPngCapture,
+                    onExportGif = ::runBoothGifExport,
+                    onExportMp4 = ::runBoothMp4Export,
+                    onShareLastArtifact = { artifact ->
+                        PhotoBoothComposer.shareMediaFile(
+                            context = context,
+                            file = artifact.file,
+                            mimeType = artifact.mimeType,
+                            chooserTitle = "Share ${artifact.summary}",
+                        )
+                    },
                 )
             }
         }

@@ -535,6 +535,19 @@ typedef struct af_animation_layer {
 
 int32_t af_engine_evaluate_layers(const af_engine* engine, const af_animation_layer* layers, int32_t layer_count,
                                   float* out_skin_matrices4x4, int32_t max_joints);
+/*
+ * Evaluates optional animation layers, then applies per-joint local Euler overrides
+ * (`joint_euler_deg`: 3 * euler_joint_count floats in degrees [pitchX, yawY, rollZ]), optional
+ * pelvis/hips translation offset (`hips_offset_xyz`: 3 floats in metres), and analytic 2-bone
+ * limb IK (`ik_chains20`: 4 chains x 5 floats [weight, dx, dy, dz, swivelDeg] for
+ * 0=Left Arm, 1=Right Arm, 2=Left Leg, 3=Right Leg). Returns joint count written or negative error.
+ */
+int32_t af_engine_evaluate_pose(const af_engine* engine,
+                                const af_animation_layer* layers, int32_t layer_count,
+                                const float* joint_euler_deg, int32_t euler_joint_count,
+                                const float* hips_offset_xyz,
+                                const float* ik_chains20,
+                                float* out_skin_matrices4x4, int32_t max_joints);
 /* 1 when `joint` (index as in af_vertex::joints) is covered by `mask`, else 0. */
 float   af_engine_joint_mask_weight(const af_engine* engine, int32_t mask, int32_t joint);
 

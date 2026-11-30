@@ -211,6 +211,16 @@ fun CategoryVectorIcon(
                 }
                 drawPath(p, tint, style = stroke)
             }
+            CreatorCategory.POSE -> {
+                drawCircle(tint, radius = w * 0.12f, center = Offset(w * 0.50f, h * 0.20f), style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.34f), Offset(w * 0.48f, h * 0.62f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.72f, h * 0.32f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.72f, h * 0.32f), Offset(w * 0.84f, h * 0.16f), strokeWidth = sw)
+                drawCircle(tint, radius = w * 0.065f, center = Offset(w * 0.84f, h * 0.16f))
+                drawLine(tint, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.24f, h * 0.50f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.48f, h * 0.62f), Offset(w * 0.34f, h * 0.88f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.48f, h * 0.62f), Offset(w * 0.66f, h * 0.88f), strokeWidth = sw)
+            }
             CreatorCategory.MOTION -> {
                 drawCircle(tint, radius = w * 0.38f, center = Offset(w * 0.50f, h * 0.50f), style = stroke)
                 val tri = Path().apply {
@@ -220,6 +230,21 @@ fun CategoryVectorIcon(
                     close()
                 }
                 drawPath(tri, tint)
+            }
+            CreatorCategory.BOOTH -> {
+                val cam = Path().apply {
+                    moveTo(w * 0.14f, h * 0.34f)
+                    lineTo(w * 0.32f, h * 0.34f)
+                    lineTo(w * 0.38f, h * 0.22f)
+                    lineTo(w * 0.62f, h * 0.22f)
+                    lineTo(w * 0.68f, h * 0.34f)
+                    lineTo(w * 0.86f, h * 0.34f)
+                    lineTo(w * 0.86f, h * 0.80f)
+                    lineTo(w * 0.14f, h * 0.80f)
+                    close()
+                }
+                drawPath(cam, tint, style = stroke)
+                drawCircle(tint, radius = w * 0.15f, center = Offset(w * 0.50f, h * 0.56f), style = stroke)
             }
         }
     }

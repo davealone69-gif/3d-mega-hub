@@ -263,6 +263,14 @@ if(BUILD_TESTING AND NOT ANDROID)
     target_link_libraries(af_autorig_test PRIVATE afcore)
     add_test(NAME autorig_regression COMMAND af_autorig_test)
 
+    add_executable(af_pose_ik_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/pose_ik_regression_test.cpp)
+    target_include_directories(af_pose_ik_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(af_pose_ik_test PRIVATE afcore)
+    add_test(NAME pose_ik_regression COMMAND af_pose_ik_test)
+
     add_executable(af_autorig_cli
         ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/autorig_cli.cpp)
     target_include_directories(af_autorig_cli PRIVATE
