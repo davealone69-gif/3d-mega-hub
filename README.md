@@ -751,3 +751,39 @@ Fresh debug and signed-preview artifacts exist for `133ec37b4cb560d1faff5dc8329a
 **NOT READY.** The imported-GLB renderer job failed, the required production generated-GLB SurfaceView test has no exact-SHA run, and APK-level inspection is outstanding. Passing build jobs and emulator install/launch cannot override these missing/failed gates. Do not distribute either artifact as the first READY test APK.
 
 This monitor update is documentation-only. No application source was changed, no branch was created, no force-push occurred, PR #9 remains unmerged, and `main` remains untouched. This README update creates a new branch head; all evidence above applies only to `133ec37b4cb560d1faff5dc8329ac6bb5e8ffea3`. Re-fetch PR metadata and the branch ref, then require fresh exact-head Actions and APK evidence for the new head.
+
+
+## Exact-head Android test APK monitor update — 2026-11-30 (inspected SHA `2408bb361b95b0c1ee45a47884f6bcbcddc26d37`)
+
+**Decision: NOT READY.** Fresh PR #9 metadata and the branch ref both resolve to `integration/avatarforge-renderer-port` at `2408bb361b95b0c1ee45a47884f6bcbcddc26d37`. PR #9 is open, targets `main`, and is not merged.
+
+### All GitHub Actions workflow runs for this exact SHA
+
+The commit's GitHub check-suite/check-run endpoints report four check suites total: two GitHub Actions suites and two external-app suites (`trae-ai`, `freebuff-web`). The two GitHub Actions workflow runs are:
+
+- [Android CI #46231386491](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491), event `push`: **FAILURE**.
+  - Native C++ sampling regression, job [141247803681](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491/job/141247803681): **PASS**.
+  - Android lint, job [141247803667](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491/job/141247803667): **PASS**.
+  - Unit tests, job [141247803649](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491/job/141247803649): **PASS**.
+  - Debug APK build, job [141247803648](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491/job/141247803648): **PASS**; fresh exact-SHA debug APK artifact [15298505665](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491/artifacts/15298505665) was uploaded.
+  - Release R8/minification, job [141247803590](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491/job/141247803590): **PASS**.
+  - AvatarForge GLES GLB render smoke, job [141247803431](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491/job/141247803431): **FAIL**. Its step is explicitly `Run real imported-GLB AvatarForge GLES renderer test`, and its log records `AvatarForgeRendererSmokeTest#importedBundledGlbUsesAvatarForgeGlesAndProducesVisibleGeometry` as failed, followed by `Instrumentation run failed due to keyDispatchingTimedOut`. This is an imported-GLB smoke, not the required generated-GLB production SurfaceView test. Renderer evidence artifact [15298153230](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386491/artifacts/15298153230) was uploaded after failure.
+
+- [Release preview and Android emulator smoke #46231386486](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386486), event `push`: **SUCCESS**.
+  - Signed release preview, job [141247769266](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386486/job/141247769266): **PASS**, using an ephemeral CI signing key; artifact [15297444733](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386486/artifacts/15297444733) was produced for this SHA.
+  - Emulator install/launch smoke, job [141247769088](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386486/job/141247769088): **PASS**. Install/launch is not production render evidence.
+  - Emulator diagnostics artifact [15298535759](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/46231386486/artifacts/15298535759) was also uploaded.
+
+### Required production generated-GLB-to-GLES SurfaceView test
+
+**MISSING on this exact SHA.** The test source exists at `app/src/androidTest/java/com/davemega/hub/avatarforge/GeneratedAvatarRuntimeTest.kt` as `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView`. The dedicated workflow `.github/workflows/avatarforge-generated-runtime.yml` and its script exist on this branch, but no run of that workflow is associated with this SHA.
+
+The workflow file is **absent from `main`** (the base branch; GitHub contents lookup returned 404). Since PR #9 targets `main`, its pull-request trigger cannot load this workflow from the base branch. Its `workflow_dispatch` trigger would need a manual dispatch against this branch. No dispatch for this SHA is present in the exact-commit check suites or workflow-run evidence.
+
+### APK inspection boundary and readiness decision
+
+Fresh exact-SHA debug APK and signed-preview artifacts exist, but neither APK binary was downloaded and independently inspected because the required production render gate is absent and the only renderer instrumentation job failed. APK package/application ID, APK signing certificate/signature and APK-file SHA-256 therefore remain **UNVERIFIED**. The Actions artifact ZIP digests are not APK-file hashes.
+
+**NOT READY.** Required production generated-GLB SurfaceView pass: **MISSING**; imported-GLB renderer smoke: **FAILED**; ordinary Android build jobs: **PASS**; same-SHA APK artifacts: **PRESENT**; APK binary inspection: **NOT PERFORMED**. Do not distribute either APK as the first READY test APK.
+
+This monitor update is documentation-only. No application source was changed, no branch was created, no force-push occurred, PR #9 remains unmerged, and `main` remains untouched. This README commit changes the branch head; all evidence above applies only to `2408bb361b95b0c1ee45a47884f6bcbcddc26d37`. The next check must re-fetch PR metadata and the branch ref and require fresh exact-head workflow and APK evidence.
