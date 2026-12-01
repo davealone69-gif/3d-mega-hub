@@ -18,7 +18,10 @@ import java.util.regex.Pattern
  * Reference pack is shipped in-app as:
  *   avatarforge-engine/src/main/resources/head-references/mylove/
  *   → merged to assets/head-references/mylove/ at build time
- *   photo_1.png (1.7 MB), photo_2.png (1.0 MB), turnaround_sheet.jpeg (27 KB)
+ *   photo_1.png (1.7 MB), photo_2.png (1.0 MB), turnaround_sheet.jpeg (27 KB),
+ *   mylove_true_reference.jpg (101 KB, Amadir crimson velvet penthouse — TRUE mylove)
+ *   This file IS mylove: voluminous curly auburn/red, pale porcelain, light green eyes,
+ *   burgundy velvet robe with black lace, fangs, dark nails, fireplace penthouse.
  *
  * Current engine does NOT do neural face reconstruction (see MOONSHOT docs).
  * This processor therefore performs a *deterministic classical* pass:
@@ -44,47 +47,48 @@ class HeadLikenessProcessor(private val context: Context) {
         }
 
         /**
-         * Canonical mylove spec — matches the 3 reference images:
-         *  Full body: 1.70m, slim-curvy athletic, long wavy dark burgundy hair,
-         *  pale (melanin 0.08), red/amber eyes, biker-goth leather + lace + jeans + boots
+         * Canonical mylove spec — matches the TRUE reference (crimson velvet fireplace):
+         *  Voluminous curly auburn/red hair, pale porcelain (melanin 0.07), light green eyes,
+         *  burgundy velvet robe + black lace lingerie, gold jewelry, dark nails, fangs,
+         *  1.70m curvy athletic, fireplace penthouse. This IS mylove, not the old generic.
          */
         fun myLovePreset(): AppearanceSelection = AppearanceSelection(
             sex = Sex.FEMALE,
             bodyType = BodyType.CURVY,
             bust = BustSize.BIG,
             glute = GluteSize.ATHLETIC,
-            hairStyle = HairStyle.LONG,
-            outfit = Outfit.BIKER_GOTH,
-            footwear = Footwear.BOOT,
+            hairStyle = HairStyle.CURLY, // voluminous curly auburn — TRUE mylove (was LONG)
+            outfit = Outfit.SILK_GODDESS, // burgundy velvet robe — closest to Amadir crimson velvet + lace
+            footwear = Footwear.NONE, // barefoot as in true reference ( fireplace lounge )
             heightM = 1.70f,
-            skinMelanin = 0.09f,
-            hairColour = 7, // Red/Burgundy in catalogue, overridden by custom
-            customHairHex = "6B1A2E", // deep burgundy/wine from reference
-            eyeColour = 5, // placeholder, overridden
-            customEyeHex = "B91C1C", // red/amber goth eyes
-            customClothHex = "1A1014", // dark leather + oxblood
+            skinMelanin = 0.07f, // pale porcelain — TRUE
+            hairColour = 7,
+            customHairHex = "B5331A", // bright auburn/copper curly — TRUE mylove (was dark 6B1A2E)
+            eyeColour = 5,
+            customEyeHex = "8BA870", // light green/hazel — TRUE (was red B91C1C)
+            customClothHex = "4A0F1F", // deep burgundy velvet robe — TRUE (was leather 1A1014)
             ethnicity = Ethnicity.WHITE,
             bust = BustSize.BIG,
             glute = GluteSize.ATHLETIC,
-            face = listOf(0.04f, 0.12f, 0.18f, 0.08f, 0.05f, 0.22f, -0.08f), // narrow nose, soft lips, high cheekbones, slim jaw — classical approximation
-            headShapeIndex = 0, // Oval Heart — matches mylove turnaround
-            ageYears = 25f,
-            makeup = 4,
+            face = listOf(0.02f, 0.08f, 0.22f, 0.06f, 0.04f, 0.28f, -0.06f), // softer, fuller lips, feline cheekbones — TRUE
+            headShapeIndex = 0,
+            ageYears = 27f, // mature adult as in reference
+            makeup = 4, // dark nails + smoky
             cyberware = 0,
             tattoos = 0,
-            piercings = 2,
+            piercings = 1, // delicate jewelry
             scars = 0,
             facePaint = 0,
-            skinDetail = 2,
+            skinDetail = 3, // high gloss/oil sheen as in fireplace shot
             eyebrowStyle = 0,
             facialHair = 0,
             hosieryStyle = 0,
             headgear = 0,
             tailStyle = 0,
             hairDipMode = 0,
-            accentHex = "6B1A2E",
-            seed = 1337,
-            adultModeConfirmed = false
+            accentHex = "4A0F1F",
+            seed = 2026, // new seed for TRUE mylove
+            adultModeConfirmed = true // burgundy velvet + lace requires 18+ gate
         )
 
         fun myLoveAltPresetGothicDoll(): AppearanceSelection = myLovePreset().copy(
