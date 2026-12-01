@@ -1097,6 +1097,87 @@ object StudioPresets {
                 makeup = 4,
                 accentHex = "C084FC"
             )
+        ),
+        StudioIdentityPreset(
+            id = "mylove_gothic",
+            title = "MyLove_Gothic",
+            subtitle = "Burgundy Wave \u00B7 Biker Goth \u00B7 1.70m",
+            badgeHex = "6B1A2E",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.BIKER_GOTH,
+                footwear = Footwear.BOOT,
+                heightM = 1.70f,
+                skinMelanin = 0.09f,
+                ageYears = 25f,
+                headShapeIndex = 0,
+                face = listOf(0.04f, 0.12f, 0.18f, 0.08f, 0.05f, 0.22f, -0.08f),
+                customHairHex = "6B1A2E",
+                customEyeHex = "B91C1C",
+                customClothHex = "1A1014",
+                makeup = 4,
+                piercings = 2,
+                skinDetail = 2,
+                accentHex = "6B1A2E"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "mylove_lace",
+            title = "MyLove_Lace",
+            subtitle = "Pale Lace \u00B7 Burgundy Wave \u00B7 18+",
+            badgeHex = "E11D48",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.BIG,
+                hairStyle = HairStyle.CURLY,
+                outfit = Outfit.LACE_LINGERIE,
+                footwear = Footwear.HEEL,
+                heightM = 1.70f,
+                skinMelanin = 0.09f,
+                ageYears = 25f,
+                headShapeIndex = 0,
+                face = listOf(0.04f, 0.12f, 0.18f, 0.08f, 0.05f, 0.22f, -0.08f),
+                customHairHex = "6B1A2E",
+                customEyeHex = "B91C1C",
+                makeup = 4,
+                piercings = 2,
+                skinDetail = 2,
+                accentHex = "E11D48",
+                adultModeConfirmed = true
+            )
+        ),
+        StudioIdentityPreset(
+            id = "mylove_fullbody",
+            title = "MyLove_FullBody",
+            subtitle = "Leather + Jeans + Boots \u00B7 Complete",
+            badgeHex = "4A1A2E",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.JEANS_JACKET,
+                footwear = Footwear.BOOT,
+                heightM = 1.70f,
+                skinMelanin = 0.09f,
+                ageYears = 25f,
+                headShapeIndex = 0,
+                face = listOf(0.04f, 0.12f, 0.18f, 0.08f, 0.05f, 0.22f, -0.08f),
+                customHairHex = "6B1A2E",
+                customEyeHex = "B91C1C",
+                customClothHex = "1A1014",
+                makeup = 3,
+                piercings = 1,
+                skinDetail = 2,
+                accentHex = "4A1A2E"
+            )
         )
     )
 
