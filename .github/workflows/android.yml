@@ -2,69 +2,177 @@ name: Android CI
 
 on:
   push:
-    branches: [main, "work/**"]
+    branches: [main, "work/**", "fix/**", "integration/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "work/**", "fix/**", "integration/**"]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    name: Build and unit-test Android app
+  native-regression:
+    name: Native C++ sampling regression
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - name: Configure host native tests
+        run: cmake -S avatarforge-engine/src/main/cpp -B build/native-tests -DBUILD_TESTING=ON -DAF_OPT_FLAGS=-O3
+      - name: Build native regression target
+        run: cmake --build build/native-tests --parallel 4
+      - name: Run native regression tests
+        run: ctest --test-dir build/native-tests --output-on-failure
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+  model-tools:
+    name: Model tools self-test (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Convert a generated showcase file with figures_to_clips.py and check the result
+        run: |
+          python3 -m venv "$RUNNER_TEMP/model-tools-venv"
+          "$RUNNER_TEMP/model-tools-venv/bin/pip" install --quiet numpy
+          "$RUNNER_TEMP/model-tools-venv/bin/python" tools/glb_figures/test_figures_to_clips.py
+          python3 tools/check_jni_kotlin_parity.py
+          python3 tools/test_ci_report_test_failures.py
+
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;26.1.10909125 cmake;3.22.1"
           accept-android-sdk-licenses: true
+      - run: chmod +x ./gradlew
+      - run: ./gradlew --no-daemon testDebugUnitTest --stacktrace
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
-
-      - name: Run unit tests and build debug APK
-        run: ./gradlew --no-daemon clean testDebugUnitTest assembleDebug --stacktrace
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+  debug-build:
+    name: Debug APK build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;26.1.10909125 cmake;3.22.1"
+          accept-android-sdk-licenses: true
+      - run: chmod +x ./gradlew
+      - run: ./gradlew --no-daemon assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v7
         with:
           name: 3D-Mega-Hub-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 7
 
-      - name: Prepare stable debug APK release asset
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          set -euo pipefail
-          APK_PATH="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          test -n "$APK_PATH"
-          mkdir -p release-assets
-          cp "$APK_PATH" release-assets/3D-Mega-Hub-debug.apk
-
-      - name: Publish latest debug APK release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
+  release-minification-check:
+    name: Release R8/minification check (no APK/AAB)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
         with:
-          tag_name: debug-${{ github.run_number }}-${{ github.run_attempt }}
-          name: Latest Android debug build #${{ github.run_number }}
-          body: |
-            Automatically published from a successful push to `main`.
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;26.1.10909125 cmake;3.22.1"
+          accept-android-sdk-licenses: true
+      - run: chmod +x ./gradlew
+      - run: ./gradlew --no-daemon minifyReleaseWithR8 --stacktrace
 
-            Commit: ${{ github.sha }}
+  lint:
+    name: Android lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;26.1.10909125 cmake;3.22.1"
+          accept-android-sdk-licenses: true
+      - run: chmod +x ./gradlew
+      - run: ./gradlew --no-daemon lintDebug --stacktrace
 
-            **Debug/test APK. Not production-signed.**
-          files: release-assets/3D-Mega-Hub-debug.apk
-          make_latest: true
-          prerelease: false
-          fail_on_unmatched_files: true
+  avatarforge-render-smoke:
+    name: AvatarForge GLES GLB render smoke (instrumented)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "emulator platform-tools platforms;android-30 platforms;android-35 build-tools;35.0.0 ndk;26.1.10909125 cmake;3.22.1"
+          accept-android-sdk-licenses: true
+      - name: Enable KVM hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run real imported-GLB AvatarForge GLES renderer test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swangle -memory 6144 -cores 4 -no-snapshot -wipe-data
+          emulator-boot-timeout: 900
+          disable-animations: true
+          script: bash .github/scripts/avatarforge-render-smoke.sh
+      - name: Store small screenshot copies as check runs (evidence only, readable through the API)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # Evidence only: nothing here may fail the job.
+          python3 -m venv "$RUNNER_TEMP/screenshot-venv" || true
+          "$RUNNER_TEMP/screenshot-venv/bin/pip" install --quiet pillow || true
+          "$RUNNER_TEMP/screenshot-venv/bin/python" .github/scripts/publish_screenshot_check.py \
+            "generated avatar (GLES renderer)" \
+            avatarforge-render-smoke-evidence/generated_avatar_diagnostic.png \
+            "last imported GLB (GLES renderer)" \
+            avatarforge-render-smoke-evidence/imported_glb_diagnostic.png \
+            "rigged test figure, clip Wave at 0 s and at 1 s (glTF viewer)" \
+            avatarforge-render-smoke-evidence/gltf_viewer_clip_poses.png \
+            "Avatar Studio with the rigged test figure, clip strip and Motion section" \
+            avatarforge-render-smoke-evidence/gltf_viewer_clip_strip_screen.png || true
+      - name: Upload AvatarForge renderer evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: avatarforge-gles-render-smoke-evidence
+          path: avatarforge-render-smoke-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Post failure diagnostics to PR
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/post-smoke-failure.sh
+
