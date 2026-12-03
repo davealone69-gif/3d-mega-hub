@@ -1,0 +1,90 @@
+# Avatar pipeline — decision, licensing, acceptance
+
+**Date:** 3 December 2026 · **Status:** decision record + measured evidence · **Device:** none
+
+## 1. Decision
+
+**Procedural generation stays the parametric path. MakeHuman/MPFB2 is adopted as an offline
+*authoring* source for the hero asset — not as runtime code and not as a linked dependency.**
+
+The two are not in competition once licensing is read properly (§3): MPFB2's **output** is explicitly
+free of any claim from the MakeHuman project, while its **code** is AGPL. Generating a GLB offline and
+shipping only that GLB keeps the AGPL code out of the product entirely.
+
+## 2. Evidence for procedural as the runtime path
+
+Measured on this commit (`af_engine_create` → `af_engine_run_all` → `export_glb`):
+
+```
+756,158 verts · 1,001,986 tris · 71 joints · 52 ARKit channels · 5 texture maps · 15 clips
+max 4 influences · 0 of 9,073,896 weight sums out of tolerance · all joint indices in range
+74 MB GLB · 53 s on host
+```
+
+`REAL + VERIFIED` on host. What it proves: the rig, the weights, the morph machinery and the export are
+real. What it does **not** prove: that the face looks human at one metre, or that it runs on a phone.
+Both are `UNVERIFIED`.
+
+## 3. Licensing, read rather than assumed
+
+From `makehumancommunity/makehuman` `LICENSE.md` (read in full):
+
+| Component | Licence | Consequence |
+|---|---|---|
+| MakeHuman **source code** (python, shaders, UI images) | **AGPL-3.0-or-later** | must not be linked into, or shipped with, the app; a network service built on it would also carry obligations |
+| MakeHuman **bundled assets** (base mesh, proxies, targets, textures, clothes, poses) | **CC0-1.0** | usable and redistributable without attribution |
+| **Output** (FBX/OBJ/DAE/MHX2 exports, MPFB integration output, script-generated data, renders) | **no claim by the project** | the exported avatar is ours to ship |
+| Third-party assets from repositories | may differ | check per asset — this is the exception, not the rule |
+
+`REAL + VERIFIED` for the quoted text. Note the trap: **"MPFB2 is CC0" is false as a statement about the
+code.** The assets are CC0; the code is AGPL; the output is unencumbered. Anyone who ships the add-on
+itself is in a different legal position from someone who ships an exported mesh.
+
+MPFB2's own licence file was not readable at the expected path (`404`); treat its code licence as
+`UNVERIFIED` until read. Anny remains **Apache-2.0** with a NOTICE obligation, per the compiler header.
+
+## 4. Why not "just import a rigged GLB"
+
+Already measured and recorded: the importer reads **no** morph targets (`grep -c morph af_glb_read.cpp`
+→ 0) and renders a foreign skeleton static with joint count 0. A CC0 kit would therefore arrive as a
+statue. Until that path is built (§6), an imported asset solves a problem the runtime cannot yet use.
+
+## 5. Production avatar acceptance criteria
+
+Both routes must satisfy the same bar. Measured, not intended:
+
+1. Body geometry with clean edge loops at eyes, lips, nostrils, ears, fingers, toes.
+2. Deformable skeleton; bind pose reproduces the rest mesh.
+3. **Four influences maximum**, weights normalised (sum 1.0 ± 5e-3), every joint index in range.
+4. Region-based weights — no single wrist bone driving metacarpals.
+5. **≥52 facial morph channels on the actual face**, each finite at weight 1.0.
+6. Jaw geometry, teeth, tongue, separate eyes, eye occlusion.
+7. UV0 present; albedo, normal, roughness and at least one more map.
+8. Separate hair material; garments sourced with their own licence.
+9. Animation clips that bind by name and play.
+10. LOD0 ≤150,000 vertices **with morphs and influences intact**.
+11. Device: 30 fps p1 for 10 minutes on the SM-S921B, frame-time + memory + thermal captures.
+12. Documented licence per component (`docs/ASSET_LICENCE_RECORD.md`).
+
+Current state against this list: 1-4 `PARTIAL` on the procedural mesh, 5 `PARTIAL` (52 channels exist,
+face quality unproven), 6 `PARTIAL` (3 facial bones only), 7 `PARTIAL` (5 maps, one shared 2048² atlas),
+8 `MISSING`, 9 `REAL + VERIFIED` on host, 10 `MISSING`, 11 `BLOCKED`, 12 `PARTIAL`.
+
+## 6. What must be built, in order
+
+| # | Work | Blocked by |
+|---|---|---|
+| 1 | Influence-aware vertex reduction to ≤150k preserving morphs/weights | nothing — can be built and measured on host |
+| 2 | Morph import for foreign GLBs (read `targets`, map names to channels) | needs engine work |
+| 3 | Foreign skeleton adoption or retarget | needs engine work |
+| 4 | Offline MPFB2 generation of one hero GLB, licence record per component | needs Blender ≥4.2 + MPFB2 data, not in this environment |
+| 5 | Textures at portrait resolution; separate eye/hair sets | needs 4 |
+| 6 | Device pass on SM-S921B | needs hardware |
+
+## 7. Honest position
+
+The repository does not contain a production humanoid, and nothing in this session creates one. What it
+contains is: a working generator that produces the right *structure*, a measured cost problem, a written
+licensing position that makes the MakeHuman output path legitimate, and the acceptance bar that any
+candidate must clear. The next falsifiable step is item 1 — a ≤150k-vertex avatar with 52 intact morph
+channels — because it can be measured here, without a phone.
