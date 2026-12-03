@@ -943,7 +943,11 @@ fun AvatarStudioScreen(
                                 },
                                 onTelemetry = { snapshot ->
                                     val lines = snapshot.summaryLines() +
-                                        EvidenceIdentity.summaryLines(viewContext, importedFile)
+                                        EvidenceIdentity.summaryLines(
+                                            viewContext,
+                                            importedFile,
+                                            if (isHumanKitFile) AvatarAssetFormat.AF_HUMAN_KIT else AvatarAssetFormat.GLB
+                                        )
                                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                                         if (viewportActive.get()) telemetryLines = lines
                                     }
@@ -1903,7 +1907,13 @@ fun AvatarStudioScreen(
                 Text(if (generating) "Generating…" else "Generate from Prompt")
             }
             Text("ENGINE TELEMETRY: $rendererStatus", color = palette.textMuted, fontSize = 10.sp)
-            telemetryLines.take(4).forEach { line ->
+            telemetryLines.filterIndexed { index, line ->
+                index < 4 || line.startsWith("Load:") || line.startsWith("Morph response:") ||
+                    line.startsWith("GPU bytes requested:") || line.startsWith("Memory:") ||
+                    line.startsWith("Thermal:") || line.startsWith("Build ") ||
+                    line.startsWith("Installed APK SHA-256") ||
+                    line.startsWith("AFHKIT01 kit SHA-256") || line.startsWith("Asset SHA-256")
+            }.forEach { line ->
                 Text(line, color = palette.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
             }
             diagnosticScreenshot?.takeIf { it.isFile }?.let { screenshot ->

@@ -3245,6 +3245,83 @@ const char* af_engine_version(void) { return AF_ENGINE_VERSION; }
 
 const char* af_engine_region_name(int32_t region) { return regionLabel(region); }
 
+int32_t af_engine_measure_face_morph_response(const af_engine* engine, int32_t channel,
+                                               af_morph_response* out_response) {
+    if (!engine || !out_response || channel < 0 || channel >= kBlendshapeCount) {
+        return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+    }
+    std::memset(out_response, 0, sizeof(*out_response));
+    const std::vector<af_vertex>& vertices = engine->vertsRest.empty() ? engine->verts : engine->vertsRest;
+    if (vertices.empty() || vertices.size() > static_cast<size_t>(INT32_MAX)) {
+        return static_cast<int32_t>(AF_ERR_NOT_READY);
+    }
+
+    try {
+        std::vector<Vec3> displacements(vertices.size(), Vec3(0.0f, 0.0f, 0.0f));
+        if (engine->humanKitLoaded) {
+            if (engine->kitFaceMorphIndices.size() != static_cast<size_t>(kBlendshapeCount)) {
+                return static_cast<int32_t>(AF_ERR_UNSUPPORTED);
+            }
+            const int32_t targetIndex = engine->kitFaceMorphIndices[static_cast<size_t>(channel)];
+            if (targetIndex < 0 || static_cast<size_t>(targetIndex) >= engine->kitMorphTargets.size()) {
+                return static_cast<int32_t>(AF_ERR_UNSUPPORTED);
+            }
+            for (const KitMorphDelta& delta : engine->kitMorphTargets[static_cast<size_t>(targetIndex)].deltas) {
+                if (delta.vertex >= displacements.size() || !delta.delta.isFinite()) {
+                    return static_cast<int32_t>(AF_ERR_INTERNAL);
+                }
+                displacements[delta.vertex] += delta.delta;
+            }
+        } else {
+            const FaceRig& faceRig = engine->rig.faceRig();
+            if (faceRig.kernels.empty()) return static_cast<int32_t>(AF_ERR_UNSUPPORTED);
+
+            float weights[kBlendshapeCount] = {};
+            weights[channel] = 1.0f;
+            constexpr int32_t kMaxPackedKernels = 256; /* same active-kernel bound as FaceRig::packActive */
+            float packedKernels[static_cast<size_t>(kMaxPackedKernels) * 16u] = {};
+            float faceBox[8] = {};
+            const int32_t kernelCount = faceRig.packActive(
+                weights, kBlendshapeCount, packedKernels, kMaxPackedKernels, faceBox);
+            if (kernelCount < 0 || kernelCount > kMaxPackedKernels) {
+                return static_cast<int32_t>(AF_ERR_INTERNAL);
+            }
+            /* A valid rig with no kernel for this channel is an observed zero response. */
+            if (kernelCount > 0) {
+                for (size_t i = 0; i < vertices.size(); ++i) {
+                    const af_vertex& vertex = vertices[i];
+                    displacements[i] = FaceRig::evaluatePacked(
+                        packedKernels, kernelCount, faceBox, Vec3(vertex.pos[0], vertex.pos[1], vertex.pos[2]));
+                }
+            }
+        }
+
+        double squaredDisplacementSum = 0.0;
+        for (const Vec3& displacement : displacements) {
+            if (!displacement.isFinite()) return static_cast<int32_t>(AF_ERR_INTERNAL);
+            const double dx = displacement.x;
+            const double dy = displacement.y;
+            const double dz = displacement.z;
+            const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (!std::isfinite(distance)) return static_cast<int32_t>(AF_ERR_INTERNAL);
+            if (distance > 1.0e-8) ++out_response->vertices_affected;
+            out_response->max_displacement = std::max(out_response->max_displacement,
+                                                       static_cast<float>(distance));
+            squaredDisplacementSum += distance * distance;
+        }
+        out_response->vertices_tested = static_cast<int32_t>(vertices.size());
+        out_response->rms_displacement = static_cast<float>(
+            std::sqrt(squaredDisplacementSum / static_cast<double>(vertices.size())));
+        return static_cast<int32_t>(AF_OK);
+    } catch (const std::bad_alloc&) {
+        std::memset(out_response, 0, sizeof(*out_response));
+        return static_cast<int32_t>(AF_ERR_OUT_OF_MEMORY);
+    } catch (...) {
+        std::memset(out_response, 0, sizeof(*out_response));
+        return static_cast<int32_t>(AF_ERR_INTERNAL);
+    }
+}
+
 int32_t af_engine_validate_deformed_mesh(const af_engine* engine, char* out_report, int32_t capacity) {
     if (!engine) return static_cast<int32_t>(AF_ERR_INVALID_ARG);
     const af_vertex* vertices = af_engine_vertices(engine);

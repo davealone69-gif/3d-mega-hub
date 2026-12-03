@@ -193,6 +193,34 @@ int main(int argc, char** argv) {
     }
     if (!validateEngine(engine, "bind-pose validation")) { af_engine_destroy(engine); return 1; }
 
+    char faceNames[52][64] = {};
+    int jawOpenChannel = -1;
+    if (af_engine_blendshape_names(faceNames, 52) == 52) {
+        for (int channel = 0; channel < 52; ++channel) {
+            if (std::strcmp(faceNames[channel], "jawOpen") == 0) jawOpenChannel = channel;
+        }
+    }
+    // Snapshot by value: `current` aliases the live buffer and cannot detect in-place mutation.
+    const std::vector<af_vertex> beforeProbe(current, current + vertexCount);
+    af_morph_response jawResponse{};
+    const int32_t morphProbeRc = jawOpenChannel >= 0
+        ? af_engine_measure_face_morph_response(engine, jawOpenChannel, &jawResponse)
+        : AF_ERR_UNSUPPORTED;
+    if (morphProbeRc != AF_OK || jawResponse.vertices_tested != vertexCount ||
+        jawResponse.vertices_affected <= 0 || !(jawResponse.max_displacement > 1.0e-8f) ||
+        !(jawResponse.rms_displacement > 0.0f)) {
+        af_engine_destroy(engine);
+        return fail("non-mutating jawOpen probe did not measure a real AFHKIT01 vertex response") ? 0 : 1;
+    }
+    if (std::memcmp(af_engine_vertices(engine), beforeProbe.data(),
+                    beforeProbe.size() * sizeof(af_vertex)) != 0) {
+        af_engine_destroy(engine);
+        return fail("non-mutating jawOpen probe changed the live vertex buffer") ? 0 : 1;
+    }
+    std::printf("[PASS] measured AFHKIT01 jawOpen response: %d/%d vertices affected, max %.6f, RMS %.6f model units\n",
+                jawResponse.vertices_affected, jawResponse.vertices_tested,
+                jawResponse.max_displacement, jawResponse.rms_displacement);
+
     float morphWeights[100] = {};
     size_t effectiveArkitMorphs = 0;
     bool tongueOutVerified = false;

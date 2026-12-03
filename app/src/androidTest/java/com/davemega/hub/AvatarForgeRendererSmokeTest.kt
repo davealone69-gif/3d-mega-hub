@@ -23,6 +23,7 @@ import com.davemega.hub.avatarforge.AfHumanKitValidator
 import com.davemega.hub.avatarforge.AvatarForgeRendererRuntime
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
 import com.davemega.hub.avatarforge.DiagnosticDownloads
+import com.davemega.hub.avatarforge.EvidenceIdentity
 import com.davemega.hub.avatarforge.RendererTelemetry
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -407,6 +408,53 @@ class AvatarForgeRendererSmokeTest {
         val diagnosticScreenshotPath = prefs.getString("screenshot_path", "") ?: ""
         assertTrue("Imported GLB diagnostic screenshot is missing: $diagnosticScreenshotPath",
             File(diagnosticScreenshotPath).isFile && File(diagnosticScreenshotPath).length() > 0L)
+
+        val reportFile = File(context.getExternalFilesDir(null) ?: context.filesDir, "renderer_diagnostics.json")
+        val reportDeadline = SystemClock.elapsedRealtime() + 5_000L
+        var diagnosticReport: org.json.JSONObject? = null
+        while (SystemClock.elapsedRealtime() < reportDeadline) {
+            diagnosticReport = runCatching {
+                if (reportFile.isFile) org.json.JSONObject(reportFile.readText()) else null
+            }.getOrNull()
+            if (diagnosticReport?.optString("status") == "PIXELS_VERIFIED") break
+            SystemClock.sleep(50L)
+        }
+        val report = diagnosticReport
+        assertNotNull("Self-diagnostic JSON report was not updated after PixelCopy", report)
+        val reportAssetFormat = if (expectAfHumanKit) "AFHKIT01" else "GLB"
+        assertTrue("Self-diagnostic report lost the asset format: $report", report!!.optString("assetFormat") == reportAssetFormat)
+        assertTrue("Self-diagnostic report omitted the APK SHA-256", report.optString("apkSha256").matches(Regex("[0-9a-f]{64}")))
+        val expectedAssetDigest = EvidenceIdentity.sha256(glb)
+        assertTrue("Self-diagnostic report omitted/mismatched the loaded asset SHA-256", report.optString("assetSha256") == expectedAssetDigest)
+        if (expectAfHumanKit) {
+            assertTrue("Kit SHA-256 is missing or mislabeled: $report",
+                report.optString("kitSha256Status") == "measured" && report.optString("kitSha256") == expectedAssetDigest)
+        } else {
+            assertTrue("A GLB session must not claim an AFHKIT01 kit hash: $report",
+                report.optString("kitSha256Status") == "not_applicable" && report.isNull("kitSha256"))
+        }
+        val reportTelemetry = report.optJSONObject("telemetry")
+        assertNotNull("Self-diagnostic report omitted measured renderer telemetry", reportTelemetry)
+        assertTrue("Self-diagnostic report did not label the import timing: $reportTelemetry",
+            reportTelemetry!!.optDouble("assetImportMs", -1.0) >= 0.0 &&
+                reportTelemetry.optString("assetImportStatus") == "measured" &&
+                reportTelemetry.optString("assetFormat") == reportAssetFormat)
+        val thermal = reportTelemetry.optJSONObject("thermalBehavior")
+        assertNotNull("Self-diagnostic report omitted thermal sampling context", thermal)
+        assertTrue("Self-diagnostic report recorded only one thermal snapshot: $thermal",
+            thermal!!.optInt("sampleCount", 0) >= 2 && thermal.optLong("windowMs", 0L) > 0L)
+        if (expectAfHumanKit) {
+            assertTrue("AFHKIT01 import was mislabeled as GLB: $reportTelemetry",
+                reportTelemetry.optDouble("afhumanKitImportMs", -1.0) >= 0.0 &&
+                    reportTelemetry.optDouble("glbImportMs", 0.0) < 0.0)
+            val morph = reportTelemetry.optJSONObject("morphResponse")
+            assertNotNull("Self-diagnostic report omitted the actual morph-response measurement", morph)
+            assertTrue("AFHKIT01 jawOpen did not produce measured vertex displacement: $morph",
+                morph!!.optString("status") == "measured_response" &&
+                    morph.optString("channel") == "jawOpen" &&
+                    morph.optInt("verticesAffected", 0) > 0 &&
+                    morph.optDouble("maxDisplacementModelUnits", 0.0) > 0.0)
+        }
         val apiVersion = prefs.getString("api_version", "") ?: ""
         assertTrue("Renderer did not report OpenGL ES 3.1 or newer: $apiVersion", apiVersion.matches(Regex("OpenGL ES 3\\.[1-9].*")))
         assertTrue("Renderer reported fewer than three successful EGL swaps", prefs.getInt("presented_frames", 0) >= 3)
@@ -693,6 +741,33 @@ class AvatarForgeRendererSmokeTest {
             finalTelemetry != null && finalTelemetry.assetName == glb.name &&
                 finalTelemetry.errorCount == 0 && finalTelemetry.stallEvents == 0
         )
+        val final = requireNotNull(finalTelemetry)
+        assertTrue("Final telemetry omitted a measured format-specific import time: ${final.toJson()}",
+            final.assetFormat == (if (expectAfHumanKit) "AFHKIT01" else "GLB") && final.assetImportMs >= 0.0)
+        assertTrue("Memory evidence has no sampling window: ${final.toJson()}",
+            final.memoryBehavior.sampleCount >= 2 && final.memoryBehavior.windowMs > 0L)
+        assertTrue("Thermal evidence has no contextual sample history: ${final.toJson()}",
+            final.thermalBehavior.samples.size >= 2 && final.thermalBehavior.windowMs > 0L)
+        if (expectAfHumanKit) {
+            assertTrue("Final AFHKIT01 morph telemetry is not measured: ${final.toJson()}",
+                final.morphResponse.status == "measured_response" &&
+                    final.morphResponse.verticesAffected > 0 &&
+                    final.morphResponse.maxDisplacementModelUnits > 0.0)
+        }
+        val telemetryFile = File(context.getExternalFilesDir(null) ?: context.filesDir, "renderer_telemetry.json")
+        val persistedTelemetryDeadline = SystemClock.elapsedRealtime() + 5_000L
+        var persistedTelemetry: org.json.JSONObject? = null
+        while (SystemClock.elapsedRealtime() < persistedTelemetryDeadline) {
+            persistedTelemetry = runCatching {
+                if (telemetryFile.isFile) org.json.JSONObject(telemetryFile.readText()) else null
+            }.getOrNull()
+            if (persistedTelemetry?.optString("assetSha256") == expectedAssetDigest) break
+            SystemClock.sleep(50L)
+        }
+        assertNotNull("Final renderer telemetry JSON file is missing", persistedTelemetry)
+        assertTrue("Final telemetry did not preserve the APK hash", persistedTelemetry!!.optString("apkSha256").matches(Regex("[0-9a-f]{64}")))
+        assertTrue("Final telemetry did not preserve the asset hash", persistedTelemetry.optString("assetSha256") == expectedAssetDigest)
+        assertTrue("Final telemetry did not identify the loaded asset format", persistedTelemetry.optString("assetFormat") == reportAssetFormat)
     }
 
     private fun waitForTelemetry(

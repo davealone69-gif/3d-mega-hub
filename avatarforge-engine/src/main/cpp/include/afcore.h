@@ -619,6 +619,22 @@ void    af_face_evaluate_packed(const float* kernels, int32_t kernel_count, cons
    returns AF_OK only when every position, weight and joint reference plus the metric bounds pass. */
 int32_t af_engine_validate_deformed_mesh(const af_engine* engine, char* out_report, int32_t capacity);
 
+/*
+ * Non-mutating face-morph response probe for the named 52-channel ARKit face rig. At weight 1,
+ * measures the actual AFHKIT01 sparse target deltas or evaluates the packed AvatarForge face
+ * kernels (the same math used by the GPU vertex shader) over the loaded asset's vertices.
+ * Distances are in asset/model coordinates, not assumed metres. AF_OK with zero affected vertices
+ * is a measured no-response; AF_ERR_UNSUPPORTED means this asset has no measurable face rig.
+ */
+typedef struct af_morph_response {
+    int32_t vertices_tested;
+    int32_t vertices_affected; /* displacement > 1e-8 model-coordinate units */
+    float   max_displacement;
+    float   rms_displacement;  /* root mean square over all tested vertices, including zeroes */
+} af_morph_response;
+int32_t af_engine_measure_face_morph_response(const af_engine* engine, int32_t channel,
+                                             af_morph_response* out_response);
+
 /* Last failure recorded on the handle ("" when the last call succeeded) and the engine version.
    Both are needed by an SDK that reports health without throwing. */
 const char* af_engine_last_error(const af_engine* engine);

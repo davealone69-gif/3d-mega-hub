@@ -63,7 +63,7 @@ struct NativeAvatarSession {
     std::string sourceGlbPath;
     std::string verificationReport;
     /* Measured with steady_clock in nativeCreate/nativeRender; -1 means "not measured". */
-    int64_t importMicros = -1;        /* af_engine_import_glb()                              */
+    int64_t importMicros = -1;        /* format-specific read/decode/import; -1 if reused    */
     int64_t poseMicros = -1;          /* initial AF_CLIP_REST for skinned imports            */
     int64_t rendererInitMicros = -1;  /* Renderer::create + resize + attach                   */
     int64_t createMicros = -1;        /* the whole nativeCreate call                          */
@@ -209,7 +209,7 @@ jlong createImportedSession(JNIEnv* env, jobject surface, jstring glbPath, jint 
             session->liveEngine = std::move(live);
             session->engine = session->liveEngine.get();
             session->isLiveRig = true;
-            session->importMicros = 0;
+            session->importMicros = -1; /* an existing live rig was reused; no import was measured */
             float zeroWeights[52] = {};
             af_engine_apply_blendshapes(session->engine, zeroWeights, 52);
         }
@@ -763,6 +763,46 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeGetMetrics(
     };
     jlongArray result = env->NewLongArray(32);
     if (result) env->SetLongArrayRegion(result, 0, 32, values);
+    return result;
+}
+
+/*
+ * One non-mutating morph probe, distinct from channel inventory. Wire order:
+ * {layout version, AF result, channel index, tested vertices, affected vertices,
+ *  max displacement in model units, RMS displacement in model units}.
+ */
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeGetMorphResponse(
+    JNIEnv* env, jobject, jlong handle) {
+    auto* session = reinterpret_cast<NativeAvatarSession*>(handle);
+    if (!session || !session->engine || session->isLiveRig) return nullptr;
+
+    char names[52][64] = {};
+    int32_t channel = -1;
+    if (af_engine_blendshape_names(names, 52) == 52) {
+        for (int32_t index = 0; index < 52; ++index) {
+            if (std::strcmp(names[index], "jawOpen") == 0) {
+                channel = index;
+                break;
+            }
+        }
+    }
+    af_morph_response response{};
+    int32_t resultCode = channel >= 0
+        ? af_engine_measure_face_morph_response(session->engine, channel, &response)
+        : static_cast<int32_t>(AF_ERR_UNSUPPORTED);
+    if (channel < 0) channel = -1;
+    const jdouble values[7] = {
+        1.0,
+        static_cast<jdouble>(resultCode),
+        static_cast<jdouble>(channel),
+        static_cast<jdouble>(response.vertices_tested),
+        static_cast<jdouble>(response.vertices_affected),
+        static_cast<jdouble>(response.max_displacement),
+        static_cast<jdouble>(response.rms_displacement)
+    };
+    jdoubleArray result = env->NewDoubleArray(7);
+    if (result) env->SetDoubleArrayRegion(result, 0, 7, values);
     return result;
 }
 
