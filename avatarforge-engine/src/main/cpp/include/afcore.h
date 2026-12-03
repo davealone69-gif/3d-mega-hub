@@ -325,7 +325,12 @@ int32_t af_engine_apply_clip(af_engine* engine, int32_t clip, float time_seconds
 float   af_engine_clip_duration(const af_engine* engine, int32_t clip);
 int32_t af_engine_clip_name(int32_t clip, char* out_name, int32_t max_bytes);
 
-/* Facial animation: ARKit-compatible blendshape weights, 52 named channels, 0..1. */
+/*
+ * Blendshape/morph application. Generated AvatarForge models retain the 52 named ARKit channels.
+ * After loading an AFHKIT01 kit, this same entry point accepts up to 100 weights in bundle-table
+ * order (52 ARKit targets followed by 48 body targets); omitted trailing weights are reset to 0.
+ * Values are clamped to [0,1]. The kit's exact target names/order are in its AFHKIT01 metadata.
+ */
 int32_t af_engine_apply_blendshapes(af_engine* engine, const float* weights, int32_t count);
 int32_t af_engine_blendshape_names(char names_out[][64], int32_t max_names);
 
@@ -437,6 +442,11 @@ void    af_arena_free(void* ptr);
  */
 int32_t af_engine_import_glb(af_engine* engine, const char* absolute_path);
 int32_t af_engine_import_glb_from_memory(af_engine* engine, const uint8_t* bytes, size_t size);
+
+/* Loads the bounded AFHKIT01 in-memory human-kit bundle, adopting its 55-bone rig, skin,
+   geometry, generated normals/tangents, and all 100 sparse morph targets. A successful load
+   replaces the current render asset; malformed input leaves it unchanged. */
+int32_t af_engine_load_afhuman_kit_from_memory(af_engine* engine, const uint8_t* bytes, size_t size);
 
 /* ------------------------------------------------------------------ humanoid auto-rig ---- */
 typedef struct af_autorig_report {

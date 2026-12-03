@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.davemega.hub.avatarforge.AfHumanKitValidator
+import com.davemega.hub.avatarforge.AvatarAssetFormat
 import com.davemega.hub.avatarforge.AvatarForgeEngine
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
 import com.davemega.hub.avatarforge.CameraPreset
@@ -56,10 +58,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * Resolves the active `.glb` file inside app-private `files/avatars/` if available, falling back to
- * the most recently generated `avatar-*.glb` on disk so the Talking Stage works immediately.
+ * Resolves the active imported avatar asset in app-private `files/avatars/` if available, falling
+ * back to the most recently generated GLB or AFHKIT01 asset on disk.
  */
-internal fun resolveTalkingAvatarGlb(context: Context, avatarUri: Uri?): File? {
+internal fun resolveTalkingAvatarAsset(context: Context, avatarUri: Uri?): File? {
     val avatarsDir = File(context.filesDir, "avatars")
     if (avatarUri != null && avatarUri.scheme == "file") {
         val candidate = avatarUri.path?.let { File(it) }
@@ -70,7 +72,7 @@ internal fun resolveTalkingAvatarGlb(context: Context, avatarUri: Uri?): File? {
     if (!avatarsDir.isDirectory) return null
     return avatarsDir.listFiles { file ->
         file.isFile &&
-            file.name.endsWith(".glb", ignoreCase = true) &&
+            (file.name.endsWith(".glb", ignoreCase = true) || file.name.endsWith(".afhuman", ignoreCase = true)) &&
             !file.name.startsWith("diagnostic-") &&
             file.length() > 0L
     }?.maxByOrNull { it.lastModified() }
@@ -105,7 +107,11 @@ fun TalkingAvatarStage(
     val scope = rememberCoroutineScope()
     val engineHealth = remember { AvatarForgeEngine.health() }
 
-    val resolvedFile = remember(avatarUri) { resolveTalkingAvatarGlb(context, avatarUri) }
+    val resolvedFile = remember(avatarUri) { resolveTalkingAvatarAsset(context, avatarUri) }
+    val assetFormat = remember(resolvedFile?.absolutePath) {
+        if (resolvedFile?.let(AfHumanKitValidator::isAfHumanKit) == true) AvatarAssetFormat.AF_HUMAN_KIT
+        else AvatarAssetFormat.GLB
+    }
     var stageView by remember { mutableStateOf<AvatarForgeSurfaceView?>(null) }
     var faceChannelCount by remember(resolvedFile?.absolutePath) { mutableIntStateOf(-1) }
     var rendererHeadline by remember(resolvedFile?.absolutePath) { mutableStateOf("Ready") }
@@ -228,6 +234,7 @@ fun TalkingAvatarStage(
                                 AvatarForgeSurfaceView(
                                     context = viewContext,
                                     glbFile = resolvedFile,
+                                    assetFormat = assetFormat,
                                     verifyVisiblePixels = false,
                                     preferVulkan = false,
                                     allowLiveRig = true,

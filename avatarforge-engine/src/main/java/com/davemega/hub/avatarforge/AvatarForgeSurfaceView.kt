@@ -44,9 +44,12 @@ import kotlin.math.max
  * render thread. [onStatus] receives human-readable state changes; a failure message is the final
  * status of a failed session and is never replaced by a generic "stopped" line.
  */
+enum class AvatarAssetFormat { GLB, AF_HUMAN_KIT }
+
 class AvatarForgeSurfaceView(
     context: Context,
     private val glbFile: File,
+    private val assetFormat: AvatarAssetFormat = AvatarAssetFormat.GLB,
     private val verifyVisiblePixels: Boolean = false,
     private val preferVulkan: Boolean = false,
     private val allowLiveRig: Boolean = true,
@@ -867,19 +870,30 @@ class AvatarForgeSurfaceView(
             var session: TelemetrySession? = null
             try {
                 recordSmokeResult("STARTING")
-                onStatus("Starting AvatarForge renderer and importing ${glbFile.name}…")
+                val assetLabel = if (assetFormat == AvatarAssetFormat.AF_HUMAN_KIT) "AFHKIT01" else "GLB"
+                onStatus("Starting AvatarForge renderer and loading $assetLabel ${glbFile.name}…")
                 while (running.get() && surfaceReady && (surfaceWidth <= 0 || surfaceHeight <= 0)) Thread.sleep(10)
                 if (!running.get() || !surfaceReady) return@Thread
-                check(glbFile.isFile && glbFile.length() > 0L) { "Selected GLB is not available in app storage." }
-                Log.i(TAG, "nativeCreate GLB=${glbFile.absolutePath} size=${surfaceWidth}x${surfaceHeight} preferVulkan=$preferVulkan allowLiveRig=$allowLiveRig")
-                nativeHandle = nativeCreate(
-                    surfaceHolder.surface,
-                    glbFile.absolutePath,
-                    max(1, surfaceWidth),
-                    max(1, surfaceHeight),
-                    preferVulkan,
-                    allowLiveRig
-                )
+                check(glbFile.isFile && glbFile.length() > 0L) { "Selected avatar asset is not available in app storage." }
+                Log.i(TAG, "nativeCreate format=$assetLabel path=${glbFile.absolutePath} size=${surfaceWidth}x${surfaceHeight} preferVulkan=$preferVulkan allowLiveRig=$allowLiveRig")
+                nativeHandle = if (assetFormat == AvatarAssetFormat.AF_HUMAN_KIT) {
+                    nativeCreateHumanKit(
+                        surfaceHolder.surface,
+                        glbFile.absolutePath,
+                        max(1, surfaceWidth),
+                        max(1, surfaceHeight),
+                        preferVulkan
+                    )
+                } else {
+                    nativeCreate(
+                        surfaceHolder.surface,
+                        glbFile.absolutePath,
+                        max(1, surfaceWidth),
+                        max(1, surfaceHeight),
+                        preferVulkan,
+                        allowLiveRig
+                    )
+                }
                 check(nativeHandle != 0L) { "AvatarForge native renderer returned a null session." }
                 val caps = nativeGetCapabilities(nativeHandle)
                 if (caps.size == 3) {
@@ -1880,6 +1894,13 @@ class AvatarForgeSurfaceView(
         height: Int,
         preferVulkan: Boolean,
         allowLiveRig: Boolean
+    ): Long
+    private external fun nativeCreateHumanKit(
+        surface: android.view.Surface,
+        kitPath: String,
+        width: Int,
+        height: Int,
+        preferVulkan: Boolean
     ): Long
     private external fun nativeResize(handle: Long, width: Int, height: Int)
     private external fun nativeOrbitCamera(handle: Long, deltaYawDeg: Float, deltaPitchDeg: Float, zoomScale: Float)

@@ -54,6 +54,7 @@ struct NativeAvatarSession {
     bool userFaceOverride = false;
     bool allForeignSubmeshes = false;
     bool isLiveRig = false;
+    bool isHumanKit = false;
     int32_t highlightedRegion = -1;
     float boundsMin[3] = {0.0f, 0.0f, 0.0f};
     float boundsMax[3] = {0.0f, 1.75f, 0.0f};
@@ -142,8 +143,8 @@ Result jniBarrier(JNIEnv* env, const char* where, Result fallback, Body&& body) 
     return fallback;
 }
 
-jlong createImportedSession(JNIEnv* env, jobject surface, jstring glbPath, jint width, jint height,
-                            jboolean preferVulkan, jboolean allowLiveRig);
+jlong createImportedSession(JNIEnv* env, jobject surface, jstring assetPath, jint width, jint height,
+                            jboolean preferVulkan, jboolean allowLiveRig, bool loadHumanKit);
 jlong createGeneratedSession(JNIEnv* env, jobject surface, jint width, jint height, bool debugMagenta);
 }
 
@@ -152,15 +153,24 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeCreate(
     JNIEnv* env, jobject, jobject surface, jstring glbPath, jint width, jint height,
     jboolean preferVulkan, jboolean allowLiveRig) {
     return jniBarrier<jlong>(env, "AvatarForge renderer start", 0, [&]() -> jlong {
-        return createImportedSession(env, surface, glbPath, width, height, preferVulkan, allowLiveRig);
+        return createImportedSession(env, surface, glbPath, width, height, preferVulkan, allowLiveRig, false);
+    });
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeCreateHumanKit(
+    JNIEnv* env, jobject, jobject surface, jstring kitPath, jint width, jint height,
+    jboolean preferVulkan) {
+    return jniBarrier<jlong>(env, "AFHKIT01 AvatarForge renderer start", 0, [&]() -> jlong {
+        return createImportedSession(env, surface, kitPath, width, height, preferVulkan, JNI_FALSE, true);
     });
 }
 
 namespace {
 jlong createImportedSession(JNIEnv* env, jobject surface, jstring glbPath, jint width, jint height,
-                            jboolean preferVulkan, jboolean allowLiveRig) {
+                            jboolean preferVulkan, jboolean allowLiveRig, bool loadHumanKit) {
     if (!surface || !glbPath || width <= 0 || height <= 0) {
-        throwState(env, "AvatarForge renderer requires a Surface, GLB path and non-zero size");
+        throwState(env, "AvatarForge renderer requires a Surface, asset path and non-zero size");
         return 0;
     }
     /* Copy the path and give the JNI characters back at once, so that no later failure, a C++
@@ -191,9 +201,9 @@ jlong createImportedSession(JNIEnv* env, jobject surface, jstring glbPath, jint 
     }
     session->width = width;
     session->height = height;
-    session->sourceGlbPath = pathCopy;
+    if (!loadHumanKit) session->sourceGlbPath = pathCopy;
 
-    if (allowLiveRig == JNI_TRUE) {
+    if (!loadHumanKit && allowLiveRig == JNI_TRUE) {
         auto live = af::LiveRigRegistry::acquireForPath(pathCopy);
         if (live && af_engine_submesh_count(live.get()) > 0) {
             session->liveEngine = std::move(live);
@@ -215,20 +225,47 @@ jlong createImportedSession(JNIEnv* env, jobject surface, jstring glbPath, jint 
         }
 
         const SteadyClock::time_point importStart = SteadyClock::now();
-        const int32_t importResult = af_engine_import_glb(session->engine, path);
+        int32_t importResult = AF_ERR_IO;
+        if (loadHumanKit) {
+            std::unique_ptr<std::FILE, decltype(&std::fclose)> input(std::fopen(path, "rb"), &std::fclose);
+            if (!input) {
+                throwState(env, std::string("Could not open AFHKIT01 file: ") + path);
+                return 0;
+            }
+            if (std::fseek(input.get(), 0, SEEK_END) != 0) {
+                throwState(env, "Could not seek in AFHKIT01 file");
+                return 0;
+            }
+            const long byteCount = std::ftell(input.get());
+            if (byteCount <= 0 || byteCount > 64L * 1024L * 1024L ||
+                std::fseek(input.get(), 0, SEEK_SET) != 0) {
+                throwState(env, "AFHKIT01 file is empty, exceeds the 64 MiB Android limit, or could not be rewound");
+                return 0;
+            }
+            std::vector<uint8_t> bundle(static_cast<size_t>(byteCount));
+            if (std::fread(bundle.data(), 1, bundle.size(), input.get()) != bundle.size()) {
+                throwState(env, "AFHKIT01 file ended during its bounded read");
+                return 0;
+            }
+            importResult = af_engine_load_afhuman_kit_from_memory(session->engine, bundle.data(), bundle.size());
+        } else {
+            importResult = af_engine_import_glb(session->engine, path);
+        }
         session->importMicros = microsBetween(importStart, SteadyClock::now());
         const std::string importError = af_engine_last_error(session->engine)
             ? af_engine_last_error(session->engine) : "";
         if (importResult != AF_OK) {
-            throwState(env, "AvatarForge GLB import failed (" + std::to_string(importResult) +
-                            "): " + importError);
+            const char* format = loadHumanKit ? "AFHKIT01" : "GLB";
+            throwState(env, std::string("AvatarForge ") + format + " load failed (" +
+                            std::to_string(importResult) + "): " + importError);
             return 0;
         }
+        session->isHumanKit = loadHumanKit;
     }
 
     /* Apply the initial skin pose before reading submesh bounds for camera framing.
        Static GLBs have no joints and keep their original import path. */
-    if (af_engine_joint_count(session->engine) > 0) {
+    if (loadHumanKit || af_engine_joint_count(session->engine) > 0) {
         const SteadyClock::time_point poseStart = SteadyClock::now();
         const int32_t poseResult = af_engine_apply_clip(session->engine, AF_CLIP_REST, 0.0f);
         session->poseMicros = microsBetween(poseStart, SteadyClock::now());
@@ -649,13 +686,20 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeRender(
             session->cameraGliding = af::stepCameraGlide(&session->camera, session->targetCamera, deltaSeconds);
             session->renderer->setCamera(session->camera);
         }
-        if (!session->userFaceOverride && session->engine && session->renderer->supportsFaceAnimation()) {
+        if (!session->userFaceOverride && session->engine &&
+            (session->isHumanKit || session->renderer->supportsFaceAnimation())) {
             const float relYaw = session->allForeignSubmeshes
                 ? af::wrapAngleDeltaDeg(session->camera.yawDeg, session->initialCamera.yawDeg)
                 : af::wrapAngleDeltaDeg(session->initialCamera.yawDeg, session->camera.yawDeg);
             std::array<float, 52> weights{};
             if (session->microLife.step(deltaSeconds, relYaw, session->camera.pitchDeg, &weights)) {
-                session->renderer->setFaceWeights(weights.data(), 52);
+                if (session->isHumanKit) {
+                    if (af_engine_apply_blendshapes(session->engine, weights.data(), 52) == AF_OK) {
+                        session->renderer->invalidateMesh();
+                    }
+                } else {
+                    session->renderer->setFaceWeights(weights.data(), 52);
+                }
             }
         }
         if (session->framesRequested++ == 0) {
@@ -1322,7 +1366,8 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeGetFaceChannels(
     if (!stringClass) return nullptr;
     char names[64][64];
     int count = 0;
-    if (session && session->engine && session->renderer && session->renderer->supportsFaceAnimation()) {
+    if (session && session->engine && session->renderer &&
+        (session->isHumanKit || session->renderer->supportsFaceAnimation())) {
         count = std::max(0, std::min(64, af_engine_blendshape_names(names, 64)));
     }
     jobjectArray result = env->NewObjectArray(count, stringClass, nullptr);
@@ -1341,7 +1386,23 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeSetFaceWeights(
     JNIEnv* env, jobject, jlong handle, jfloatArray weights) {
     auto* session = reinterpret_cast<NativeAvatarSession*>(handle);
-    if (!session || !session->renderer) return JNI_FALSE;
+    if (!session || !session->engine || !session->renderer) return JNI_FALSE;
+
+    if (session->isHumanKit) {
+        jfloat values[52] = {0};
+        const jsize count = weights ? std::min<jsize>(52, env->GetArrayLength(weights)) : 52;
+        if (weights && count > 0) env->GetFloatArrayRegion(weights, 0, count, values);
+        if (env->ExceptionCheck()) return JNI_FALSE;
+        return jniBarrier<jboolean>(env, weights ? "AFHKIT01 face morph weights" : "AFHKIT01 face morph reset",
+                                    JNI_FALSE, [&]() -> jboolean {
+            const int32_t rc = af_engine_apply_blendshapes(session->engine, values, static_cast<int32_t>(count));
+            if (rc != AF_OK) return JNI_FALSE;
+            session->userFaceOverride = (weights != nullptr);
+            session->renderer->invalidateMesh();
+            return JNI_TRUE;
+        });
+    }
+
     if (!weights) {
         session->userFaceOverride = false;
         jfloat zeros[52] = {0};
@@ -1502,13 +1563,20 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeCaptureOffscreenF
             session->cameraGliding = false;
             session->renderer->setCamera(session->camera);
         }
-        if (deltaSeconds > 0.0f && !session->userFaceOverride && session->engine && session->renderer->supportsFaceAnimation()) {
+        if (deltaSeconds > 0.0f && !session->userFaceOverride && session->engine &&
+            (session->isHumanKit || session->renderer->supportsFaceAnimation())) {
             const float relYaw = session->allForeignSubmeshes
                 ? af::wrapAngleDeltaDeg(session->camera.yawDeg, session->initialCamera.yawDeg)
                 : af::wrapAngleDeltaDeg(session->initialCamera.yawDeg, session->camera.yawDeg);
             std::array<float, 52> weights{};
             if (session->microLife.step(deltaSeconds, relYaw, session->camera.pitchDeg, &weights)) {
-                session->renderer->setFaceWeights(weights.data(), 52);
+                if (session->isHumanKit) {
+                    if (af_engine_apply_blendshapes(session->engine, weights.data(), 52) == AF_OK) {
+                        session->renderer->invalidateMesh();
+                    }
+                } else {
+                    session->renderer->setFaceWeights(weights.data(), 52);
+                }
             }
         }
         return session->renderer->captureOffscreenRgba(

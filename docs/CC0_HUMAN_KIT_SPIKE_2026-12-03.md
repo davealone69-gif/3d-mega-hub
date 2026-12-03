@@ -1,34 +1,68 @@
-# CC0 human-kit compiler spike
+# CC0 human-kit compiler and native-loader prototype
 
-**Scope:** first reproducible step toward the user-authorized, candidate-specific CC0 authored-kit prototype; it does **not** select a production asset path. This spike compiles and validates source data; it does **not** integrate a runtime loader or claim visual quality/device performance.
+**Checkout:** `davealone69-gif/3d-mega-hub`, active branch `arena/317ee207-3d-mega-hub`
+**Source base:** `c00c3cd50471c67f245c6c4baf6a3d46add75252` (the work in this record is uncommitted unless stated otherwise)
+**Date:** 2026-12-02 UTC
+**Status:** **PARTIAL** — a genuine source human mesh and AFHKIT01 native import path now exist in source; Android build/device verification and production-quality content remain missing.
 
-## Input provenance
+This is an authored human-asset pipeline experiment, not a photoreal or shippable avatar claim. It does not replace the procedural AvatarForge generator, any owner-provided `mylove.glb`, or its derivatives.
 
-- Source: `anny-0.6.2-py3-none-any.whl`, downloaded from PyPI into ignored `build/` for this local test.
-- Size: 47,711,600 bytes.
-- SHA-256: `bad70bdc2be0dfa9880d60129c3a1339678f08f493184f637dc2825c3e27b8d2` (checked against the PyPI file digest).
-- The PyPI JSON `info.license` field was empty. The wheel contains an Apache-2.0 license for Anny code and an MPFB2 `LICENSE.md` marked CC0; its included README declares the `faceunits01` data CC0 as well. The compiler now records the exact source hash and hashes of embedded license/metadata evidence. This is provenance, **not legal clearance**; verify the exact source release and all redistributed components before shipping.
+## Source and licensing evidence
 
-## Measured compiler output
+- Source archive: `anny-0.6.2-py3-none-any.whl`, 47,711,600 bytes, SHA-256 `bad70bdc2be0dfa9880d60129c3a1339678f08f493184f637dc2825c3e27b8d2`.
+- The inspected wheel's Anny distribution code declares Apache-2.0; its included MPFB2 data declares CC0-1.0; the included Face Units / `faceunits01` data declares CC0-1.0. The build manifest records the selected paths and hashes for `METADATA`, the Anny license, and `anny/data/mpfb2/LICENSE.md`. Separately, the upstream [`naver/anny` v0.6.2 LICENSE at commit `8f35dc2df1c4062fd2fae86734f9705de50c0c2b`](https://github.com/naver/anny/blob/8f35dc2df1c4062fd2fae86734f9705de50c0c2b/LICENSE) labels Anny code Apache-2.0; this does not independently prove the wheel's source provenance.
+- These are upstream declarations, **not an independent legal opinion or release clearance**. Recheck the exact source release and each model, rig, target, texture, plugin, and redistribution term before product, commercial, store, or public model distribution. The Android instrumentation fixture has a separate note at [`app/src/androidTest/assets/AF_HUMAN_KIT_LICENSE.txt`](../app/src/androidTest/assets/AF_HUMAN_KIT_LICENSE.txt).
 
-The compiler produced `build/cc0-human-kit/af_human_kit.bin`, which is ignored build output and is not committed.
+## Compiler output and structural measurements
 
-| Measure | Result |
+The deterministic compiler is [`tools/compile_cc0_human_kit.py`](../tools/compile_cc0_human_kit.py). Its synthetic regression suite is [`tools/test_compile_cc0_human_kit.py`](../tools/test_compile_cc0_human_kit.py). The local bundle is ignored build output at `build/cc0-human-kit/af_human_kit.bin`; a copy used only by Android instrumentation is `app/src/androidTest/assets/af_human_kit.bin`.
+
+| Measure | Current compiled fixture |
 |---|---:|
-| AFHKIT01 bundle | 1,625,112 bytes |
-| Base vertices | 19,158 |
-| UV-seam-split render vertices | 14,517 |
-| Triangles | 26,756 |
-| Weighted bones / serialized rig definitions | 55 / 55 |
-| Parsed joint-helper groups | 125 |
-| Facial / body morph records | 52 / 48 |
-| Nonzero morph deltas | 74,438 total; maximum 2,543 in one morph |
-| Skin table | max 4 active influences; 0 out-of-range weighted joints; all UNORM16 rows sum to 65,535 within 1 |
-| Render payload | no normals, tangents, images, hair, or clothing |
+| AFHKIT01 bytes | 1,636,944 |
+| Base-mesh vertices | 19,158 |
+| Body render vertices | 14,517 |
+| Separate helper-tongue render vertices | 253 |
+| Total render vertices | 14,770 |
+| Body triangles / helper tongue triangles / total | 26,756 / 448 / 27,204 |
+| Weighted rig joints | 55 |
+| Morph records | 52 ARKit + 48 body = 100 |
+| Helper-joint groups | 125 |
+| Vertex format contract | four influences; `af_vertex` remains byte-exact 88 bytes |
 
-The body topology, rig definition, helper-joint vertex groups, skin weights, and morph records were checked by parsing the compiled bundle. The compiler previously put only the **count** of helper groups in the header; it now serializes the group indices and the matching rig definitions into the metadata. A source digest and license-evidence hashes are recorded too.
+The separate helper tongue is closed, has positive signed volume, receives its own tongue material/submesh, and is targeted by `arkit:tongueOut`. The source bundle provides UVs, rig data, and sparse morph deltas. The loader derives normals and tangents.
 
-## Reproduction and tests
+The bundle does **not** contain authored image textures, a PBR image-map set, hair, an outfit, or animation clips. The body is an untextured base body, not the owner's covered Gothic/vampire style target. The helper tongue and material factors do not make the kit production-ready.
+
+## Native loader and app routing implemented in this checkout
+
+- `avatarforge-engine/src/main/cpp/src/af_kit_loader.{h,cpp}` decodes the bounded AFHKIT01 format, validates header and geometry ranges, expands four-weight skinning into the existing 88-byte vertex ABI, generates normals/tangents, preserves region/material submeshes, and expands sparse morph targets.
+- `af_engine_load_afhuman_kit_from_memory` installs the kit into the existing AvatarForge engine. The public 52-channel ARKit order is mapped by target name; no Filament or browser renderer replaces the native engine.
+- `avatarforge-engine/src/main/cpp/avatarforge_renderer_jni.cpp` has an AFHKIT01 file-load entry point. The native file read is bounded at 64 MiB. Kit facial channel weights are applied through the engine's actual sparse morph data and invalidate the GLES vertex stream; normal GLB loading remains on the existing path.
+- `avatarforge-engine/src/main/java/com/davemega/hub/avatarforge/AfHumanKitValidator.kt` performs a cheap bounded header gate; the C++ decoder remains authoritative for payload validation.
+- `app/src/main/java/com/davemega/hub/MainActivity.kt` recognizes AFHKIT01 content from a document URI, validates/copies it into app-private avatar storage, and retains the existing bounded GLB validation/preparation path. `AvatarStudioScreen.kt` chooses the renderer by content; `TalkingAvatarStage.kt` recognizes saved AFHKIT01 assets as well.
+- The importer/renderer integration is source-only until Android compilation and runtime tests pass. The production APK does **not** package the human kit. The checked-in 1.6 MB bundle is an `androidTest` fixture only.
+
+## Verification recorded
+
+### Host/source checks already completed
+
+- `python3 tools/test_compile_cc0_human_kit.py`: **5/5 passed**.
+- `python3 tools/test_glb_audit.py`: **9/9 passed**.
+- Targeted native test `afhuman_kit_runtime`: **passed** after adding channel-name mapping (0.77 s on this host run). It audits body and tongue topology, both render submeshes/materials, all four skin influences, all 100 morphs, each named ARKit channel against its matching source target, tongue displacement, and arm pose deformation.
+- Runtime probe measurements: `tongueOut` moved the rendered tongue surface 0.0275 m at weight 1; a 90-degree `lowerarm_l` pose displaced the rendered mesh 0.365356 m.
+- The full host CTest suite after the name-based face-channel mapping changes completed at **16/16 passed** in 532.76 s, including `afhuman_kit_runtime`; this is host-only evidence.
+- The host runtime GLB static gate: **0 failures, 2 warnings** (no animation clips and no textures). It verifies static structure, not device rendering or visual quality.
+
+### Android checks not yet verified
+
+- `AfHumanKitValidatorTest` and the new production-surface instrumentation test have been added but **not compiled or run**. The shell has no `java`, `javac`, `kotlinc`, or configured Android SDK path.
+- The instrumentation test fixture is intended to exercise app import, native AFHKIT01 load, `SurfaceView` pixel visibility, the 52 channel names, `jawOpen` PixelCopy delta, camera motion, and native session cleanup. It is test code, not evidence of a passing Android run.
+- No emulator or Samsung SM-S921B device run, no app APK build, and no device performance/thermal measurement was performed. Do not describe this as `REAL + VERIFIED` on Android or on an S24.
+
+## Reproduction
+
+The source wheel is ignored under `build/cc0-human-kit/`; it is not fetched by the compiler test. To rebuild the local output when the wheel is available:
 
 ```bash
 python3 tools/test_compile_cc0_human_kit.py
@@ -36,17 +70,16 @@ python3 tools/compile_cc0_human_kit.py \
   --source build/cc0-human-kit/anny-0.6.2-py3-none-any.whl \
   --out build/cc0-human-kit/af_human_kit.bin \
   --summary-json build/cc0-human-kit/af_human_kit_manifest.json
+python3 tools/glb_audit.py build/host/af_human_kit_runtime.glb --gate
 ```
 
-The synthetic compiler regression suite has **4 tests** and does not download or execute third-party code. It checks bundle offsets, top-four weights, rig/bone consistency, joint-helper serialization, license provenance hashes, and rejects incomplete 52-target or mismatched-rig inputs.
+For host C++ validation use the repository's host CMake build and run `afhuman_kit_runtime`; for the Android fixture, verify the source-output and `app/src/androidTest/assets/af_human_kit.bin` SHA-256 values match the fixture note before updating it.
 
-## What this does not solve
+## Remaining production gates
 
-- `AFHKIT01` has no runtime reader in the app/engine, so the compiled bundle cannot yet be displayed by the product.
-- This body-only source has no textures, tangent frames, hair, or outfit. It is not the supplied Vampire Queen covered look and is not a photoreal avatar.
-- Imported GLB morphs and foreign skeleton animation are not applied by the native AvatarForge import path. A runtime adapter/loader or a separate supported rendering path is still required.
-- No mesh render, face-quality review, LOD comparison, SM-S921B run, sustained-30-FPS measurement, or thermal test was performed.
-
-## Next integration milestone
-
-Add a runtime path only after the project coordinator confirms where it belongs while the other agent's engine work is active. The first demo should load one bundle, apply a known face morph and body shape, pose a shoulder/hand, and render with valid skin material data; it should preserve the existing procedural mode. Then add a covered outfit/hair source with separately documented licensing, produce LODs, and run the SM-S921B 30-FPS-for-10-minutes acceptance trace. Do not ship the local wheel or compiled bundle as a product asset without the license/redistribution review.
+1. Compile the Kotlin app, native JNI library, and Android unit tests; fix any compile errors.
+2. Run the new imported-AFHKIT01 Android instrumentation test on a supported emulator/device and archive PixelCopy/report output. Then run it on the owner's Samsung SM-S921B; no device evidence exists yet.
+3. Author or license distinct hair and covered clothing assets, add texture/PBR maps, and preserve each component's provenance. Do not claim the untextured base is a full human character.
+4. Add a deliberate animation source/clip set and test it on the 55-joint rig; current kit has no embedded clips. Retargeting is a separate user action, not bundled animation evidence.
+5. Profile import memory, GPU upload, facial morph cost, frame pacing, LOD and thermal behavior on the S24. The 30-FPS-for-10-minutes target remains **UNVERIFIED**.
+6. Conduct the specified licensing review before redistributing a production asset; do not mistake the upstream CC0 declarations for blanket legal approval.

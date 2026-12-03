@@ -6,10 +6,20 @@ Current status and results live in [README.md](README.md). This file describes h
 
 | Content | Renderer | Notes |
 |---|---|---|
-| Imported and generated GLBs | `AvatarForgeSurfaceView` and the native AvatarForge OpenGL ES renderer | OpenGL ES only. The Vulkan backend source stays in the tree but is not compiled into `libafrender.so`, and the library does not link `libvulkan.so` (CMake option `AF_ENABLE_VULKAN`, off). The release gate reads the library's dependencies back from the APK. |
-| Bundled sample `female.glb` | `FilamentPreviewView` (Filament core and gltfio) | OpenGL ES first. Filament tries its own Vulkan backend only if its OpenGL ES start-up fails. |
+| Generated and imported GLBs | `AvatarForgeSurfaceView` and native AvatarForge OpenGL ES renderer | OpenGL ES only. The Vulkan backend source stays in the tree but is not compiled into `libafrender.so`, and the library does not link `libvulkan.so` (CMake option `AF_ENABLE_VULKAN`, off). The release gate reads the library's dependencies back from the APK. Foreign GLBs remain static in this native importer; generated AvatarForge GLBs retain their supported rig/clip route. |
+| Imported `AFHKIT01` human-kit files | Same `AvatarForgeSurfaceView`; AFHKIT01 validator → JNI memory loader → existing `afcore`/GLES renderer | Source implementation only; Kotlin/Android build, emulator and phone runtime are not verified. The current test fixture has a 55-joint rig, 52 name-mapped ARKit morphs and 48 additional body targets, but no embedded animation clips or image textures. Import is bounded to 64 MiB. |
+| Bundled sample `female.glb` and external multi-material/multi-clip GLBs | `FilamentPreviewView` (Filament core and gltfio) | OpenGL ES first. Filament tries its own Vulkan backend only if its OpenGL ES start-up fails. AFHKIT01 is not routed to Filament. |
 
 Filament is initialised with `Filament.init()` and `Gltfio.init()` on the main thread before any Filament object is created. `filament-utils-android` is not a dependency.
+
+## AFHKIT01 import path — PARTIAL / Android UNVERIFIED
+
+- Document-picker imports are sniffed by the eight-byte `AFHKIT01` magic. Kit files receive a fixed-header and size check, are copied into app-private `files/avatars/` with a `.afhuman` extension, and are passed to `nativeCreateHumanKit`; ordinary files still go through the existing bounded GLB validator and texture preparation.
+- The C++ decoder validates the complete payload, expands seam-split render geometry, preserves body/tongue submeshes, derives normals/tangents, restores four-influence skinning and expands sparse morph deltas. The native file read and Kotlin preflight use a 64 MiB cap.
+- The Android bridge maps the 52 ARKit channel names to matching AFHKIT01 morph records and applies them through AvatarForge's engine before invalidating the GLES vertex buffer. `TalkingAvatarStage` detects a saved kit and selects this same load path. These Kotlin/JNI changes are **not compiled or executed** in this checkout yet.
+- The test-only 1,636,944-byte source fixture lives in `app/src/androidTest/assets/af_human_kit.bin`; its attribution and digest are in `app/src/androidTest/assets/AF_HUMAN_KIT_LICENSE.txt`. It is not packaged as a production app asset.
+- Host `afhuman_kit_runtime` is the source/runtime-core test. The added Android instrumentation test is intended to import through `MainActivity`, verify actual `SurfaceView` pixels and 52 face-channel names, compare PixelCopy output for `jawOpen`, exercise camera movement, and check session cleanup. It has not been compiled or run. No device evidence follows from the host pass.
+- Current AFHKIT01 fixture has no image textures, hair, covered outfit or embedded animation clips. A user may retarget an external motion pack through existing UI, but that is not an embedded clip or an Android-verified animation result.
 
 ## Renderer session rules
 
@@ -23,7 +33,7 @@ One render thread owns the EGL context, the engine, the renderer and the `ANativ
 - A renderer failure and a teardown failure are reported together in the final status. Neither replaces the other.
 - The UI thread never waits for the render thread. When a screen closes, Android can take the Surface away while a frame is still being drawn; that frame is counted as "cut off by surface shutdown" with its EGL code, not as an error. A failed swap while the session is meant to be rendering is an error.
 - Visible-pixel verification (debug builds) needs three presented frames. The render thread then finishes the frame's GPU work, asks PixelCopy for the real SurfaceView, and holds the next frame until the copy is answered. The background sampled at the four corners is subtracted and at least 5,000 geometry pixels are required.
-- A GLB written by this engine keeps its skeleton and clips on import (since `b636f23`): the app exports a generated avatar, imports it, and the renderer skins it on the GPU and can play its 15 animations (since `a5e93a8`; proved on the CI emulator, not on the phone). Any other GLB is shown as a static mesh with a joint count of zero: the importer does not apply a foreign skeleton or its clips. Morph targets are never read, so no avatar on screen has facial animation.
+- Generated AvatarForge GLBs retain their supported skeleton and clip path (the tracked historical emulator run covered that route; it is not current-head evidence). Other foreign GLBs are static in the AvatarForge importer: it does not apply their foreign skeleton, clips or morph targets. Generated avatars use the engine's analytic GPU FaceRig. AFHKIT01 is a separate new source path with a 55-joint rig and 52 name-mapped source facial morphs; that app/JNI route is not compiled or device-tested yet and must not be described as verified facial animation.
 
 ## Measured diagnostics
 
@@ -62,11 +72,13 @@ A gate proves only what it ran on. An emulator pass is not a phone pass.
 
 | Gate | Workflow | What it proves |
 |---|---|---|
-| Native regression (CTest) | `android.yml` (all twelve CTest suites, including `generation_contract_regression`, `animation_system` GLSL-vs-CPU FaceRig parity, `animation_roundtrip`, and `avatar_lod_select_regression`), `avatarforge-diagnostic-apk.yml` (six fast suites) | Sampling, determinism, 3D4ME fabric & iris presets, PBR normal/subsurface floors, GLB parsing, WebP handling, camera frustum, region-aware LOD, scene visibility, animation retargeting/blending, and GPU/CPU facial parity on a host build |
+| Native regression (CTest) | `android.yml` runs all registered host tests (16 in the current checkout, including `generation_contract_regression`, `animation_system` GLSL-vs-CPU FaceRig parity, `animation_roundtrip`, `avatar_lod_select_regression`, and `afhuman_kit_runtime`); `avatarforge-diagnostic-apk.yml` runs six targeted suites | Sampling, determinism, 3D4ME fabric & iris presets, PBR normal/subsurface floors, GLB parsing, WebP handling, camera frustum, region-aware LOD, scene visibility, animation retargeting/blending, GPU/CPU facial parity, and AFHKIT01 decoder/engine contracts on a host build |
 | JNI / Kotlin parity & CI failure parser | `android.yml` (`model-tools` job) | `tools/check_jni_kotlin_parity.py` verifies all 47 Kotlin `external fun` signatures against C++ JNI definitions; `tools/test_ci_report_test_failures.py` verifies CI crash/JUnit reporting |
 | Importer robustness (CTest `glb_import_robustness`) | same | 8,000 deterministic mutations of a valid GLB (truncation, wrong lengths, changed numbers, flipped bytes, swapped tokens) are each rejected with an error or accepted; the test fails on a crash, and on an accepted file whose index or submesh range lies outside its buffers |
 | Unit tests, lint, debug APK, R8 | `android.yml` | The app compiles, unit logic passes, lint is clean, the release minifies |
-| Imported-GLB render smoke | `android.yml` | The real app renders an imported GLB, a WebP-textured GLB and (since `50bbe25`) a JPEG-textured GLB with a foreign generator name through native OpenGL ES on an emulator; touch drags move the camera and change the picture; no GL, EGL or draw errors; native sessions are released when the screen closes |
+| Imported-GLB render smoke | `android.yml` | The real app renders imported GLBs through native OpenGL ES on the CI emulator; touch drags move the camera and change the picture; no GL, EGL or draw errors; native sessions are released when the screen closes. This does not test AFHKIT01. |
+| AFHKIT01 engine/runtime core | Host `afhuman_kit_runtime` CTest | **Passed on host** for the local bundle: format tables, 88-byte vertex ABI, four influences, body/tongue submeshes, all 100 morphs, all 52 name-mapped facial channels, tongue deformation and arm pose. This does not compile JNI, draw Android pixels or establish device quality. |
+| AFHKIT01 Android import/render | `AvatarForgeRendererSmokeTest#cc0AfHumanKitLoadsThroughProductionSurfaceViewAndExposesFaceChannels` | **Test added, not compiled or run.** Intended to validate header/import, production SurfaceView pixel visibility, 52 channel names, `jawOpen` pixel delta, camera interaction and renderer cleanup. No Android or device evidence is recorded. |
 | Imported rigged file with clips | `android.yml`, same job (since `ff9e6ba`) | `GlbClipPreviewTest`: a generated rigged figure with three clips opens in the glTF viewer through the real app; the viewer lists the clips by the names in the file; a tap on a clip's chip chooses that clip; the picture differs between two times of a clip and is the same again on return. The script requires five tests and the test's `CLIP_PREVIEW_EVIDENCE` line. Pause, loop, speed and the seek slider are not tested |
 | Model tools self-test | `android.yml` (since `ff9e6ba`) | `tools/glb_figures/test_figures_to_clips.py`: a generated showcase file of four figures in one animation track is converted to one figure with a clip per motion, and the result is checked (24 checks) |
 | Generated avatar, direct | `avatarforge-diagnostic-apk.yml`, `avatarforge-generated-runtime.yml` | Native generation, mesh validation, OpenGL ES draw and pixel readback |
@@ -149,6 +161,20 @@ cmake -S avatarforge-engine/src/main/cpp -B build/host -DBUILD_TESTING=ON
 cmake --build build/host --parallel 2
 ctest --test-dir build/host --output-on-failure
 
+# AFHKIT01 compiler regression and the local host integration probe
+python3 tools/test_compile_cc0_human_kit.py
+python3 tools/compile_cc0_human_kit.py \
+  --source build/cc0-human-kit/anny-0.6.2-py3-none-any.whl \
+  --out build/cc0-human-kit/af_human_kit.bin \
+  --summary-json build/cc0-human-kit/af_human_kit_manifest.json
+cmake --build build/host --target af_kit_runtime_test --parallel 2
+ctest --test-dir build/host --output-on-failure -R '^afhuman_kit_runtime$'
+python3 tools/glb_audit.py build/host/af_human_kit_runtime.glb --gate
+
+# The Android validator and production SurfaceView integration still require JDK/SDK + emulator/device
+./gradlew :avatarforge-engine:testDebugUnitTest :app:compileDebugKotlin
+./gradlew :app:connectedDebugAndroidTest
+
 # The same tests under AddressSanitizer and UndefinedBehaviorSanitizer, then a longer robustness run
 SAN="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
 cmake -S avatarforge-engine/src/main/cpp -B build/asan -DBUILD_TESTING=ON -DAF_OPT_FLAGS=-O1 \
@@ -186,5 +212,7 @@ Only the owner can run this. Use the debug APK named in the readiness record at 
 8. Leave the Avatar tab and return, rotate the phone, and send the app to the background and back, three times each. The "Native sessions" line should show created and destroyed staying one apart while the viewport is open.
 9. Open **Settings** and read **Previous app exits**. It should report no crashes, native crashes or ANRs.
 10. Copy `renderer_telemetry.json` and `renderer_diagnostics.json` from `Downloads/3D Mega Hub Diagnostics`.
+
+**AFHKIT01 is a separate optional gate.** The APK does not ship a production human-kit asset. Generate the local bundle with the documented compiler and transfer that exact file to the phone; import it through the document picker. Record the asset SHA-256, APK identity, device/API/backend, renderer status, 52 exposed face-channel names, PixelCopy capture, and native session counters. Then apply `jawOpen` / speech lip-sync and confirm the rendered pixels change. A host CTest pass, visible neutral frame, or animation/pose control alone does not prove facial morph rendering. No SM-S921B AFHKIT01 result exists yet; keep that result **UNVERIFIED** until captured.
 
 The two files name the APK, the phone and the asset they measured, so they are the evidence. Until they are supplied, phone rendering, performance and lifecycle stay **UNVERIFIED**.

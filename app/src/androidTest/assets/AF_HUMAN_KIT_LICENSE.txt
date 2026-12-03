@@ -1,0 +1,26 @@
+AFHKIT01 fixture for native AvatarForge import/render instrumentation tests
+
+Asset: af_human_kit.bin
+Size: 1,636,944 bytes
+SHA-256: 144f56c512ed80e566ac65550dbad2b6a96779d41a8b7da8280a5fe06c5268f8
+
+Source used by tools/compile_cc0_human_kit.py: Anny 0.6.2 wheel
+SHA-256: bad70bdc2be0dfa9880d60129c3a1339678f08f493184f637dc2825c3e27b8d2
+
+The wheel's embedded declarations inspected for this fixture identify the Anny
+code distribution as Apache-2.0, MPFB2 data as CC0-1.0, and faceunits01 data as
+CC0-1.0. The compiler manifest records the selected source paths and hashes of
+the wheel metadata and license evidence. These are upstream declarations, not
+an independent legal determination. The asset is test-only and is not the
+production avatar. Review exact component provenance and redistribution rights
+before any product, commercial, or store release.
+
+Reproduction (after placing the inspected source wheel in the ignored build folder):
+
+  python3 tools/compile_cc0_human_kit.py \
+    --source build/cc0-human-kit/anny-0.6.2-py3-none-any.whl \
+    --out build/cc0-human-kit/af_human_kit.bin \
+    --summary-json build/cc0-human-kit/af_human_kit_manifest.json
+
+This committed test fixture was copied from that compiler output; regenerate and
+compare the SHA-256 above before updating it.

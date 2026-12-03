@@ -19,6 +19,7 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import com.davemega.hub.avatarforge.AfHumanKitValidator
 import com.davemega.hub.avatarforge.AvatarForgeRendererRuntime
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
 import com.davemega.hub.avatarforge.DiagnosticDownloads
@@ -30,6 +31,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -78,6 +80,23 @@ class AvatarForgeRendererSmokeTest {
         }
         assertTrue("Bundled smoke GLB is empty", glb.length() > 0L)
         verifyImportedGlbThroughTheApp(glb)
+    }
+
+    @Test(timeout = 300_000)
+    fun cc0AfHumanKitLoadsThroughProductionSurfaceViewAndExposesFaceChannels() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val directory = File(context.filesDir, "avatars")
+        assertTrue("Could not create app-private avatar test directory", directory.isDirectory || directory.mkdirs())
+        val kit = File(directory, "afhuman-runtime-smoke.afhuman")
+        instrumentation.context.assets.open("af_human_kit.bin").use { source ->
+            FileOutputStream(kit).use { target -> source.copyTo(target) }
+        }
+        assertTrue("Android instrumentation asset was not AFHKIT01", AfHumanKitValidator.isAfHumanKit(kit))
+        val header = AfHumanKitValidator.validate(kit)
+        assertTrue("AFHKIT01 fixture must contain all 100 source morph targets", header.morphCount == 100L)
+        assertTrue("AFHKIT01 fixture exceeds the bounded bundle size", header.bundleBytes <= AfHumanKitValidator.MAX_BUNDLE_BYTES)
+        verifyImportedGlbThroughTheApp(kit, expectAfHumanKit = true)
     }
 
     @Test
@@ -303,7 +322,7 @@ class AvatarForgeRendererSmokeTest {
         file.writeBytes(glb.array())
     }
 
-    private fun verifyImportedGlbThroughTheApp(glb: File) {
+    private fun verifyImportedGlbThroughTheApp(glb: File, expectAfHumanKit: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val device = UiDevice.getInstance(instrumentation)
@@ -350,6 +369,12 @@ class AvatarForgeRendererSmokeTest {
             viewport
         )
         val avatarForgeView = requireNotNull(viewport) { "Imported AvatarForge viewport was not created." }
+        val observedFaceChannels = AtomicReference<List<String>?>(null)
+        if (expectAfHumanKit) {
+            val kitSurface = avatarForgeView as? AvatarForgeSurfaceView
+                ?: throw AssertionError("AFHKIT01 did not use the production AvatarForgeSurfaceView")
+            kitSurface.setFaceChannelsListener { channels -> observedFaceChannels.set(channels.toList()) }
+        }
         assertTrue("AvatarForge SurfaceView is not attached to the Activity window",
             avatarForgeView.isAttachedToWindow && avatarForgeView.isShown &&
                 avatarForgeView.width > 100 && avatarForgeView.height > 100)
@@ -366,6 +391,17 @@ class AvatarForgeRendererSmokeTest {
             "AvatarForge native GLES renderer did not verify a real frame for ${glb.name}. status=$status error=${prefs.getString("error", "")} api=${prefs.getString("api_version", "")}",
             status == "PIXELS_VERIFIED"
         )
+        if (expectAfHumanKit) {
+            val channelsDeadline = SystemClock.elapsedRealtime() + 10_000L
+            while (observedFaceChannels.get() == null && SystemClock.elapsedRealtime() < channelsDeadline) {
+                SystemClock.sleep(50L)
+            }
+            val channels = observedFaceChannels.get()
+            assertTrue("AFHKIT01 renderer exposed no facial channels", channels != null)
+            assertTrue("AFHKIT01 did not expose exactly 52 named ARKit facial channels: ${channels?.size}", channels?.size == 52)
+            assertTrue("AFHKIT01 tongueOut channel is missing", channels?.contains("tongueOut") == true)
+            android.util.Log.i("AvatarForge", "AFHKIT01_FACE_CHANNELS count=${channels?.size} tongueOut=${channels?.contains("tongueOut")}")
+        }
         assertTrue("Imported GLB did not exceed the visible-pixel threshold: ${prefs.getInt("pixel_count", 0)}",
             prefs.getInt("pixel_count", 0) >= 5_000)
         val diagnosticScreenshotPath = prefs.getString("screenshot_path", "") ?: ""
@@ -583,6 +619,54 @@ class AvatarForgeRendererSmokeTest {
             "Orbiting the camera did not change the rendered picture: $cameraEvidence",
             differingSamples >= (gridWidth * gridHeight) / 100
         )
+
+        if (expectAfHumanKit) {
+            val kitSurface = avatarForgeView as AvatarForgeSurfaceView
+            kitSurface.setLiveMicroLife(false)
+            kitSurface.focusCamera(faceOnly = true)
+            SystemClock.sleep(1_000L)
+            kitSurface.setCustomFaceWeights(mapOf("jawOpen" to 0.0f))
+            SystemClock.sleep(500L)
+            val neutralFace = captureSurface(surfaceView)
+            try {
+                kitSurface.setCustomFaceWeights(mapOf("jawOpen" to 1.0f))
+                SystemClock.sleep(750L)
+                val openJawFace = captureSurface(surfaceView)
+                try {
+                    var changedFaceSamples = 0
+                    for (gy in 0 until gridHeight) {
+                        val y = ((gy + 0.5f) * openJawFace.height / gridHeight).toInt().coerceIn(0, openJawFace.height - 1)
+                        for (gx in 0 until gridWidth) {
+                            val x = ((gx + 0.5f) * openJawFace.width / gridWidth).toInt().coerceIn(0, openJawFace.width - 1)
+                            val neutral = neutralFace.getPixel(x, y)
+                            val opened = openJawFace.getPixel(x, y)
+                            val delta = maxOf(
+                                kotlin.math.abs(((neutral shr 16) and 0xff) - ((opened shr 16) and 0xff)),
+                                kotlin.math.abs(((neutral shr 8) and 0xff) - ((opened shr 8) and 0xff)),
+                                kotlin.math.abs((neutral and 0xff) - (opened and 0xff))
+                            )
+                            if (delta > 8) changedFaceSamples++
+                        }
+                    }
+                    val faceEvidence = org.json.JSONObject()
+                        .put("asset", glb.name)
+                        .put("morph", "jawOpen")
+                        .put("weight", 1.0)
+                        .put("changedGridSamples", changedFaceSamples)
+                        .put("gridSamples", gridWidth * gridHeight)
+                    android.util.Log.i("AvatarForge", "AFHKIT01_MORPH_PIXEL_EVIDENCE $faceEvidence")
+                    assertTrue(
+                        "AFHKIT01 jawOpen did not change PixelCopy output: $faceEvidence",
+                        changedFaceSamples >= 4
+                    )
+                } finally {
+                    openJawFace.recycle()
+                }
+            } finally {
+                neutralFace.recycle()
+                kitSurface.setCustomFaceWeights(null)
+            }
+        }
 
         /* ---- Native lifetime: closing the screen must release the renderer, engine and window. ---- */
         instrumentation.runOnMainSync { activity.finish() }

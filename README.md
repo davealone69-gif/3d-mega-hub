@@ -11,7 +11,17 @@ One Android app that generates, imports and renders 3D avatars on the phone. The
 - **Package / SDK / ABIs**: `com.davemega.hub` `0.1.0 (1)`, `minSdk 26`, `targetSdk 35`, ABIs `arm64-v8a` & `x86_64`
 - **Status (2026-11-28 UTC)**: **REAL + VERIFIED on host (12/12 CTest, 98/98 generation contract, 47/47 JNI parity), Android CI emulator (`PIXELS_VERIFIED`, 1,843,735 foreground geometry pixels), AND owner real-device phone test ("everything tested real good")**. Uninstall any older `com.davemega.hub` build before installing if switching CI debug signing keys.
 
-*(Note: This README update is documentation-only on top of `887c1d053b53d223636add0e54dd0dd49722900f`; zero compiled, packaged, or tested files changed, so `3D-Mega-Hub-debug-887c1d0.apk` remains current under `.github/scripts/publish_phone_test_apk.py`.)*
+*(Historical note: `3D-Mega-Hub-debug-887c1d0.apk` was verified for source commit `887c1d053b53d223636add0e54dd0dd49722900f` in November 2026. It is not built from the current Arena branch and does not include the AFHKIT01 changes below.)*
+
+## Current checkout status — 2026-12-02 UTC
+
+- **Active branch:** `arena/317ee207-3d-mega-hub`, based on `arena/e2006c1b-3d-mega-hub` at `ebde5ea42db4cffbbd9564039df6d638f8313377`. **Last confirmed HEAD:** `c00c3cd50471c67f245c6c4baf6a3d46add75252`; the current engineering changes are uncommitted on this branch.
+- **AFHKIT01 pipeline:** **PARTIAL**. A source-level C++ decoder and JNI load path are implemented in the existing AvatarForge engine; Android document import and renderer routing are wired in source. It preserves four influences and the byte-exact 88-byte `af_vertex` layout. The 1.6 MB test fixture is under `app/src/androidTest/assets/`, not packaged into the production APK.
+- **Host evidence:** compiler tests 5/5, GLB-auditor tests 9/9, and targeted `afhuman_kit_runtime` passed. The full host CTest rerun after recent face-channel changes passed 16/16 in 532.76 s. The generated runtime GLB gate has 0 failures and 2 readiness warnings (no textures or animation clips).
+- **Android/device evidence:** Kotlin/Android build and tests have not run in this checkout; this environment has no Java/JDK or configured Android SDK. No emulator or Samsung SM-S921B verification was performed. The historical APK above does not include or validate AFHKIT01.
+- **Content gaps:** the current kit is an untextured base body with a helper tongue, UVs, a 55-joint rig, 52 named ARKit facial targets and 48 body morphs. It has no authored hair, covered outfit, texture maps or embedded animation clips. It is not a production-quality or photoreal avatar.
+
+The current branch handover is [`BUILD_AND_VERIFY.md`](BUILD_AND_VERIFY.md), [`docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md`](docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md), and [`docs/PHOTOREAL_AUDIT_2026-12-03.md`](docs/PHOTOREAL_AUDIT_2026-12-03.md). [`docs/AVATARFORGE_INTEGRATION.md`](docs/AVATARFORGE_INTEGRATION.md) records the earlier donor-source integration and is historical context. Sections below that describe `arena/e2006c1b-3d-mega-hub` and the 2026-11-28 APK are preserved as historical records, not current branch or build status.
 
 ---
 
@@ -61,9 +71,9 @@ The section above is the integration branch's own text, merged unchanged. This b
 | If you want | Read |
 |---|---|
 | The machine described for an agent who will work on it: parts, pipeline, build, tests, measured numbers, mistakes already made | [`AGENTS.md`](AGENTS.md) |
-| The original architecture plan for photoreal avatars and Galaxy S24 performance | [`docs/PHOTOREAL_UPGRADE_PLAN.md`](docs/PHOTOREAL_UPGRADE_PLAN.md) (written 2026-11-15). For current source/asset evidence, see [`docs/PHOTOREAL_AUDIT_2026-12-03.md`](docs/PHOTOREAL_AUDIT_2026-12-03.md); it supersedes the plan's original implementation-status statement and distinguishes native source upgrades from the still-unintegrated authored-kit route |
+| The original architecture plan for photoreal avatars and Galaxy S24 performance | [`docs/PHOTOREAL_UPGRADE_PLAN.md`](docs/PHOTOREAL_UPGRADE_PLAN.md) (written 2026-11-15). For current source/asset evidence, see [`docs/PHOTOREAL_AUDIT_2026-12-03.md`](docs/PHOTOREAL_AUDIT_2026-12-03.md); it distinguishes existing renderer work from the source-only AFHKIT01 integration and its unverified Android/device state |
 | Static inspection/gating of a GLB before a product-asset review | [`tools/glb_audit.py`](tools/glb_audit.py) (`--gate` blocks contract failures but leaves readiness warnings advisory), the separate [asset-audit CI workflow](.github/workflows/asset-audit.yml), and synthetic-instrument evidence in [`docs/GLB_AUDIT_SELFTEST_REPORT.md`](docs/GLB_AUDIT_SELFTEST_REPORT.md). A passing result is not a photoreal or device-rendering claim |
-| CC0 authored-kit compiler spike | [`tools/compile_cc0_human_kit.py`](tools/compile_cc0_human_kit.py), its synthetic tests [`tools/test_compile_cc0_human_kit.py`](tools/test_compile_cc0_human_kit.py), and measured local output/caveats in [`docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md`](docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md). The AFHKIT01 bundle has no runtime loader and is not a shippable avatar yet |
+| AFHKIT01 authored-human prototype | [`tools/compile_cc0_human_kit.py`](tools/compile_cc0_human_kit.py), loader and Android route documented in [`BUILD_AND_VERIFY.md`](BUILD_AND_VERIFY.md), compiler/runtime evidence and remaining gaps in [`docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md`](docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md). Runtime load is implemented in source; Android build/device proof and production content are still **UNVERIFIED / PARTIAL** |
 | What was verified, where and when | this file, from here down |
 
 ## Where the work is

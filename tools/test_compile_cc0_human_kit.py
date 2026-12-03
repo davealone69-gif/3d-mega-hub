@@ -21,8 +21,14 @@ FACE_DIR = "anny/data/faceunits01/targets/faceunits"
 MPFB2 = "anny/data/mpfb2"
 
 
-def make_source_wheel(path: Path, *, arkit_count: int = 52, omit_spine_rig: bool = False) -> Path:
-    base_obj = "\n".join([
+def make_source_wheel(
+    path: Path,
+    *,
+    arkit_count: int = 52,
+    omit_spine_rig: bool = False,
+    include_tongue: bool = False,
+) -> Path:
+    base_lines = [
         "v 0 0 0",
         "v 10 0 0",
         "v 0 10 0",
@@ -31,10 +37,20 @@ def make_source_wheel(path: Path, *, arkit_count: int = 52, omit_spine_rig: bool
         "vt 0 1",
         "g body",
         "f 1/1 2/2 3/3",
-        "g joint-root",
-        "f 1/1 2/2 3/3",
-        "",
-    ])
+    ]
+    if include_tongue:
+        base_lines.extend([
+            "v 0 0 10",
+            "v 10 0 10",
+            "v 0 10 10",
+            "vt 0.25 0.25",
+            "vt 0.75 0.25",
+            "vt 0.25 0.75",
+            "g helper-tongue",
+            "f 4/4 5/5 6/6",
+        ])
+    base_lines.extend(["g joint-root", "f 1/1 2/2 3/3", ""])
+    base_obj = "\n".join(base_lines)
     weights = {
         "weights": {
             "Root": [[0, 0.25], [1, 1.0], [2, 0.5]],
@@ -56,8 +72,13 @@ def make_source_wheel(path: Path, *, arkit_count: int = 52, omit_spine_rig: bool
         "anny-0.0.dist-info/licenses/LICENSE": "Apache-2.0 test license evidence\n",
         "anny-0.0.dist-info/METADATA": "License-Expression: Apache-2.0\n",
     }
-    for index in range(arkit_count):
-        members[f"{FACE_DIR}/face_{index:02d}.target"] = "0 0.01 0 0\n"
+    if include_tongue:
+        for index in range(max(0, arkit_count - 1)):
+            members[f"{FACE_DIR}/face_{index:02d}.target"] = "0 0.01 0 0\n"
+        members[f"{FACE_DIR}/tongueOut.target"] = "3 0 0 0.1\n4 0 0 0.1\n5 0 0 0.1\n"
+    else:
+        for index in range(arkit_count):
+            members[f"{FACE_DIR}/face_{index:02d}.target"] = "0 0.01 0 0\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, content in sorted(members.items()):
@@ -98,6 +119,11 @@ class CompileCc0HumanKitTest(unittest.TestCase):
         self.assertEqual(manifest["base_vertex_count"], 3)
         self.assertEqual(manifest["gpu_body_vertex_count"], 3)
         self.assertEqual(manifest["gpu_body_triangle_count"], 1)
+        self.assertEqual(manifest["gpu_helper_tongue_vertex_count"], 0)
+        self.assertEqual(manifest["gpu_helper_tongue_triangle_count"], 0)
+        self.assertEqual(manifest["gpu_render_vertex_count"], 3)
+        self.assertEqual(manifest["gpu_render_triangle_count"], 1)
+        self.assertFalse(manifest["render_data"]["tongue_included"])
         self.assertEqual(manifest["skin_bone_count"], 2)
         self.assertEqual(manifest["joint_cubes"], [{"name": "joint-root", "vertex_indices": [0, 1, 2]}])
         self.assertEqual(manifest["rig"]["Spine"]["parent"], "Root")
@@ -130,6 +156,40 @@ class CompileCc0HumanKitTest(unittest.TestCase):
         self.assertEqual(offset, len(data))
         self.assertEqual(manifest["bundle_bytes"], len(data))
         self.assertEqual(json.loads(manifest_path.read_text(encoding="utf-8"))["provenance"]["source_sha256"], expected_source_hash)
+
+    def test_renders_helper_tongue_and_keeps_tongue_out_morph_on_it(self) -> None:
+        source = make_source_wheel(self.directory / "anny-tongue-fixture.whl", include_tongue=True)
+        output = self.directory / "kit-with-tongue.bin"
+        manifest = compile_kit(source, output, None)
+        embedded, data, offset, gpu_vertices, index_count, morph_count = self.read_bundle(output)
+
+        self.assertEqual(manifest["gpu_body_vertex_count"], 3)
+        self.assertEqual(manifest["gpu_helper_tongue_vertex_count"], 3)
+        self.assertEqual(manifest["gpu_render_vertex_count"], 6)
+        self.assertEqual(manifest["gpu_body_triangle_count"], 1)
+        self.assertEqual(manifest["gpu_helper_tongue_triangle_count"], 1)
+        self.assertEqual(manifest["gpu_render_triangle_count"], 2)
+        self.assertTrue(manifest["render_data"]["tongue_included"])
+        self.assertEqual(
+            manifest["render_groups"],
+            [
+                {"name": "body", "vertex_offset": 0, "vertex_count": 3, "index_offset": 0, "index_count": 3},
+                {"name": "helper-tongue", "vertex_offset": 3, "vertex_count": 3, "index_offset": 3, "index_count": 3},
+            ],
+        )
+        self.assertEqual((gpu_vertices, index_count, morph_count), (6, 6, 53))
+
+        morph_names = [(entry["category"], entry["name"]) for entry in embedded["morphs"]]
+        tongue_morph_index = morph_names.index(("arkit", "tongueOut"))
+        morph_offset = offset + gpu_vertices * 24 + index_count * 4 + manifest["base_vertex_count"] * 16
+        for morph_index in range(morph_count):
+            delta_count = struct.unpack_from("<I", data, morph_offset)[0]
+            morph_offset += 4
+            delta_ids = [struct.unpack_from("<H", data, morph_offset + i * 8)[0] for i in range(delta_count)]
+            morph_offset += delta_count * 8
+            if morph_index == tongue_morph_index:
+                self.assertEqual(delta_ids, [3, 4, 5])
+        self.assertEqual(morph_offset, len(data))
 
     def test_rejects_incomplete_faceunits_set(self) -> None:
         source = make_source_wheel(self.directory / "missing-faceunit.whl", arkit_count=51)

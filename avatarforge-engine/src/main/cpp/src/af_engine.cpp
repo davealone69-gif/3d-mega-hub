@@ -25,6 +25,7 @@
 #include "af_glb.h"
 #include "af_glb_read.h"
 #include "af_image.h"
+#include "af_kit_loader.h"
 #include "af_png.h"
 #include "af_prompt.h"
 #include "af_retarget.h"
@@ -157,6 +158,12 @@ struct af_engine {
     std::vector<float> jointMatrices;
     std::vector<float> poseQuats;          /* current local rotations */
     std::vector<float> blendWeights;
+    std::vector<KitMorphTarget> kitMorphTargets; /* sparse non-native AFHKIT01 body + face morphs */
+    std::vector<float> kitMorphWeights;          /* follows the bundle's 100-target table order */
+    std::vector<int32_t> kitFaceMorphIndices;   /* ARKit channel -> bundle target index */
+    std::vector<uint32_t> kitBaseVertexForRender;
+    uint32_t kitBaseVertexCount = 0;
+    bool humanKitLoaded = false;
     std::vector<std::vector<float>> clipCache;   /* per clip: frames * joints * 4 */
     std::vector<std::vector<float>> clipOffsetCache;   /* per clip: frames * joints * 3, or empty */
     std::vector<int> clipFrameCount;
@@ -582,6 +589,12 @@ int32_t af_engine_reset(af_engine* engine, const af_spec* spec) {
         engine->joints.clear();
         engine->jointMatrices.clear();
         engine->poseQuats.clear();
+        engine->kitMorphTargets.clear();
+        engine->kitMorphWeights.clear();
+        engine->kitFaceMorphIndices.clear();
+        engine->kitBaseVertexForRender.clear();
+        engine->kitBaseVertexCount = 0;
+        engine->humanKitLoaded = false;
         engine->clipCache.clear();
         engine->clipFrameCount.clear();
         engine->deformed.clear();
@@ -805,6 +818,12 @@ int32_t af_engine_build_geometry(af_engine* engine) {
         engine->peakFieldBytes = need;
         engine->mesh = std::move(built);
         engine->restMesh = engine->mesh;
+        engine->kitMorphTargets.clear();
+        engine->kitMorphWeights.clear();
+        engine->kitFaceMorphIndices.clear();
+        engine->kitBaseVertexForRender.clear();
+        engine->kitBaseVertexCount = 0;
+        engine->humanKitLoaded = false;
         engine->importedRig = false;
         engine->importedMaterials.clear();
         engine->importedTextures.clear();
@@ -1226,16 +1245,28 @@ int32_t applyCurrentPose(af_engine* e) {
     }
     e->deformed.assign(e->restMesh.vertexCount(), Vec3(0, 0, 0));
     /*
-     * LBS followed by the blendshape offsets - the same order the GLB morph targets imply, so the
-     * in-app preview and an exported file agree.
-     *
-     * The deformation is always evaluated from the BIND POSE, never from the currently displayed
-     * geometry: `mesh` holds the last posed result, so deforming it would compound the previous
-     * pose with the new one. That mistake is invisible while a clip plays (every frame is close to
-     * the last) and obvious the moment pose changes are composed - a walk followed by
-     * AF_CLIP_REST left 261 777 of 268 591 vertices displaced from the bind pose instead of 0.
+     * Evaluate from the immutable BIND POSE, never from the currently displayed geometry: `mesh`
+     * holds the last posed result, so using it here would compound the previous pose. AFHKIT01's
+     * non-native morphs are added to bind positions before LBS, as required by the glTF deformation
+     * order used by the bundle's exported sparse targets. Generated rigs retain their established
+     * Rig::deform path.
      */
-    e->rig.deform(e->restMesh, world, e->blendWeights, &e->deformed);
+    if (e->humanKitLoaded) {
+        if (e->kitMorphTargets.size() != e->kitMorphWeights.size()) return static_cast<int32_t>(AF_ERR_INTERNAL);
+        Mesh morphedRest;
+        morphedRest.positions = e->restMesh.positions;
+        for (size_t targetIndex = 0; targetIndex < e->kitMorphTargets.size(); ++targetIndex) {
+            const float weight = e->kitMorphWeights[targetIndex];
+            if (!std::isfinite(weight) || std::fabs(weight) < 1e-8f) continue;
+            for (const KitMorphDelta& delta : e->kitMorphTargets[targetIndex].deltas) {
+                if (delta.vertex >= morphedRest.positions.size() || !delta.delta.isFinite()) return static_cast<int32_t>(AF_ERR_INTERNAL);
+                morphedRest.positions[delta.vertex] += delta.delta * weight;
+            }
+        }
+        e->rig.skin(morphedRest, world, &e->deformed);
+    } else {
+        e->rig.deform(e->restMesh, world, e->blendWeights, &e->deformed);
+    }
     for (size_t i = 0; i < e->deformed.size(); ++i) {
         e->mesh.positions[i] = e->deformed[i];
         if (i < e->verts.size()) {
@@ -1244,14 +1275,52 @@ int32_t applyCurrentPose(af_engine* e) {
             e->verts[i].pos[2] = e->deformed[i].z;
         }
     }
-    /* Normals are refreshed from the deformed surface: a posed avatar whose normals stay in the
-       bind pose shades as if the limbs were still straight. Area-weighted face normals are the
-       standard approximation for linear-blend skinning and cost one pass. */
-    e->mesh.areaWeightedNormals();
-    for (size_t i = 0; i < e->mesh.normals.size() && i < e->verts.size(); ++i) {
-        e->verts[i].normal[0] = e->mesh.normals[i].x;
-        e->verts[i].normal[1] = e->mesh.normals[i].y;
-        e->verts[i].normal[2] = e->mesh.normals[i].z;
+    /* Refresh shading vectors from the deformed surface. AFHKIT01 render records duplicate base
+       vertices at UV seams, so accumulate by the preserved base_vid domain before normalising. */
+    if (e->humanKitLoaded) {
+        if (e->kitBaseVertexForRender.size() != e->mesh.vertexCount() || e->kitBaseVertexCount == 0) {
+            return static_cast<int32_t>(AF_ERR_INTERNAL);
+        }
+        std::vector<Vec3> accumulated(e->kitBaseVertexCount, Vec3(0, 0, 0));
+        for (size_t t = 0; t + 2 < e->mesh.indices.size(); t += 3) {
+            const uint32_t i0 = e->mesh.indices[t], i1 = e->mesh.indices[t + 1], i2 = e->mesh.indices[t + 2];
+            if (i0 >= e->mesh.vertexCount() || i1 >= e->mesh.vertexCount() || i2 >= e->mesh.vertexCount()) {
+                return static_cast<int32_t>(AF_ERR_INTERNAL);
+            }
+            const Vec3 fn = (e->mesh.positions[i1] - e->mesh.positions[i0]).cross(
+                            e->mesh.positions[i2] - e->mesh.positions[i0]);
+            if (!fn.isFinite() || fn.lengthSq() < 1e-24f) continue;
+            const uint32_t b0 = e->kitBaseVertexForRender[i0];
+            const uint32_t b1 = e->kitBaseVertexForRender[i1];
+            const uint32_t b2 = e->kitBaseVertexForRender[i2];
+            if (b0 >= accumulated.size() || b1 >= accumulated.size() || b2 >= accumulated.size()) {
+                return static_cast<int32_t>(AF_ERR_INTERNAL);
+            }
+            accumulated[b0] += fn;
+            accumulated[b1] += fn;
+            accumulated[b2] += fn;
+        }
+        for (size_t i = 0; i < e->mesh.vertexCount(); ++i) {
+            const uint32_t base = e->kitBaseVertexForRender[i];
+            if (base >= accumulated.size()) return static_cast<int32_t>(AF_ERR_INTERNAL);
+            e->mesh.normals[i] = accumulated[base].normalizedOr(e->restMesh.normals[i]);
+        }
+        e->mesh.computeTangents();
+        for (size_t i = 0; i < e->mesh.normals.size() && i < e->verts.size(); ++i) {
+            const Vec3 n = e->mesh.normals[i];
+            const Vec4 t = e->mesh.tangents[i];
+            e->verts[i].normal[0] = n.x; e->verts[i].normal[1] = n.y; e->verts[i].normal[2] = n.z;
+            e->verts[i].tangent[0] = t.x; e->verts[i].tangent[1] = t.y;
+            e->verts[i].tangent[2] = t.z; e->verts[i].tangent[3] = t.w;
+        }
+    } else {
+        const std::vector<Vec3> posedNormals = e->mesh.areaWeightedNormals();
+        if (posedNormals.size() == e->mesh.vertexCount()) e->mesh.normals = posedNormals;
+        for (size_t i = 0; i < e->mesh.normals.size() && i < e->verts.size(); ++i) {
+            e->verts[i].normal[0] = e->mesh.normals[i].x;
+            e->verts[i].normal[1] = e->mesh.normals[i].y;
+            e->verts[i].normal[2] = e->mesh.normals[i].z;
+        }
     }
     refreshSubmeshBounds(e);
     updateStats(e);
@@ -1949,10 +2018,41 @@ int32_t af_engine_apply_clip(af_engine* engine, int32_t clip, float time_seconds
 int32_t af_engine_apply_blendshapes(af_engine* engine, const float* weights, int32_t count) {
     return guard(engine, "apply_blendshapes", [&]() {
         if (!weights || count < 0) return static_cast<int32_t>(AF_ERR_INVALID_ARG);
-        const int n = std::min(count, kBlendshapeCount);
-        std::fill(engine->blendWeights.begin(), engine->blendWeights.end(), 0.0f);
-        for (int i = 0; i < n; ++i) {
-            engine->blendWeights[static_cast<size_t>(i)] = std::max(0.0f, std::min(1.0f, weights[i]));
+        if (engine->humanKitLoaded) {
+            if (static_cast<size_t>(count) > engine->kitMorphTargets.size() ||
+                engine->kitMorphWeights.size() != engine->kitMorphTargets.size()) {
+                return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+            }
+            for (int i = 0; i < count; ++i) {
+                if (!std::isfinite(weights[i])) return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+            }
+            std::fill(engine->kitMorphWeights.begin(), engine->kitMorphWeights.end(), 0.0f);
+            if (count <= kBlendshapeCount) {
+                if (engine->kitFaceMorphIndices.size() != static_cast<size_t>(kBlendshapeCount)) {
+                    return static_cast<int32_t>(AF_ERR_NOT_READY);
+                }
+                for (int channel = 0; channel < count; ++channel) {
+                    const int32_t target = engine->kitFaceMorphIndices[static_cast<size_t>(channel)];
+                    if (target < 0 || static_cast<size_t>(target) >= engine->kitMorphWeights.size()) {
+                        return static_cast<int32_t>(AF_ERR_INTERNAL);
+                    }
+                    engine->kitMorphWeights[static_cast<size_t>(target)] =
+                        std::max(0.0f, std::min(1.0f, weights[channel]));
+                }
+            } else {
+                /* Full-table probes and offline clients can address all 100 source targets in
+                   their bundle order; the renderer's 52-channel FaceRig uses the name map above. */
+                for (int i = 0; i < count; ++i) {
+                    engine->kitMorphWeights[static_cast<size_t>(i)] =
+                        std::max(0.0f, std::min(1.0f, weights[i]));
+                }
+            }
+        } else {
+            const int n = std::min(count, kBlendshapeCount);
+            std::fill(engine->blendWeights.begin(), engine->blendWeights.end(), 0.0f);
+            for (int i = 0; i < n; ++i) {
+                engine->blendWeights[static_cast<size_t>(i)] = std::max(0.0f, std::min(1.0f, weights[i]));
+            }
         }
         /* Re-evaluate with the current pose so the deformation the caller sees includes both. */
         if (engine->rig.jointCount() > 0) return applyCurrentPose(engine);
@@ -2042,6 +2142,20 @@ int32_t exportToVector(af_engine* e, std::vector<uint8_t>* out) {
     go.includeAnimations = !e->clipCache.empty();
     go.groundToZero = true;
     std::vector<ExportedExtraClip> extraClips;
+    std::vector<ExportedMorphTarget> kitMorphTargets;
+    if (e->humanKitLoaded) {
+        kitMorphTargets.reserve(e->kitMorphTargets.size());
+        for (const KitMorphTarget& source : e->kitMorphTargets) {
+            ExportedMorphTarget target;
+            target.name = source.category + ":" + source.name;
+            target.deltas.reserve(source.deltas.size());
+            for (const KitMorphDelta& delta : source.deltas) {
+                target.deltas.push_back({delta.vertex, delta.delta});
+            }
+            kitMorphTargets.push_back(std::move(target));
+        }
+        go.customMorphTargets = &kitMorphTargets;
+    }
     const size_t exportJointCount = static_cast<size_t>(e->rig.jointCount());
     if (go.includeAnimations && exportJointCount > 0) {
         for (const af_engine::Animation& a : e->animations) {
@@ -2676,6 +2790,12 @@ int32_t importIntoEngine(af_engine* e, const uint8_t* bytes, size_t size) {
     e->jointMatrices.clear();
     e->poseQuats.clear();
     e->blendWeights.clear();
+    e->kitMorphTargets.clear();
+    e->kitMorphWeights.clear();
+    e->kitFaceMorphIndices.clear();
+    e->kitBaseVertexForRender.clear();
+    e->kitBaseVertexCount = 0;
+    e->humanKitLoaded = false;
     e->clipCache.clear();
     e->clipOffsetCache.clear();
     e->clipFrameCount.clear();
@@ -2898,6 +3018,117 @@ int32_t importIntoEngine(af_engine* e, const uint8_t* bytes, size_t size) {
 int32_t af_engine_import_glb_from_memory(af_engine* engine, const uint8_t* bytes, size_t size) {
     return guard(engine, "import_glb_from_memory", [&]() {
         return importIntoEngine(engine, bytes, size);
+    });
+}
+
+int32_t af_engine_load_afhuman_kit_from_memory(af_engine* engine, const uint8_t* bytes, size_t size) {
+    return guard(engine, "load_afhuman_kit_from_memory", [&]() {
+        if (!bytes || size == 0) {
+            engine->lastError = "AFHKIT01: null or empty bundle";
+            return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+        }
+        HumanKitAsset decoded;
+        std::string decodeError;
+        if (!loadAfHumanKit(bytes, size, &decoded, &decodeError)) {
+            engine->lastError = decodeError.empty() ? "AFHKIT01: bundle decode failed" : decodeError;
+            return decodeError.find("out of memory") != std::string::npos
+                ? static_cast<int32_t>(AF_ERR_OUT_OF_MEMORY)
+                : static_cast<int32_t>(AF_ERR_INVALID_ARG);
+        }
+
+        /* Prepare every allocating copy before replacing the live engine state. */
+        Mesh bindMesh = std::move(decoded.mesh);
+        Mesh posedMesh = bindMesh;
+        std::vector<af_vertex> restVertices = std::move(decoded.vertices);
+        std::vector<af_vertex> posedVertices = restVertices;
+        std::vector<uint32_t> kitIndices = std::move(decoded.indices);
+        std::vector<af_submesh> kitSubmeshes = std::move(decoded.submeshes);
+        std::vector<af_material> kitMaterials = std::move(decoded.materials);
+        std::vector<KitMorphTarget> kitMorphs = std::move(decoded.morphTargets);
+        std::vector<float> kitWeights(kitMorphs.size(), 0.0f);
+        std::vector<float> nativeWeights(kBlendshapeCount, 0.0f);
+        std::vector<int32_t> kitFaceIndices(static_cast<size_t>(kBlendshapeCount), -1);
+        for (size_t targetIndex = 0; targetIndex < kitMorphs.size(); ++targetIndex) {
+            if (kitMorphs[targetIndex].category != "arkit") continue;
+            int channel = -1;
+            for (int candidate = 0; candidate < kBlendshapeCount; ++candidate) {
+                if (kitMorphs[targetIndex].name == kBlendshapeNames[candidate]) {
+                    channel = candidate;
+                    break;
+                }
+            }
+            if (channel < 0 || kitFaceIndices[static_cast<size_t>(channel)] >= 0) {
+                engine->lastError = "AFHKIT01: ARKit morph names do not uniquely match the engine's 52 face channels";
+                return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+            }
+            kitFaceIndices[static_cast<size_t>(channel)] = static_cast<int32_t>(targetIndex);
+        }
+        if (std::find(kitFaceIndices.begin(), kitFaceIndices.end(), -1) != kitFaceIndices.end()) {
+            engine->lastError = "AFHKIT01: one or more engine face channels are missing from the ARKit morph table";
+            return static_cast<int32_t>(AF_ERR_INVALID_ARG);
+        }
+        std::vector<uint32_t> baseMap = std::move(decoded.baseVertexForRender);
+        std::vector<float> poseQuats(static_cast<size_t>(decoded.rig.jointCount()) * 4u, 0.0f);
+        std::vector<float> poseOffsets(static_cast<size_t>(decoded.rig.jointCount()) * 3u, 0.0f);
+        for (size_t j = 0; j < static_cast<size_t>(decoded.rig.jointCount()); ++j) {
+            poseQuats[j * 4u + 3u] = 1.0f;
+        }
+
+        engine->field.reset();
+        engine->mesh = std::move(posedMesh);
+        engine->restMesh = std::move(bindMesh);
+        engine->layout = UVLayout();
+        engine->textures = TextureSet();
+        engine->rig = std::move(decoded.rig);
+        engine->verts = std::move(posedVertices);
+        engine->vertsRest = std::move(restVertices);
+        engine->indices = std::move(kitIndices);
+        engine->submeshes = std::move(kitSubmeshes);
+        engine->materials = std::move(kitMaterials);
+        engine->importedMaterials.clear();
+        engine->importedTextures.clear();
+        engine->kitMorphTargets = std::move(kitMorphs);
+        engine->kitMorphWeights = std::move(kitWeights);
+        engine->kitFaceMorphIndices = std::move(kitFaceIndices);
+        engine->kitBaseVertexForRender = std::move(baseMap);
+        engine->kitBaseVertexCount = decoded.baseVertexCount;
+        engine->humanKitLoaded = true;
+        engine->poseQuats = std::move(poseQuats);
+        engine->poseOffsets = std::move(poseOffsets);
+        engine->blendWeights = std::move(nativeWeights);
+        engine->clipCache.clear();
+        engine->clipOffsetCache.clear();
+        engine->clipFrameCount.clear();
+        engine->animations.clear();
+        engine->deformed.clear();
+        engine->glbBytes.clear();
+        engine->metrics = BodyMetrics();
+        engine->peakFieldBytes = 0;
+        engine->tFit = engine->tGeometry = engine->tUv = engine->tTex = engine->tRig = engine->tExport = 0.0;
+        engine->geometryReady = true;
+        engine->importedRig = true;
+        engine->stats.blendshape_count = static_cast<int32_t>(engine->kitMorphTargets.size());
+        for (int slot = 0; slot < AF_TEX_COUNT; ++slot) {
+            engine->texViews[slot] = af_texture{};
+            engine->texValid[slot] = false;
+        }
+        rebuildJointInfo(engine);
+        rebuildJointMasks(engine);
+        engine->stage = AF_STAGE_DONE;
+        engine->dirty = 0;
+        const int32_t poseRc = applyCurrentPose(engine);
+        if (poseRc != AF_OK) {
+            engine->lastError = "AFHKIT01: could not establish the bind pose";
+            return poseRc;
+        }
+        updateStats(engine);
+        char message[192];
+        std::snprintf(message, sizeof(message),
+                      "loaded AFHKIT01: %zu render vertices, %zu triangles, %d joints, %zu morph targets",
+                      engine->verts.size(), engine->indices.size() / 3u, engine->rig.jointCount(),
+                      engine->kitMorphTargets.size());
+        engine->log(AF_LOG_INFO, message);
+        return static_cast<int32_t>(AF_OK);
     });
 }
 
