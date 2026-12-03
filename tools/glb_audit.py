@@ -92,6 +92,9 @@ class Audit:
         meshes = g.get("meshes", [])
         skins = g.get("skins", [])
         total_verts = 0
+        instance_verts = 0
+        unique_pos = set()
+        pool_counts = {}
         max_inf_seen = 0
         bad_sums = 0
         bad_joint_idx = 0
@@ -112,7 +115,13 @@ class Audit:
                              "primitive %d/%d has no POSITION attribute and cannot be drawn" % (mi, pi))
                     continue
                 pos = g["accessors"][attrs["POSITION"]]
-                total_verts += pos["count"]
+                # Primitives may share one POSITION accessor; summing per primitive over-reports
+                # the pool size 12x on a 12-material mesh. Count each unique pool once.
+                unique_pos.add(attrs["POSITION"])
+                instance_verts += pos["count"]
+                if attrs["POSITION"] not in pool_counts:
+                    pool_counts[attrs["POSITION"]] = pos["count"]
+                    total_verts += pos["count"]
                 if not ("NORMAL" in attrs):
                     no_normal += 1
                 if not ("TANGENT" in attrs):
@@ -266,6 +275,7 @@ class Audit:
         return {"file": os.path.basename(self.path), "bytes": self.size,
                 "generator": g.get("asset", {}).get("generator"),
                 "meshes": len(meshes), "primitives": prim_count, "vertices": total_verts,
+                "vertex_instances": instance_verts,
                 "skins": len(skins), "animations": len(anims), "materials": len(mats),
                 "images": len(imgs), "morph_targets": morph_targets,
                 "max_influences": max_inf_seen, "observed_stride": sorted(observed_stride),
