@@ -134,5 +134,11 @@ if(BUILD_TESTING AND NOT ANDROID)
     target_include_directories(af_tangent_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME tangent_generation_regression COMMAND af_tangent_test)
+
+    add_executable(af_normal_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/af_normal_test.cpp)
+    target_include_directories(af_normal_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME normal_generation_regression COMMAND af_normal_test)
 endif()
 
