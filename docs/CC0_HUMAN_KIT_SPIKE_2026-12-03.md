@@ -41,7 +41,7 @@ The bundle does **not** contain authored image textures, a PBR image-map set, ha
 - `avatarforge-engine/src/main/cpp/avatarforge_renderer_jni.cpp` has an AFHKIT01 file-load entry point. The native file read is bounded at 64 MiB. Kit facial channel weights are applied through the engine's actual sparse morph data and invalidate the GLES vertex stream; normal GLB loading remains on the existing path.
 - `avatarforge-engine/src/main/java/com/davemega/hub/avatarforge/AfHumanKitValidator.kt` performs a cheap bounded header gate; the C++ decoder remains authoritative for payload validation.
 - `app/src/main/java/com/davemega/hub/MainActivity.kt` recognizes AFHKIT01 content from a document URI, validates/copies it into app-private avatar storage, and retains the existing bounded GLB validation/preparation path. `AvatarStudioScreen.kt` chooses the renderer by content; `TalkingAvatarStage.kt` recognizes saved AFHKIT01 assets as well.
-- The importer/renderer integration is source-only until Android compilation and runtime tests pass. The production APK does **not** package the human kit. The checked-in 1.6 MB bundle is an `androidTest` fixture only.
+- The Android importer/renderer path compiled and passed the AFHKIT01 emulator smoke in Android CI run [47081040502](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47081040502), including the 52-channel check and `jawOpen` PixelCopy assertion. This is CI-emulator evidence, not owner-phone or sustained-performance proof. The production APK does **not** package the human kit; the checked-in 1.6 MB bundle is an `androidTest` fixture only.
 
 ## Verification recorded
 
@@ -56,9 +56,9 @@ The bundle does **not** contain authored image textures, a PBR image-map set, ha
 
 ### Android CI and remaining device verification
 
-- Android CI run [47081040502](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47081040502) on commit `f7d9712` passed `testDebugUnitTest` (including `AfHumanKitValidatorTest`), debug APK assembly, lint, R8, host native CTest and model-tools checks.
-- The same run launched the emulator instrumented smoke including the AFHKIT01 production-surface test, but the renderer-smoke job failed overall. The available run summary does not identify the individual failing test, so do not claim the AFHKIT01 pixel/morph assertions passed until the detailed job log is reviewed and the gate is rerun successfully.
-- No owner Samsung SM-S921B run, sustained performance, or thermal measurement was performed. The local shell also remains without Java/JDK or a configured Android SDK. Do not describe this as `REAL + VERIFIED` on the owner's phone or as an S24 performance result.
+- Android CI run [47081040502](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47081040502) on commit `f7d9712` finished **SUCCESS** after rerunning its initially failed renderer-smoke job. Unit tests (including `AfHumanKitValidatorTest`), debug APK assembly, lint, R8, host native CTest, model-tools checks and the instrumented renderer gate all passed.
+- The final renderer-smoke attempt passed six tests, including the AFHKIT01 production SurfaceView case. The script required the 52 face-channel marker, `jawOpen` PixelCopy evidence, imported-asset pixel verification, camera-orbit evidence and native-session cleanup. This is CI-emulator evidence only.
+- No owner Samsung SM-S921B run, sustained performance, or thermal measurement was performed. The local shell also remains without Java/JDK or a configured Android SDK. Do not describe this as owner-phone or S24 performance verification.
 
 ## Reproduction
 
@@ -77,8 +77,8 @@ For host C++ validation use the repository's host CMake build and run `afhuman_k
 
 ## Remaining production gates
 
-1. Diagnose the failing renderer-smoke job in [Android CI run 47081040502](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47081040502); Android unit tests, debug APK assembly, lint, and R8 passed on `f7d9712`, but the emulator smoke gate did not.
-2. Rerun the full emulator smoke after fixing the failure; require AFHKIT01 import, 52 channel names, `jawOpen` PixelCopy delta, and renderer cleanup to pass with captured evidence. Then run on the owner's Samsung SM-S921B; no owner-device evidence exists yet.
+1. Preserve the passing emulator evidence from [Android CI run 47081040502](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47081040502); rerun that gate for any future runtime or test changes.
+2. Run AFHKIT01 on the owner's Samsung SM-S921B and archive the APK identity, asset hash, PixelCopy/morph report and native-session telemetry; no owner-device evidence exists yet.
 3. Author or license distinct hair and covered clothing assets, add texture/PBR maps, and preserve each component's provenance. Do not claim the untextured base is a full human character.
 4. Add a deliberate animation source/clip set and test it on the 55-joint rig; current kit has no embedded clips. Retargeting is a separate user action, not bundled animation evidence.
 5. Profile import memory, GPU upload, facial morph cost, frame pacing, LOD and thermal behavior on the S24. The 30-FPS-for-10-minutes target remains **UNVERIFIED**.
