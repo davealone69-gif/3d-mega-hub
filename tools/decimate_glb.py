@@ -272,6 +272,7 @@ def main():
     total_in = total_out = 0
     morph_in = morph_out = 0
     shared = {}   # content hash -> accessor index, so identical attribute data is written once
+    shared_morph = {}  # same, for morph targets: 12 material primitives share one vertex pool
     # Budget is a file-level target: each primitive gets a share proportional to its vertex count,
     # otherwise twelve primitives of 150k would defeat the purpose.
     src_total = sum(g["accessors"][p["attributes"]["POSITION"]]["count"]
@@ -350,13 +351,20 @@ def main():
                 if not sparse_i:
                     del target["POSITION"]
                     continue
-                iv = w.add_view(struct.pack("<%dI" % len(sparse_i), *sparse_i))
-                vv = w.add_view(b"".join(struct.pack("<3f", *d) for d in sparse_v))
-                w.add_accessor_raw({
+                iraw = struct.pack("<%dI" % len(sparse_i), *sparse_i)
+                vraw = b"".join(struct.pack("<3f", *d) for d in sparse_v)
+                mkey = (hash(iraw), hash(vraw), len(sparse_i), len(kept))
+                if mkey in shared_morph:
+                    target["POSITION"] = shared_morph[mkey]
+                    continue
+                iv = w.add_view(iraw)
+                vv = w.add_view(vraw)
+                target["POSITION"] = w.add_accessor_raw({
                     "componentType": 5126, "count": len(kept), "type": "VEC3",
                     "sparse": {"count": len(sparse_i),
                                 "indices": {"bufferView": iv, "componentType": 5125},
                                 "values": {"bufferView": vv}}})
+                shared_morph[mkey] = target["POSITION"]
 
     w.write(a.dst)
     if a.report:
