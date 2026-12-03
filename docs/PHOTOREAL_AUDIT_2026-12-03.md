@@ -91,7 +91,7 @@ Warnings are not necessarily invalid GLB errors. The 88-byte comparison is a nat
 | Host-generated default GLB with `--gate` | **Passed**; the separate static readiness audit still reports the geometry-budget warning |
 | Anny 0.6.2 source-wheel compile and AFHKIT01 host integration | **Completed**; source digest verified; 1,636,944-byte bundle with 52 face morphs, 48 body morphs, 55 weighted bones, and 125 joint groups. Host decoder/engine regression passes; no Android/GLES pixel, visual-quality, or device verification |
 | Full host C++ CTest after AFHKIT01 face-channel mapping | **16/16 passed** in 532.76 s, including `afhuman_kit_runtime`, generation-contract, sampling, anthropometry, GLB robustness, LOD and animation regressions; host-only evidence |
-| Android/GLES build, emulator image inspection, SM-S921B render or thermal test | **Not run**; no device or target runtime evidence available |
+| Android CI run [47081040502](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47081040502) on `f7d9712` | Unit tests, debug APK build, lint, R8 and host CTest passed; the instrumented GLES renderer-smoke job failed, so no passing AFHKIT01 pixel/morph result is established. No owner SM-S921B render or thermal evidence |
 
 ## External asset-gate handover reviewed
 
