@@ -27,6 +27,7 @@
 #include "af_png.h"
 #include "af_prompt.h"
 #include "af_rig.h"
+#include "af_normal.h"
 #include "af_tangent.h"
 #include "af_texture.h"
 #include "af_threads.h"
@@ -264,8 +265,17 @@ void rebuildVertexBuffers(af_engine* e, bool bindPose) {
        is only a tangent for surfaces whose normal is +Z, so any normal map lit incorrectly and
        did so silently. Empty when the mesh already carries tangents. */
     std::vector<Vec4> generatedTangents;
+    /* Normals first: tangent generation orthonormalises against them, so a mesh that arrives with
+       positions and UVs but no normals (the kit bundle is exactly that) needs this pass before it
+       can get a usable basis. */
+    std::vector<Vec3> generatedNormals;
+    if (m.normals.size() != n && !m.indices.empty()) {
+        af::computeNormals(m.positions, m.indices, &generatedNormals);
+    }
     if (m.tangents.size() != n && !m.uvs.empty() && !m.indices.empty()) {
-        af::computeTangents(m.positions, m.normals, m.uvs, m.indices, &generatedTangents);
+        af::computeTangents(m.positions,
+                            generatedNormals.size() == n ? generatedNormals : m.normals,
+                            m.uvs, m.indices, &generatedTangents);
     }
     const int jointCount = e->rig.jointCount();
     const bool haveWeights = e->rig.weights().size() == n;
@@ -273,7 +283,9 @@ void rebuildVertexBuffers(af_engine* e, bool bindPose) {
         af_vertex& v = out[i];
         const Vec3& p = m.positions[i];
         v.pos[0] = p.x; v.pos[1] = p.y; v.pos[2] = p.z;
-        const Vec3 nrm = (i < m.normals.size()) ? m.normals[i] : Vec3(0, 1, 0);
+        const Vec3 nrm = (i < m.normals.size())
+                             ? m.normals[i]
+                             : (generatedNormals.size() == n ? generatedNormals[i] : Vec3(0, 1, 0));
         v.normal[0] = nrm.x; v.normal[1] = nrm.y; v.normal[2] = nrm.z;
         if (i < m.tangents.size()) {
             v.tangent[0] = m.tangents[i].x; v.tangent[1] = m.tangents[i].y;
