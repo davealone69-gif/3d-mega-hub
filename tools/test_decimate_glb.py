@@ -77,6 +77,15 @@ def main():
     check(len(g.get("animations", [])) == 1, "animation survives")
     check(len(g.get("images", [])) == 1, "image survives")
 
+    # Primitives that share a vertex pool must also share their morph targets, or 12 materials
+    # multiply the delta data 12 times (28 MB of the 45 MB in the real avatar).
+    tgts = [t["POSITION"] for m in g["meshes"] for p_ in m["primitives"] for t in p_.get("targets", [])
+            if "POSITION" in t]
+    prims = [p_ for m in g["meshes"] for p_ in m["primitives"]]
+    if len(prims) > 1 and tgts:
+        check(len(set(tgts)) < len(tgts) or len(prims) == 1,
+              "morph targets shared across primitives", "%d refs, %d unique" % (len(tgts), len(set(tgts))))
+
     # A budget at or above the vertex count must be a no-op: geometry survives untouched.
     dst2 = os.path.join(tmp, "out_whole.glb")
     subprocess.run([sys.executable, DECIMATE, src, dst2, "--max-vertices", "64"], check=True,
