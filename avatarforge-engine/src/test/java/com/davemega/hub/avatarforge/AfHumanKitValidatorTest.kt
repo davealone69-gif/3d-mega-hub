@@ -1,6 +1,7 @@
 package com.davemega.hub.avatarforge
 
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
@@ -44,8 +45,10 @@ class AfHumanKitValidatorTest {
     fun rejectsFilesOverTheAndroidImportLimit() {
         val file = File.createTempFile("mega-hub-kit-oversize-", ".afhuman")
         try {
-            file.writeBytes(header())
-            file.setLength(AfHumanKitValidator.MAX_BUNDLE_BYTES + 1)
+            RandomAccessFile(file, "rw").use { output ->
+                output.write(header())
+                output.setLength(AfHumanKitValidator.MAX_BUNDLE_BYTES + 1)
+            }
             assertTrue(AfHumanKitValidator.isAfHumanKit(file))
             assertThrows(IllegalArgumentException::class.java) { AfHumanKitValidator.validate(file) }
         } finally {
