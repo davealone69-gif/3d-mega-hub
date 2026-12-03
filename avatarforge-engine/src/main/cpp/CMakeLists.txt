@@ -127,5 +127,12 @@ if(BUILD_TESTING AND NOT ANDROID)
         ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(af_imported_glb_pbr_test PRIVATE afcore)
     add_test(NAME imported_glb_pbr_regression COMMAND af_imported_glb_pbr_test)
+
+    # Generated tangents are header-only, so this test needs no library beyond the standard one.
+    add_executable(af_tangent_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/af_tangent_test.cpp)
+    target_include_directories(af_tangent_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME tangent_generation_regression COMMAND af_tangent_test)
 endif()
 
