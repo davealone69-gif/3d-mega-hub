@@ -12,7 +12,9 @@
 | `tools/test_ci_workflow.py` (25 checks) | **REAL + VERIFIED** | executes the workflow run step |
 | Headless avatar generation (74 MB GLB) | **REAL + VERIFIED** | `af_engine_run_all` → `export_glb`, 53 s |
 | LOD measurement (index-only) | **REAL + VERIFIED** | LOD1 41.8 %, LOD2 28.0 % of LOD0 triangles; vertex buffer unchanged |
-| Vertex-budget reduction | **REAL + VERIFIED** (host) | 756,158 → 146,184 verts, 1,001,986 → 123,154 tris, 52 morphs and 4 influences intact, 74 → 44 MB |
+| Vertex-budget reduction | **REAL + VERIFIED** (host) | 756,158 → 146,184 verts, 1,001,986 → 123,154 tris, 52 morphs and 4 influences intact |
+| Shared morph targets across primitives | **REAL + VERIFIED** (host) | 624 duplicated targets → 52 shared accessors, −28 MB |
+| KTX2/Basis texture swap | **REAL + VERIFIED** (host, size only) | 5 maps 2.00 MB → 0.93 MB; GLB 16.12 → **15.04 MB**; requires a Basis decoder the engine lacks |
 | Android APK / AAB | **BLOCKED** | no Android SDK/NDK or Gradle in this environment; no signing keystore |
 | Device verification (SM-S921B) | **BLOCKED** | no hardware, no adb |
 | 52-morph hero humanoid from MPFB2 | **BLOCKED** | needs Blender ≥4.2 and MPFB2 asset data, neither present |
