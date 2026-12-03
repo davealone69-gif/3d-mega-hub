@@ -27,6 +27,8 @@
 #include "af_png.h"
 #include "af_prompt.h"
 #include "af_rig.h"
+#include "af_normal.h"
+#include "af_tangent.h"
 #include "af_texture.h"
 #include "af_threads.h"
 #include "af_uv.h"
@@ -258,19 +260,44 @@ void rebuildVertexBuffers(af_engine* e, bool bindPose) {
     const size_t n = m.vertexCount();
     std::vector<af_vertex>& out = bindPose ? e->vertsRest : e->verts;
     out.assign(n, af_vertex{});
+    /* Meshes that arrive without a TANGENT attribute get a real basis derived from their UVs,
+       once per rebuild. Previously every such vertex received (1,0,0) with handedness +1, which
+       is only a tangent for surfaces whose normal is +Z, so any normal map lit incorrectly and
+       did so silently. Empty when the mesh already carries tangents. */
+    std::vector<Vec4> generatedTangents;
+    /* Normals first: tangent generation orthonormalises against them, so a mesh that arrives with
+       positions and UVs but no normals (the kit bundle is exactly that) needs this pass before it
+       can get a usable basis. */
+    std::vector<Vec3> generatedNormals;
+    if (m.normals.size() != n && !m.indices.empty()) {
+        af::computeNormals(m.positions, m.indices, &generatedNormals);
+    }
+    if (m.tangents.size() != n && !m.uvs.empty() && !m.indices.empty()) {
+        af::computeTangents(m.positions,
+                            generatedNormals.size() == n ? generatedNormals : m.normals,
+                            m.uvs, m.indices, &generatedTangents);
+    }
     const int jointCount = e->rig.jointCount();
     const bool haveWeights = e->rig.weights().size() == n;
     for (size_t i = 0; i < n; ++i) {
         af_vertex& v = out[i];
         const Vec3& p = m.positions[i];
         v.pos[0] = p.x; v.pos[1] = p.y; v.pos[2] = p.z;
-        const Vec3 nrm = (i < m.normals.size()) ? m.normals[i] : Vec3(0, 1, 0);
+        const Vec3 nrm = (i < m.normals.size())
+                             ? m.normals[i]
+                             : (generatedNormals.size() == n ? generatedNormals[i] : Vec3(0, 1, 0));
         v.normal[0] = nrm.x; v.normal[1] = nrm.y; v.normal[2] = nrm.z;
         if (i < m.tangents.size()) {
             v.tangent[0] = m.tangents[i].x; v.tangent[1] = m.tangents[i].y;
             v.tangent[2] = m.tangents[i].z; v.tangent[3] = m.tangents[i].w;
+        } else if (generatedTangents.size() == n) {
+            v.tangent[0] = generatedTangents[i].x; v.tangent[1] = generatedTangents[i].y;
+            v.tangent[2] = generatedTangents[i].z; v.tangent[3] = generatedTangents[i].w;
         } else {
-            v.tangent[0] = 1.0f; v.tangent[3] = 1.0f;
+            /* No UVs or no indices at all: a stable perpendicular is still better than a fixed
+               +X that is wrong for every face not looking down -Z. */
+            const Vec3 fb = af::perpendicularTo(nrm.normalizedOr(Vec3(0, 1, 0)));
+            v.tangent[0] = fb.x; v.tangent[1] = fb.y; v.tangent[2] = fb.z; v.tangent[3] = 1.0f;
         }
         if (m.uvs.size() >= (i + 1) * 2) {
             v.uv[0] = m.uvs[i * 2]; v.uv[1] = m.uvs[i * 2 + 1];
