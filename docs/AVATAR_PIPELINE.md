@@ -81,7 +81,30 @@ face quality unproven), 6 `PARTIAL` (3 facial bones only), 7 `PARTIAL` (5 maps, 
 | 5 | Textures at portrait resolution; separate eye/hair sets | needs 4 |
 | 6 | Device pass on SM-S921B | needs hardware |
 
-## 7. Honest position
+## 7. Vertex budget — measured, not projected
+
+`tools/decimate_glb.py` reduces the vertex set (influence-, UV- and normal-aware clustering; every
+surviving vertex keeps its own attributes exactly; sparse morph deltas are filtered to survivors).
+
+| | Source GLB | `--max-vertices 150000` |
+|---|---|---|
+| Unique vertices | 756,158 | **146,184** (−80.7 %) |
+| Triangles | 1,001,986 | **123,154** (−87.7 %) |
+| Morph targets | 52 per material primitive (624 total) | **unchanged** |
+| Max influences | 4 | **4** |
+| Weight sums out of tolerance | 0 | **0** |
+| Skins / clips / images | 1 / 15 / 5 | **1 / 15 / 5** |
+| File size | 74 MB | 44 MB |
+| `--gate` | PASS | **PASS** |
+
+`REAL + VERIFIED` for the numbers (host, `af_engine` export → decimator → `tools/glb_audit.py`). The
+44 MB is now dominated by morph deltas (~16 MB) and five 2048² PNGs, not geometry — so the next budget
+lever is texture compression (KTX2/Basis), not more decimation.
+
+**Visual quality is `UNVERIFIED`:** 15 mm clustering with joint/UV/normal bulkheads is conservative, but
+no frame has been rendered at 1 m and no device has drawn it.
+
+## 8. Honest position
 
 The repository does not contain a production humanoid, and nothing in this session creates one. What it
 contains is: a working generator that produces the right *structure*, a measured cost problem, a written
