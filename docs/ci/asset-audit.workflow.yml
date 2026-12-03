@@ -1,0 +1,65 @@
+# NOTE: this file lives here because the Creao GitHub App cannot write under .github/workflows/.
+# To enable the gate, move this file to .github/workflows/asset-audit.yml and commit it with a
+# token that has the `workflow` scope. Nothing else about it needs to change.
+
+# Asset gate: every committed GLB is audited before it can be merged.
+#
+# Deliberately separate from android.yml so a renderer/CI change on another branch cannot conflict
+# with it, and so an asset regression is reported as an asset regression rather than "the build
+# broke". Blocking checks are contract violations and corruption only (container, influences > 4,
+# weight sums, joint index range, NaN positions, broken animation references). "This asset is not
+# photoreal yet" is reported, not blocked - otherwise honest fixtures could never be committed.
+name: Asset audit
+
+on:
+  push:
+    branches: [main, "work/**", "fix/**", "integration/**", "arena/**"]
+  pull_request:
+    branches: [main, "work/**", "fix/**", "integration/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  glb-contract:
+    name: GLB contract gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Audit every committed GLB
+        shell: bash
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          files=(app/src/main/assets/models/*.glb app/src/main/assets/**/*.glb)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No GLB assets committed; nothing to gate."
+            exit 0
+          fi
+          fail=0
+          declare -a seen=()
+          for f in "${files[@]}"; do
+            case " ${seen[*]} " in *" $f "*) continue;; esac
+            seen+=("$f")
+            base=$(basename "$f")
+            echo "::group::$f"
+            python3 tools/glb_audit.py "$f" --gate --md "/tmp/${base}.md" --json "/tmp/${base}.json" || fail=1
+            [ -f "/tmp/${base}.md" ] && cat "/tmp/${base}.md"
+            echo "::endgroup::"
+          done
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::A committed GLB violates the af_vertex contract (see BLOCKING FAIL lines above)."
+          fi
+          exit "$fail"
+
+      - name: Publish audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: glb-audit-reports
+          path: |
+            /tmp/*.glb.md
+            /tmp/*.glb.json
+          if-no-files-found: ignore
