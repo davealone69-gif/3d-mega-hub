@@ -3,11 +3,12 @@
 compile_cc0_human_kit.py -- Offline Asset Compiler for the CC0 1.0 / Apache-2.0
 Parametric Human Template Kit (MPFB2 + NAVER Anny -> AvatarForge Engine Bundle).
 
-Licensing provenance (100% commercial-clean, zero SMPL/Max-Planck non-commercial IP):
-  - Topology, UVs, helper meshes, macro/anatomical morph targets, rig weights:
-    MakeHuman Community / MPFB2 (`CC0 1.0 Universal` public-domain dedication).
-  - Differentiable anthropometry & 52 ARKit `faceunits01` packaging:
-    NAVER Labs Europe `anny` (`Apache-2.0` license).
+Declared source licences (verify the exact wheel and every shipped component before release):
+  - MPFB2 topology, UVs, helper groups, macro targets and weights are marked CC0 in the
+    wheel's `anny/data/mpfb2/LICENSE.md`.
+  - NAVER Anny code is Apache-2.0; the wheel README declares its `faceunits01` data CC0.
+  - The output manifest records the source digest and embedded licence-evidence file digests.
+    This is provenance evidence, not a legal determination; no textures, hair or clothing are compiled.
 
 What this tool compiles into a single memory-mappable binary (`af_human_kit.bin`):
   1. Artist-sculpted quad-dominant `'body'` topology (`13,378` quads -> `26,756`
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import io
 import json
 import struct
@@ -71,6 +73,42 @@ class ArchiveReader:
     def close(self) -> None:
         if self.zf is not None:
             self.zf.close()
+
+
+def source_sha256(source: Path) -> str:
+    """Hash the exact input wheel, or a deterministic path+bytes stream for a data directory."""
+    digest = hashlib.sha256()
+    if source.is_file():
+        with source.open("rb") as fp:
+            for chunk in iter(lambda: fp.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    files = sorted(path for path in source.rglob("*") if path.is_file())
+    for path in files:
+        if path.is_symlink():
+            raise ValueError(f"Source directory contains a symlink; refusing ambiguous provenance: {path}")
+        rel = path.relative_to(source).as_posix().encode("utf-8")
+        digest.update(struct.pack("<I", len(rel)))
+        digest.update(rel)
+        with path.open("rb") as fp:
+            for chunk in iter(lambda: fp.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
+def license_evidence(reader: ArchiveReader, names: List[str]) -> List[dict]:
+    """Record hashes of embedded licence/metadata files without claiming their legal sufficiency."""
+    evidence: List[dict] = []
+    for name in sorted(names):
+        leaf = name.rsplit("/", 1)[-1].lower()
+        is_license = leaf in {"license", "license.txt", "license.md", "copying", "copying.txt", "notice", "notice.txt"}
+        is_package_metadata = leaf == "metadata" and ".dist-info/" in name
+        if not (is_license or is_package_metadata):
+            continue
+        data = reader.read_bytes(name)
+        evidence.append({"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    return evidence
 
 
 def parse_mpfb2_base_obj(obj_text: str) -> Tuple[
@@ -189,18 +227,38 @@ def compile_kit(source: Path, out_bin: Path, summary_json: Path | None) -> dict:
     reader = ArchiveReader(source)
     try:
         all_files = reader.list_files()
-        base_candidates = [f for f in all_files if f.endswith("3dobjs/base.obj")]
+        source_digest = source_sha256(source)
+        license_docs = license_evidence(reader, all_files)
+        base_candidates = [f for f in all_files if f.endswith("mpfb2/3dobjs/base.obj")]
         if not base_candidates:
-            raise FileNotFoundError(f"Could not find 3dobjs/base.obj inside {source}")
+            # Also accept a direct MPFB2 data root whose relative path is 3dobjs/base.obj.
+            base_candidates = [f for f in all_files if f.endswith("3dobjs/base.obj")]
+        if len(base_candidates) != 1:
+            raise FileNotFoundError(
+                f"Expected exactly one MPFB2 3dobjs/base.obj inside {source}; found {len(base_candidates)}"
+            )
         base_path = base_candidates[0]
         positions, uvs, body_tris_pos, body_tris_uv, joint_cubes = parse_mpfb2_base_obj(
             reader.read_text(base_path)
         )
         v_count = len(positions)
+        if v_count == 0 or not uvs or not body_tris_pos:
+            raise ValueError("MPFB2 base.obj must contain positions, UVs, and body triangles")
+        for group_name, vertex_indices in joint_cubes.items():
+            if any(index < 0 or index >= v_count for index in vertex_indices):
+                raise ValueError(f"joint group {group_name!r} contains an out-of-range base vertex")
 
-        # 1. All 52 ARKit faceunits01 targets
-        arkit_files = sorted(f for f in all_files if "/faceunits/" in f and f.endswith(".target"))
-        # 2. Core anthropometric body/breast/glute targets
+        # Only consume the named CC0 Face Units data set; a different face pack is not interchangeable.
+        arkit_files = sorted(
+            f for f in all_files
+            if "/faceunits01/targets/faceunits/" in f and f.endswith(".target")
+        )
+        if len(arkit_files) != 52:
+            raise ValueError(f"Expected exactly 52 faceunits01 targets; found {len(arkit_files)}")
+
+        # Core anthropometric body/breast/glute targets must come from MPFB2 data, not another bundled model.
+        mpfb2_files = [f for f in all_files if "/mpfb2/" in f]
+        body_source_files = mpfb2_files if mpfb2_files else all_files
         body_keywords = (
             "macrodetails/universal-",
             "macrodetails-height/",
@@ -210,7 +268,7 @@ def compile_kit(source: Path, out_bin: Path, summary_json: Path | None) -> dict:
             "measure/",
         )
         macro_files = sorted(
-            f for f in all_files
+            f for f in body_source_files
             if any(k in f for k in body_keywords) and (f.endswith(".target") or f.endswith(".target.gz"))
         )[:48]
 
@@ -222,11 +280,32 @@ def compile_kit(source: Path, out_bin: Path, summary_json: Path | None) -> dict:
             stem = Path(f[:-3] if f.endswith(".gz") else f).stem
             morph_records.append(("body", stem, parse_target_deltas(reader.read_text(f), v_count)))
 
-        weight_candidates = [f for f in all_files if f.endswith("weights.game_engine_with_breast.json")]
+        weight_candidates = sorted(f for f in all_files if f.endswith("weights.game_engine_with_breast.json"))
         if not weight_candidates:
-            weight_candidates = [f for f in all_files if f.endswith("weights.game_engine.json")]
-        weights_data = json.loads(reader.read_text(weight_candidates[0])) if weight_candidates else {"weights": {}}
+            weight_candidates = sorted(f for f in all_files if f.endswith("weights.game_engine.json"))
+        if len(weight_candidates) != 1:
+            raise FileNotFoundError(f"Expected one game-engine top-4 weight file; found {len(weight_candidates)}")
+        weight_path = weight_candidates[0]
+        weights_data = json.loads(reader.read_text(weight_path))
         bone_names, skin_buf = build_top4_weights(weights_data, v_count)
+        if not bone_names:
+            raise ValueError("Weight source contains no bones")
+
+        rig_path = weight_path.rsplit("/", 1)[0] + "/" + weight_path.rsplit("/", 1)[-1].replace("weights.", "rig.", 1)
+        if rig_path not in all_files:
+            raise FileNotFoundError(f"Matching rig definition is missing: {rig_path}")
+        rig_data = json.loads(reader.read_text(rig_path))
+        if not isinstance(rig_data, dict):
+            raise ValueError(f"Rig definition must be a JSON object: {rig_path}")
+        missing_rig_bones = sorted(set(bone_names) - set(rig_data))
+        if missing_rig_bones:
+            raise ValueError(f"Weight bones absent from matching rig: {missing_rig_bones[:8]}")
+        for rig_name, definition in rig_data.items():
+            if not isinstance(definition, dict):
+                raise ValueError(f"Rig joint {rig_name!r} must have an object definition")
+            parent = definition.get("parent")
+            if parent not in (None, "") and parent not in rig_data:
+                raise ValueError(f"Rig joint {rig_name!r} references missing parent {parent!r}")
 
         # Split seam vertices where (pos_idx, uv_idx) pairs diverge so GPU draws 1 indexed buffer
         vert_map: Dict[Tuple[int, int], int] = {}
@@ -246,17 +325,46 @@ def compile_kit(source: Path, out_bin: Path, summary_json: Path | None) -> dict:
 
         header_meta = {
             "magic": MAGIC.decode("ascii"),
-            "license": "CC0-1.0 (MPFB2 topology/targets/weights) + Apache-2.0 (NAVER Anny packaging)",
+            "license": (
+                "Source declarations: MPFB2 data CC0-1.0; Anny distribution Apache-2.0; "
+                "faceunits01 data CC0-1.0. Review embedded evidence before product release."
+            ),
+            "provenance": {
+                "source_name": source.name,
+                "source_sha256": source_digest,
+                "selected_paths": {
+                    "base_obj": base_path,
+                    "weights": weight_path,
+                    "rig": rig_path,
+                    "arkit_targets": arkit_files,
+                    "body_targets": macro_files,
+                },
+                "license_evidence": license_docs,
+                "license_review_required": True,
+            },
             "base_vertex_count": v_count,
             "gpu_body_vertex_count": len(gpu_verts),
             "gpu_body_triangle_count": len(gpu_indices) // 3,
             "uv_count": len(uvs),
             "joint_cube_count": len(joint_cubes),
+            "joint_cubes": [
+                {"name": name, "vertex_indices": indices}
+                for name, indices in sorted(joint_cubes.items())
+            ],
             "skin_bone_count": len(bone_names),
+            "bone_names": bone_names,
+            "rig": rig_data,
+            "rig_joint_count": len(rig_data),
             "arkit_morph_count": sum(1 for k, _, _ in morph_records if k == "arkit"),
             "body_morph_count": sum(1 for k, _, _ in morph_records if k == "body"),
             "quantization_meters_per_lsb": 1.0 / QUANT_MM_SCALE,
-            "bone_names": bone_names,
+            "render_data": {
+                "normals_included": False,
+                "tangents_included": False,
+                "embedded_images": 0,
+                "hair_included": False,
+                "clothing_included": False,
+            },
             "morphs": [
                 {"category": cat, "name": name, "nnz": len(deltas)}
                 for cat, name, deltas in morph_records

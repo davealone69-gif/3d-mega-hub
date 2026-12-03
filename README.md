@@ -61,7 +61,9 @@ The section above is the integration branch's own text, merged unchanged. This b
 | If you want | Read |
 |---|---|
 | The machine described for an agent who will work on it: parts, pipeline, build, tests, measured numbers, mistakes already made | [`AGENTS.md`](AGENTS.md) |
-| The known faults with their repairs, the route to photoreal avatars, the recommended parts and the performance plan for the Galaxy S24 | [`docs/PHOTOREAL_UPGRADE_PLAN.md`](docs/PHOTOREAL_UPGRADE_PLAN.md). A recommendation: nothing in it is built yet |
+| The original architecture plan for photoreal avatars and Galaxy S24 performance | [`docs/PHOTOREAL_UPGRADE_PLAN.md`](docs/PHOTOREAL_UPGRADE_PLAN.md) (written 2026-11-15). For current source/asset evidence, see [`docs/PHOTOREAL_AUDIT_2026-12-03.md`](docs/PHOTOREAL_AUDIT_2026-12-03.md); it supersedes the plan's original implementation-status statement and distinguishes native source upgrades from the still-unintegrated authored-kit route |
+| Static inspection/gating of a GLB before a product-asset review | [`tools/glb_audit.py`](tools/glb_audit.py) (`--gate` blocks contract failures but leaves readiness warnings advisory), the separate [asset-audit CI workflow](.github/workflows/asset-audit.yml), and synthetic-instrument evidence in [`docs/GLB_AUDIT_SELFTEST_REPORT.md`](docs/GLB_AUDIT_SELFTEST_REPORT.md). A passing result is not a photoreal or device-rendering claim |
+| CC0 authored-kit compiler spike | [`tools/compile_cc0_human_kit.py`](tools/compile_cc0_human_kit.py), its synthetic tests [`tools/test_compile_cc0_human_kit.py`](tools/test_compile_cc0_human_kit.py), and measured local output/caveats in [`docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md`](docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md). The AFHKIT01 bundle has no runtime loader and is not a shippable avatar yet |
 | What was verified, where and when | this file, from here down |
 
 ## Where the work is
