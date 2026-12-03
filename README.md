@@ -2,6 +2,42 @@
 
 **Project status: integration and validation in progress. Not yet approved for merge to `main`.**
 
+## Current status — 3 December 2026
+
+**Branch:** `audit/asset-gate-v2` (base `d9cedc9`; remote head `677923c`) · **Device:** none reachable ·
+**Signed APK/AAB:** not produced — no Android toolchain or keystore in this environment.
+
+**Landed and verified on this branch:** generated normals (`af_normal.h`, 10 assertions) and generated
+tangents (`af_tangent.h`, 12 assertions) wired into `rebuildVertexBuffers` in that order; the GLB contract
+gate and kit-readiness profile (`tools/glb_audit.py`, 20 fixture cases); CI validation
+(`tools/test_ci_workflow.py`, 25 checks); cross-branch portability (11/11 code branches). Host regression:
+**8/8 suites, 139 assertions**. Generated avatar: 756,158 verts, 71 joints, 52 ARKit channels, 5 maps,
+15 clips, max 4 influences, 0 weight-sum violations, `--gate` PASS, `--profile kit` PASS (host only).
+
+**Measured shipping blocker.** LOD is index-only: LOD1 = 41.8 % and LOD2 = 28.0 % of LOD0 triangles, but
+the 756,158-vertex / 63.5 MB buffer is identical at every level. With CPU skinning that is ~22.7 M
+vertex-skin evaluations per second at 30 fps. The fix is influence-aware vertex reduction, not more index
+LODs.
+
+**Documents for this session:**
+[`RENDERING_ARCHITECTURE.md`](docs/RENDERING_ARCHITECTURE.md) ·
+[`EXTERNAL_RENDERING_RESEARCH.md`](docs/EXTERNAL_RENDERING_RESEARCH.md) ·
+[`AVATAR_PIPELINE.md`](docs/AVATAR_PIPELINE.md) ·
+[`BUILD_AND_VERIFY.md`](docs/BUILD_AND_VERIFY.md) ·
+[`RUNTIME_KIT_BOUNDARY.md`](docs/RUNTIME_KIT_BOUNDARY.md) ·
+[`AUDITOR_RECONCILIATION.md`](docs/AUDITOR_RECONCILIATION.md) ·
+[`ASSET_LICENCE_RECORD.md`](docs/ASSET_LICENCE_RECORD.md).
+
+**Licensing position (read, not assumed):** MakeHuman **code is AGPL-3.0**, its **bundled assets are
+CC0-1.0**, and the project makes **no claim on exports** — so an offline-generated GLB is shippable while
+the generator code never enters the product. MPFB2's own code licence is `UNVERIFIED` (licence file 404);
+Anny is Apache-2.0 with a NOTICE obligation.
+
+**Blocked, not done:** device gate (30 fps p1 / 10 min on SM-S921B with frame-time, memory and thermal
+captures); morph import for foreign GLBs (importer reads none); foreign skeleton adoption; APK/AAB signing;
+MPFB2 hero asset (needs Blender ≥4.2 and MPFB2 data).
+
+
 ## Independent asset audit — 3 December 2026
 
 **Branch:** `audit/asset-gate-v2` · **Base:** `d9cedc9` · **Device:** none reachable — no runtime claim
