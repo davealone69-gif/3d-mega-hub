@@ -32,12 +32,19 @@ handover: [`docs/HANDOVER_2026-12-03.md`](docs/HANDOVER_2026-12-03.md) · decisi
 
 | Fix | Verification |
 |---|---|
+| Area-weighted normal generation for meshes that arrive without normals, run before tangents (`af_normal.h`, wired into `af_engine.cpp`) | `af_normal_test.cpp`: 10 assertions — plane +Z, reversed winding flips, sphere unit/outward, colinear fallback, empty input, out-of-range index ignored |
 | UV-derived tangent generation replacing the `(1,0,0)` substitution (`af_tangent.h` + 17 lines in `af_engine.cpp`) | `af_tangent_test.cpp`: 12 assertions — plane, mirrored UV handedness, sphere orthonormality, degenerate UVs, empty input |
 | Portable applier for every branch (`tools/apply_tangent_fix.py`) | applied + compiled on **11/11** code branches, exactly one file changed, idempotent |
 | GLB contract gate (`tools/glb_audit.py`, 17 checks, `--gate`) | `tools/test_glb_audit.py`: **14/14** cases — blocks bad weights, out-of-range joints, >4 influences, NaN, broken animation refs; does **not** block quality warnings; exits 2 on malformed input |
 | CI asset gate (`.github/workflows/asset-audit.yml`) | `tools/test_ci_workflow.py`: **25/25** checks incl. executing the run step green on real assets and red on a malformed one |
 
-Host regression on this commit: **7/7 suites, 129 assertions** (`tools/host_tests.sh`).
+Host regression on this commit: **8/8 suites, 139 assertions** (`tools/host_tests.sh`).
+
+Two coordination notes: [`docs/AUDITOR_RECONCILIATION.md`](docs/AUDITOR_RECONCILIATION.md) resolves the
+duplicate `tools/glb_audit.py` and `asset-audit.yml` between this branch and `arena/317ee207` (one tool,
+one workflow; port the readiness profile and the triangle budget rather than keeping both), and
+[`docs/ASSET_LICENCE_RECORD.md`](docs/ASSET_LICENCE_RECORD.md) holds the per-component licence record —
+MPFB2 CC0-1.0, NAVER Anny Apache-2.0 with a NOTICE obligation, hair and garments still `MISSING`.
 
 ### Handover instructions
 
