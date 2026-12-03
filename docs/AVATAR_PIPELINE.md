@@ -104,6 +104,31 @@ lever is texture compression (KTX2/Basis), not more decimation.
 **Visual quality is `UNVERIFIED`:** 15 mm clustering with joint/UV/normal bulkheads is conservative, but
 no frame has been rendered at 1 m and no device has drawn it.
 
+### Size budget, measured end to end
+
+| Stage | File | What changed |
+|---|---|---|
+| Engine export | **73.76 MB** | 756,158 verts, 52 morph targets per primitive |
+| Vertex reduction | **45.0 MB** | 146,184 verts; **morph deltas were still duplicated once per material primitive** |
+| + shared morph targets | **16.12 MB** | 624 targets → 52 shared accessors (−28 MB) |
+| + KTX2/Basis textures | **15.04 MB** | 5 maps: 2.00 MB PNG → 0.93 MB ETC1S (−54 %) |
+
+Composition of the 16.12 MB file: vertex attributes **10.04 MB** (62 %), morph deltas **2.53 MB** (16 %),
+indices 1.41 MB (9 %), images 2.00 MB (12 %). After the KTX2 swap the images are 0.93 MB (6 %), so
+**vertex data is now the dominant cost** — not textures, and not morphs.
+
+Compressing textures was therefore worth ~1.1 MB of a 16 MB file. The 28 MB that mattered was duplicated
+morph data, which no compression would have fixed.
+
+**Two honest caveats on the KTX2 result.**
+1. **Runtime cost:** the file declares `KHR_texture_basisu` as *required*, and this engine has no Basis
+   Universal decoder. The file is smaller but **not loadable today** — a runtime decision, not a
+   packaging one. The auditor reports it as `C3` WARN, never as a pass.
+2. **Normal maps should not use ETC1S.** The normal map compressed 0.43 MB → 0.019 MB, a 96 % reduction
+   that would visibly destroy surface detail. Correct treatment is **UASTC** for normals (~4× larger than
+   ETC1S, still far smaller than PNG) and ETC1S only for albedo/roughness/occlusion. This run encoded
+   everything with ETC1S to measure the size case, not to ship it.
+
 ## 8. Honest position
 
 The repository does not contain a production humanoid, and nothing in this session creates one. What it
