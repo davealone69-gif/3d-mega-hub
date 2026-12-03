@@ -2,6 +2,101 @@
 
 **Project status: integration and validation in progress. Not yet approved for merge to `main`.**
 
+## Independent asset audit — 3 December 2026
+
+**Branch:** `audit/asset-gate-v2` · **Base:** `d9cedc9` · **Device:** none reachable — no runtime claim
+below is device-verified.
+
+An independent audit of all **12 remote heads**, every committed GLB, the `af_vertex` contract, and one
+headless generation run. Full detail: [`docs/ASSET_AUDIT_2026-12-03.md`](docs/ASSET_AUDIT_2026-12-03.md) ·
+handover: [`docs/HANDOVER_2026-12-03.md`](docs/HANDOVER_2026-12-03.md) · decision record:
+[`docs/AVATAR_STRATEGY_2026-12-03.md`](docs/AVATAR_STRATEGY_2026-12-03.md).
+
+### What the audit found
+
+- **No first-party body is skinned, on any branch.** `female.glb` and all `mylove` variants are
+  3,014-vertex static meshes with 7 body-slider morphs; `mylove_complete_textured` adds exactly one
+  image and still cannot deform.
+- **No branch gated assets**, and the only 4-influence assets anywhere are third-party Khronos samples.
+- **`main` contains no engine at all** (20 files, no native code).
+- **9 distinct `af_engine.cpp` variants** across 11 code branches.
+- **A silent defect on every code branch:** `rebuildVertexBuffers` wrote `tangent = (1,0,0)`, which is a
+  valid basis only for surfaces facing +Z, so every normal map shaded incorrectly with no error.
+- **The procedural pipeline is further along than its assets suggest.** A headless
+  `af_engine_run_all` on this commit produced 756,158 vertices, **71 joints**, **52 ARKit blendshape
+  channels**, **5 baked texture maps**, 15 clips, max **4 influences** and 0 weight-sum violations —
+  audited, gate-passing, 74 MB GLB. Plumbing is real; visual quality and phone performance are not
+  yet demonstrated.
+
+### Four fixes on this branch
+
+| Fix | Verification |
+|---|---|
+| UV-derived tangent generation replacing the `(1,0,0)` substitution (`af_tangent.h` + 17 lines in `af_engine.cpp`) | `af_tangent_test.cpp`: 12 assertions — plane, mirrored UV handedness, sphere orthonormality, degenerate UVs, empty input |
+| Portable applier for every branch (`tools/apply_tangent_fix.py`) | applied + compiled on **11/11** code branches, exactly one file changed, idempotent |
+| GLB contract gate (`tools/glb_audit.py`, 17 checks, `--gate`) | `tools/test_glb_audit.py`: **14/14** cases — blocks bad weights, out-of-range joints, >4 influences, NaN, broken animation refs; does **not** block quality warnings; exits 2 on malformed input |
+| CI asset gate (`.github/workflows/asset-audit.yml`) | `tools/test_ci_workflow.py`: **25/25** checks incl. executing the run step green on real assets and red on a malformed one |
+
+Host regression on this commit: **7/7 suites, 129 assertions** (`tools/host_tests.sh`).
+
+### Handover instructions
+
+```bash
+tools/host_tests.sh          # 7 suites, 129 assertions, no CMake needed
+python3 tools/test_glb_audit.py
+python3 tools/test_ci_workflow.py
+tools/cross_branch_check.sh  # portability across every branch head
+python3 tools/glb_audit.py <asset>.glb --gate --md report.md
+```
+
+Land the gate first (four new files, no engine change, cannot break a build), then the tangent fix
+(one function). Apply elsewhere with `python3 tools/apply_tangent_fix.py`, never by force-push, and
+never merge to `main`. Do not apply this into another agent's active branch; publish it as its own
+reviewable branch/PR.
+
+### Avatar recommendation (decision record, for the coordinator)
+
+**Procedural is the production path; imported GLBs stay test fixtures.** The generator already emits a
+71-joint, 4-influence, 52-channel, 5-texture avatar from first-party code with no third-party asset
+licence — imported assets add licence obligations and solve nothing the engine has not solved. The
+genuine work is quality under a phone budget: LOD/decimation (756k vertices cannot ship), facial and
+skin fidelity at 1 m, hair sorting, and device performance. Sample licences verified this date:
+`Fox` CC0 model + CC-BY 4.0 rig/animation; `CesiumMan` CC-BY 4.0 **with a Cesium trademark logo**
+(unshippable); `RiggedFigure` CC-BY 4.0. None is a photoreal head.
+
+### Correction — 3 December, later the same day
+
+The avatar recommendation above was written before two importer facts were checked. Both change what a
+CC0 authored kit can deliver **today**:
+
+- **Imported morph targets are not read at all.** `grep -c morph avatarforge-engine/src/main/cpp/src/af_glb_read.cpp`
+  returns `0`. A 52-shape kit is inert on import; matching blendshape order does not help.
+- **A foreign skeleton is shown static** — joint count 0, animation channels unapplied (`afcore.h`
+  import block, `AF_ASSET_FOREIGN_SKELETON_STATIC`). The kit may render, but it will not move.
+
+Consequences recorded in [`docs/KIT_COMPATIBILITY_SPIKE.md`](docs/KIT_COMPATIBILITY_SPIKE.md):
+
+- `--gate` is a **contract** gate, not a readiness verdict. Kit readiness is `--profile kit` (skin,
+  1–4 influences, ≥52 morphs, tangents on every primitive, ≥4 maps, ≥1 clip), with 6 fixture cases.
+- The tangent fix covers generated bodies only; the import path takes file tangents as-is.
+- "CC0 kit" is shorthand: MPFB2 is CC0 1.0, NAVER Anny is **Apache-2.0** (NOTICE obligation), and maps,
+  hair and garments need their own licence record.
+- `tools/compile_cc0_human_kit.py` (AFHKIT01) exists on `arena/4509a507` and `arena/e2006c1b` only, and
+  no inspected checkout has a compiled bundle or a runtime kit loader.
+
+No device evidence exists for any route; 30 fps p1 for 10 minutes on the SM-S921B with frame-time,
+memory and thermal captures remains the only acceptance bar.
+
+### Remaining blockers
+
+1. **No SM-S921B access** — every runtime, visual and thermal claim stays `UNVERIFIED`.
+2. **756k-vertex production mesh** — LOD/decimation with morph and weight preservation.
+3. **Facial quality** — 3 facial bones plus analytic channels is plumbing, not expression quality.
+4. **Nine engine variants** — consolidate to one canonical line before new feature branches.
+5. **AvatarForge donor has no root `LICENSE`** — provenance per `docs/DONOR_BASELINE.md`.
+6. **Release signing** — needs the owner's keystore and protected CI secrets.
+
+
 ## Avatar quality implementation handover — procedural hair
 
 **Work branch:** `integration/avatarforge-renderer-port`  
