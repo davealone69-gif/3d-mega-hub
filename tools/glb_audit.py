@@ -257,6 +257,28 @@ class Audit:
                      "PASS" if broken == 0 else "FAIL",
                      "REAL + VERIFIED" if broken == 0 else "PARTIAL",
                      "%d clips (%s), %d broken references" % (len(anims), ", ".join(clips[:5]), broken))
+        # --- morph target conformance -----------------------------------
+        # A morph target must have exactly one element per vertex: same count, POSITION deltas as
+        # VEC3. A stale or renumbered accessor passes every other check while making the face inert.
+        bad_targets = []
+        for mi, mesh in enumerate(meshes):
+            for pi, prim in enumerate(mesh.get("primitives", [])):
+                if "POSITION" not in prim.get("attributes", {}):
+                    continue
+                vcount = g["accessors"][prim["attributes"]["POSITION"]]["count"]
+                for ti, tgt in enumerate(prim.get("targets", [])):
+                    for attr, aidx in tgt.items():
+                        a = g["accessors"][aidx]
+                        want = "VEC3" if attr in ("POSITION", "NORMAL") else NCOMP.get(a["type"]) and a["type"]
+                        if a["count"] != vcount or a["type"] != want:
+                            bad_targets.append("prim %d target %d %s: count=%d type=%s (want %d/%s)"
+                                               % (pi, ti, attr, a["count"], a["type"], vcount, want))
+        self.add("F2", "Morph targets conform to the vertex count",
+                 "PASS" if not bad_targets else "FAIL",
+                 "REAL + VERIFIED" if not bad_targets else "PARTIAL",
+                 bad_targets[0] if bad_targets else "every target matches its primitive's vertex count")
+        BLOCKING.add("F2")
+
         # --- materials and textures -------------------------------------
         mats = g.get("materials", [])
         pbr = sum(1 for m in mats if "pbrMetallicRoughness" in m)
