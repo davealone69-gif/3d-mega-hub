@@ -72,7 +72,10 @@ import com.davemega.hub.avatarforge.Build
 import com.davemega.hub.avatarforge.CameraPreset
 import com.davemega.hub.avatarforge.DiagnosticDownloads
 import com.davemega.hub.avatarforge.EvidenceIdentity
+import com.davemega.hub.avatarforge.FaceParam
 import com.davemega.hub.avatarforge.HairStyle
+import com.davemega.hub.avatarforge.HeadLikenessFitResult
+import com.davemega.hub.avatarforge.HeadLikenessProcessor
 import com.davemega.hub.avatarforge.LightingPreset
 import com.davemega.hub.avatarforge.Outfit
 import com.davemega.hub.avatarforge.Sex
@@ -94,7 +97,6 @@ import com.davemega.hub.export.PhotoBoothAspectPreset
 import com.davemega.hub.export.PhotoBoothBackdrop
 import com.davemega.hub.export.PhotoBoothComposer
 import com.davemega.hub.export.TurntableSweepPreset
-import com.davemega.hub.avatarforge.HeadLikenessProcessor
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -446,6 +448,101 @@ fun AvatarStudioScreen(
     var pendingCloudSaveSourceFile by remember { mutableStateOf<File?>(null) }
     var dropboxExportTargetFile by remember { mutableStateOf<File?>(null) }
     var tallPortraitViewport by remember { mutableStateOf(false) }
+
+    // On-device Head Likeness Pass state (photo / 3-view turnaround fitting)
+    var headLikenessFit by remember { mutableStateOf<HeadLikenessFitResult?>(null) }
+    var headLikenessBaseSelection by remember { mutableStateOf<AppearanceSelection?>(null) }
+    var headLikenessStrength by remember { mutableStateOf(0.85f) }
+    var headLikenessApplyColours by remember { mutableStateOf(true) }
+    var headLikenessApplyMakeup by remember { mutableStateOf(false) }
+    var headLikenessBusy by remember { mutableStateOf(false) }
+    var headLikenessStatus by remember { mutableStateOf("") }
+
+    fun reapplyHeadLikeness(
+        fit: HeadLikenessFitResult,
+        base: AppearanceSelection,
+        strength: Float,
+        applyColours: Boolean,
+        applyMakeup: Boolean,
+    ) {
+        val updated = fit.applyTo(
+            selection = base,
+            strength = strength,
+            applyColours = applyColours,
+            applyMakeupHint = applyMakeup,
+        )
+        updateAppearance(updated)
+    }
+
+    fun runBundledHeadLikeness(referenceName: String = "mylove") {
+        if (headLikenessBusy) return
+        val baseSnapshot = headLikenessBaseSelection ?: appearance
+        headLikenessBusy = true
+        headLikenessStatus = "Analysing '${HeadLikenessProcessor.sanitizeName(referenceName)}' reference views…"
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { HeadLikenessProcessor(context).analyzeBundled(referenceName) }
+            }
+            headLikenessBusy = false
+            outcome.fold(
+                onSuccess = { fit ->
+                    headLikenessBaseSelection = baseSnapshot
+                    headLikenessFit = fit
+                    reapplyHeadLikeness(
+                        fit = fit,
+                        base = baseSnapshot,
+                        strength = headLikenessStrength,
+                        applyColours = headLikenessApplyColours,
+                        applyMakeup = headLikenessApplyMakeup,
+                    )
+                    val summary = fit.summaryLine()
+                    headLikenessStatus = summary
+                    generationStatus = "$summary — tap Generate to sculpt 3D head."
+                },
+                onFailure = { err ->
+                    val msg = "Head likeness failed: ${err.message ?: err.javaClass.simpleName}"
+                    headLikenessStatus = msg
+                    generationStatus = msg
+                }
+            )
+        }
+    }
+
+    val headReferencePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty() || headLikenessBusy) return@rememberLauncherForActivityResult
+        val baseSnapshot = headLikenessBaseSelection ?: appearance
+        headLikenessBusy = true
+        headLikenessStatus = "Analysing ${uris.size} reference photo(s)…"
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { HeadLikenessProcessor(context).analyzeUris(uris, "photo_fit") }
+            }
+            headLikenessBusy = false
+            outcome.fold(
+                onSuccess = { fit ->
+                    headLikenessBaseSelection = baseSnapshot
+                    headLikenessFit = fit
+                    reapplyHeadLikeness(
+                        fit = fit,
+                        base = baseSnapshot,
+                        strength = headLikenessStrength,
+                        applyColours = headLikenessApplyColours,
+                        applyMakeup = headLikenessApplyMakeup,
+                    )
+                    val summary = fit.summaryLine()
+                    headLikenessStatus = summary
+                    generationStatus = "$summary — tap Generate to sculpt 3D head."
+                },
+                onFailure = { err ->
+                    val msg = "Photo likeness failed: ${err.message ?: err.javaClass.simpleName}"
+                    headLikenessStatus = msg
+                    generationStatus = msg
+                }
+            )
+        }
+    }
 
     val saveGlbDocumentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -1343,6 +1440,169 @@ fun AvatarStudioScreen(
                 }
             }
             CreatorCategory.FACE -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.bgCard)
+                        .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "HEAD LIKENESS PASS (PHOTO / TURNAROUND FIT)",
+                        color = palette.textPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        "Measures facial proportions, skin melanin, hair & iris tones directly from 1–4 portraits or a 3-view turnaround sheet.",
+                        color = palette.textMuted,
+                        fontSize = 10.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { headReferencePicker.launch(arrayOf("image/*")) },
+                            enabled = controlsEnabled && !headLikenessBusy,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
+                        ) {
+                            Text(
+                                if (headLikenessBusy) "Analysing…" else "Pick Photo(s)",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { runBundledHeadLikeness("mylove") },
+                            enabled = controlsEnabled && !headLikenessBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                "Fit 'mylove' Ref",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CreatorChip("Match Skin/Hair/Eyes", headLikenessApplyColours) {
+                            val nextColours = !headLikenessApplyColours
+                            headLikenessApplyColours = nextColours
+                            val fit = headLikenessFit
+                            val base = headLikenessBaseSelection
+                            if (fit != null && base != null) {
+                                reapplyHeadLikeness(fit, base, headLikenessStrength, nextColours, headLikenessApplyMakeup)
+                            }
+                        }
+                        CreatorChip("Match Makeup Hint", headLikenessApplyMakeup) {
+                            val nextMakeup = !headLikenessApplyMakeup
+                            headLikenessApplyMakeup = nextMakeup
+                            val fit = headLikenessFit
+                            val base = headLikenessBaseSelection
+                            if (fit != null && base != null) {
+                                reapplyHeadLikeness(fit, base, headLikenessStrength, headLikenessApplyColours, nextMakeup)
+                            }
+                        }
+                    }
+                    Text(
+                        "LIKENESS STRENGTH: ${(headLikenessStrength * 100f).roundToInt()}%",
+                        color = palette.textMuted,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Slider(
+                        value = headLikenessStrength,
+                        onValueChange = { nextStrength ->
+                            headLikenessStrength = nextStrength
+                            val fit = headLikenessFit
+                            val base = headLikenessBaseSelection
+                            if (fit != null && base != null) {
+                                reapplyHeadLikeness(fit, base, nextStrength, headLikenessApplyColours, headLikenessApplyMakeup)
+                            }
+                        },
+                        valueRange = 0.1f..1.0f,
+                        enabled = controlsEnabled && !headLikenessBusy
+                    )
+                    if (headLikenessStatus.isNotBlank()) {
+                        Text(headLikenessStatus, color = palette.accent, fontSize = 10.sp)
+                    }
+                    val activeFit = headLikenessFit
+                    if (activeFit != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(skinSwatch(activeFit.skinMelanin))
+                                    .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+                            )
+                            Text("Skin ${(activeFit.skinMelanin * 100f).roundToInt()}%", color = palette.textMuted, fontSize = 9.5.sp)
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(hexToComposeColor(activeFit.hairHex))
+                                    .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+                            )
+                            Text("#${activeFit.hairHex}", color = palette.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(hexToComposeColor(activeFit.eyeHex))
+                                    .border(1.dp, palette.border, RoundedCornerShape(4.dp))
+                            )
+                            Text("#${activeFit.eyeHex}", color = palette.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        val faceReadout = FaceParam.entries.joinToString(" · ") { param ->
+                            val v = activeFit.faceParams.getOrElse(param.index) { 0f }
+                            "${CreatorLabels.face(param)} ${String.format(Locale.US, "%+.0f", v * 100f)}"
+                        }
+                        Text(
+                            faceReadout,
+                            color = palette.textMuted,
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { triggerGenerateAvatar(appearance) },
+                                enabled = engineHealth.usable && controlsEnabled && !headLikenessBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Generate 3D Head", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    headLikenessBaseSelection?.let { updateAppearance(it) }
+                                    headLikenessFit = null
+                                    headLikenessBaseSelection = null
+                                    headLikenessStatus = "Head likeness reset to prior face sliders."
+                                },
+                                enabled = controlsEnabled && !headLikenessBusy
+                            ) {
+                                Text("Reset", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 FacePanel(appearance, controlsEnabled) { updateAppearance(it) }
                 if (!useFilamentAnimationPreview && faceChannels.isNotEmpty()) {
                     Text(
@@ -1731,15 +1991,7 @@ fun AvatarStudioScreen(
                         }
                     )
                 },
-                onImportDropboxRemoteFile = onImportDropboxFile,
-                onImportHeadReference = { refName ->
-                    // Hook for "mylove" likeness pass integration
-                    val processor = HeadLikenessProcessor(context)
-                    val sanitized = HeadLikenessProcessor.sanitizeName(refName)
-                    // TODO: Load reference images from avatarforge-engine/src/main/resources/head-references/mylove/
-                    // and trigger landmark projection
-                    generationStatus = "Loaded likeness reference: $sanitized"
-                },
+                onImportDropboxRemoteFile = onImportDropboxFile
             )
             if (avatarUri != null) {
                 OutlinedButton(onClick = onRemove, enabled = controlsEnabled, modifier = Modifier.fillMaxWidth()) {

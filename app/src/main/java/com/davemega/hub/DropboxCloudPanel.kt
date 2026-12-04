@@ -46,8 +46,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-import com.davemega.hub.avatarforge.HeadLikenessProcessor
-
 @Composable
 internal fun DropboxMultiAccountCard(
     palette: CyberPalette,
@@ -62,7 +60,6 @@ internal fun DropboxMultiAccountCard(
     onSaveGlbToCloudFolder: (File, String) -> Unit,
     onSaveGlbToDownloads: (File) -> Unit,
     onImportDropboxRemoteFile: (DropboxAccountProfile, String) -> Unit,
-    onImportHeadReference: (String) -> Unit = { _ -> },
 ) {
     val scope = rememberCoroutineScope()
     val active = dropboxState.activeProfile
@@ -423,7 +420,6 @@ internal fun DropboxMultiAccountCard(
                             .background(palette.bgCard)
                             .clickable(enabled = controlsEnabled && !cloudBusy) {
                                 onImportDropboxRemoteFile(active, entry.pathDisplay)
-                                onImportHeadReference("mylove")
                             }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
