@@ -437,7 +437,7 @@ object HeadLikenessAnalyzer {
         val headSearchBottom = if (isFullBody) {
             min(fgMaxY, fgMinY + max(12, (subjH * 0.19f).toInt()))
         } else {
-            min(fgMaxY, fgMinY + max(16, (subjH * 0.78f).toInt()))
+            fgMaxY
         }
 
         // First pass: collect candidate skin pixels inside the head search region.
