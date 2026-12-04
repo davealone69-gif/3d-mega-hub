@@ -286,19 +286,34 @@ object HeadLikenessAnalyzer {
         val leftPeak = averageSlice(colEnergy, (third * 0.15f).toInt(), (third * 0.85f).toInt())
         val midPeak = averageSlice(colEnergy, third + (third * 0.15f).toInt(), third + (third * 0.85f).toInt())
         val rightPeak = averageSlice(colEnergy, 2 * third + (third * 0.15f).toInt(), image.width - (third * 0.15f).toInt())
-        val seam1 = averageSlice(colEnergy, (third * 0.90f).toInt(), (third * 1.10f).toInt())
-        val seam2 = averageSlice(colEnergy, (2 * third * 0.95f).toInt(), min(image.width, (2 * third * 1.05f).toInt()))
+        val (valley1X, valley1Val) = findMinimumColumn(colEnergy, (third * 0.82f).toInt(), (third * 1.18f).toInt())
+        val (valley2X, valley2Val) = findMinimumColumn(colEnergy, (2 * third * 0.88f).toInt(), min(image.width - 1, (2 * third * 1.12f).toInt()))
 
         val hasThreeLobes = leftPeak > 0.18f && midPeak > 0.18f && rightPeak > 0.18f &&
-            (seam1 < min(leftPeak, midPeak) * 0.85f || seam2 < min(midPeak, rightPeak) * 0.85f)
-        if (!hasThreeLobes) {
+            valley1Val < min(leftPeak, midPeak) * 0.82f &&
+            valley2Val < min(midPeak, rightPeak) * 0.82f
+        if (!hasThreeLobes || valley2X <= valley1X + 16) {
             return listOf(image to 1.0f)
         }
 
-        val centre = cropHorizontal(image, "${image.label}#front", third, 2 * third)
-        val left = cropHorizontal(image, "${image.label}#left34", 0, third)
-        val right = cropHorizontal(image, "${image.label}#right34", 2 * third, image.width)
+        val centre = cropHorizontal(image, "${image.label}#front", valley1X, valley2X)
+        val left = cropHorizontal(image, "${image.label}#left34", 0, valley1X)
+        val right = cropHorizontal(image, "${image.label}#right34", valley2X, image.width)
         return listOf(centre to 1.0f, left to 0.45f, right to 0.45f)
+    }
+
+    private fun findMinimumColumn(values: FloatArray, start: Int, end: Int): Pair<Int, Float> {
+        val s = start.coerceIn(0, values.lastIndex)
+        val e = end.coerceIn(s, values.lastIndex)
+        var bestIdx = s
+        var bestVal = values[s]
+        for (i in s..e) {
+            if (values[i] < bestVal) {
+                bestVal = values[i]
+                bestIdx = i
+            }
+        }
+        return bestIdx to bestVal
     }
 
     private fun cropHorizontal(
@@ -967,6 +982,8 @@ object HeadLikenessAnalyzer {
 
     private fun isSkinPixel(L: Float, a: Float, b: Float): Boolean {
         if (L !in 22f..95f) return false
+        // Exclude strongly yellow low-red pixels (e.g. golden/blonde hair) from skin cluster.
+        if (b > 30f && b > a * 3.0f) return false
         // Porcelain/very fair skin has high lightness and subtle pink/warm tint.
         val porcelainSkin = L >= 58f && a in 1.2f..22f && b in -1.5f..26f && (a + b) >= 2.2f
         // Standard warm-to-deep human skin locus in CIE L*a*b*.
@@ -1165,13 +1182,13 @@ class HeadLikenessProcessor(private val context: Context) {
     }
 
     private fun readClasspathOrAssetBytes(loader: ClassLoader?, path: String): ByteArray? {
-        val fromClasspath = runCatching {
-            loader?.getResourceAsStream(path)?.use { readBounded(it) }
+        val fromAssets = runCatching {
+            context.assets.open(path).use { readBounded(it) }
         }.getOrNull()
-        if (fromClasspath != null && fromClasspath.isNotEmpty()) return fromClasspath
+        if (fromAssets != null && fromAssets.isNotEmpty()) return fromAssets
 
         return runCatching {
-            context.assets.open(path).use { readBounded(it) }
+            loader?.getResourceAsStream(path)?.use { readBounded(it) }
         }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 

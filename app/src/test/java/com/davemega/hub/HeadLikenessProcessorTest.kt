@@ -4,14 +4,13 @@ import com.davemega.hub.avatarforge.FaceParam
 import com.davemega.hub.avatarforge.HeadLikenessAnalyzer
 import com.davemega.hub.avatarforge.HeadLikenessImage
 import com.davemega.hub.avatarforge.HeadLikenessProcessor
-import java.io.ByteArrayInputStream
+import java.io.File
 import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -168,18 +167,18 @@ class HeadLikenessProcessorTest {
 
     @Test
     fun bundledMyloveReferencesExcludeUiMockupAndAnalyzeRealImages() {
-        val loader = HeadLikenessProcessor::class.java.classLoader!!
+        val assetDir = File("src/main/assets/head-references/mylove")
+        assertTrue("Expected bundled asset dir at ${assetDir.absolutePath}", assetDir.isDirectory)
         // Verify external UI mockup screenshot was removed (AGENTS.md Rule 5 compliance)
-        assertNull(
+        assertFalse(
             "UI mockup screenshot photo_1.png must NOT be bundled in head-references/mylove",
-            loader.getResourceAsStream("head-references/mylove/photo_1.png"),
+            File(assetDir, "photo_1.png").exists(),
         )
 
         val images = HeadLikenessProcessor.BUNDLED_MYLOVE_FILES.map { fileName ->
-            val stream = loader.getResourceAsStream("head-references/mylove/$fileName")
-            assertNotNull("Expected bundled reference head-references/mylove/$fileName", stream)
-            val bytes = stream!!.use { it.readBytes() }
-            val buffered = ImageIO.read(ByteArrayInputStream(bytes))
+            val file = File(assetDir, fileName)
+            assertTrue("Expected bundled reference ${file.absolutePath}", file.isFile)
+            val buffered = ImageIO.read(file)
             assertNotNull("Failed to decode $fileName via ImageIO", buffered)
             val w = buffered.width
             val h = buffered.height
