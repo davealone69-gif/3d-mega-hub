@@ -54,7 +54,15 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;26.1.10909125 cmake;3.22.1"
           accept-android-sdk-licenses: true
       - run: chmod +x ./gradlew
-      - run: ./gradlew --no-daemon testDebugUnitTest --stacktrace
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+      - name: Report unit test failures
+        if: failure()
+        run: |
+          python3 tools/ci_report_test_failures.py "$RUNNER_TEMP/unit-tests.log" >> "$GITHUB_STEP_SUMMARY" || true
+          python3 tools/ci_report_test_failures.py "$RUNNER_TEMP/unit-tests.log" --commands || true
 
   debug-build:
     name: Debug APK build
