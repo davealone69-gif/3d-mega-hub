@@ -135,6 +135,77 @@ class HeadLikenessProcessorTest {
     }
 
     @Test
+    fun frontSideBackTurnaroundWeightsFrontalFaceOverBackOfHead() {
+        val bgRgb = rgb(105, 112, 120)
+        val auburnHair = rgb(108, 42, 36)
+        val porcelainSkin = rgb(232, 206, 198)
+        val pw = 120
+        val ph = 160
+
+        val front = renderSyntheticPortrait(
+            label = "front",
+            width = pw,
+            height = ph,
+            skinRgb = porcelainSkin,
+            hairRgb = auburnHair,
+            eyeRgb = rgb(78, 28, 30),
+            lipRgb = rgb(138, 28, 38),
+            jawTaper = 0.64f,
+            lipHeightFrac = 0.11f,
+            eyeTiltOffsetPx = 3,
+        )
+
+        // Side profile: auburn hair across back half + smaller side-face skin strip
+        val sidePixels = IntArray(pw * ph) { bgRgb }
+        for (y in (ph * 0.10f).toInt()..(ph * 0.88f).toInt()) {
+            for (x in (pw * 0.22f).toInt()..(pw * 0.80f).toInt()) {
+                sidePixels[y * pw + x] = auburnHair
+            }
+        }
+        for (y in (ph * 0.24f).toInt()..(ph * 0.78f).toInt()) {
+            for (x in (pw * 0.24f).toInt()..(pw * 0.46f).toInt()) {
+                sidePixels[y * pw + x] = porcelainSkin
+            }
+        }
+
+        // Back of head: auburn hair mass only, zero facial skin
+        val backPixels = IntArray(pw * ph) { bgRgb }
+        for (y in (ph * 0.10f).toInt()..(ph * 0.90f).toInt()) {
+            for (x in (pw * 0.18f).toInt()..(pw * 0.82f).toInt()) {
+                backPixels[y * pw + x] = auburnHair
+            }
+        }
+
+        val sheetW = pw * 3
+        val sheetPixels = IntArray(sheetW * ph) { bgRgb }
+        val panelsSrc = listOf(front.argbPixels, sidePixels, backPixels)
+        for ((pIdx, src) in panelsSrc.withIndex()) {
+            for (y in 0 until ph) {
+                System.arraycopy(src, y * pw, sheetPixels, y * sheetW + pIdx * pw, pw)
+            }
+        }
+        val sheet = HeadLikenessImage("elenith_fsb.png", sheetW, ph, sheetPixels)
+        val fit = HeadLikenessAnalyzer.analyze(listOf(sheet), "elenith")
+
+        assertEquals(3, fit.viewsAnalyzed)
+        val frontReport = fit.perViewReports.firstOrNull { it.label.endsWith("#left34") }
+        val backReport = fit.perViewReports.firstOrNull { it.label.endsWith("#right34") }
+        assertNotNull("Expected left panel report", frontReport)
+        assertNotNull("Expected right panel report", backReport)
+        assertEquals("Frontal left panel must receive primary weight 1.0", 1.0f, frontReport!!.panelWeight, 0.01f)
+        assertTrue(
+            "Back-of-head right panel must be demoted to hair-only weight (<= 0.10), got ${backReport!!.panelWeight}",
+            backReport.panelWeight <= 0.10f,
+        )
+        assertTrue(
+            "Porcelain skin melanin must remain fair (< 0.25) and not be darkened by auburn hair, got ${fit.skinMelanin}",
+            fit.skinMelanin < 0.25f,
+        )
+        val hairSrgb = StudioHexColour.hexToSrgbFloats(fit.hairHex)!!
+        assertTrue("Auburn hair must have R > B (#${fit.hairHex})", hairSrgb[0] > hairSrgb[2])
+    }
+
+    @Test
     fun applyToProducesValidAdultAvatarSpecWithinSafeBounds() {
         val portrait = renderSyntheticPortrait(
             label = "gothic_ref",

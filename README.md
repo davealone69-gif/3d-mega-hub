@@ -11,7 +11,7 @@ One Android app that generates, imports and renders 3D avatars on the phone. The
 - **Package / SDK / ABIs**: `com.davemega.hub` `0.1.0 (1)`, `minSdk 26`, `targetSdk 35`, ABIs `arm64-v8a` & `x86_64`
 - **Status (2026-11-28 UTC)**: **REAL + VERIFIED on host (12/12 CTest, 98/98 generation contract, 47/47 JNI parity), Android CI emulator (`PIXELS_VERIFIED`, 1,843,735 foreground geometry pixels), AND owner real-device phone test ("everything tested real good")**. Uninstall any older `com.davemega.hub` build before installing if switching CI debug signing keys.
 
-*(Note: This README update is documentation-only on top of `887c1d053b53d223636add0e54dd0dd49722900f`; zero compiled, packaged, or tested files changed, so `3D-Mega-Hub-debug-887c1d0.apk` remains current under `.github/scripts/publish_phone_test_apk.py`.)*
+*(Note: `3D-Mega-Hub-debug-887c1d0.apk` is the latest published phone-test release. Newer development amendments — including the on-device **Head Likeness Pass**, Face Studio photo/turnaround fitter, and Front/Side/Back turnaround sheet support — are live on branch [`arena/68c84a9d-3d-mega-hub`](https://github.com/davealone69-gif/3d-mega-hub/tree/arena/68c84a9d-3d-mega-hub); see [2026-12-04 Amendments, Feature Status & Future Goals](#2026-12-04-amendments-feature-status--future-work--goals) below.)*
 
 ---
 
@@ -1479,4 +1479,41 @@ This monitor update is documentation-only. No application source was changed, no
    - Add an on-device saved-avatar gallery with instant thumbnails, selectable HDRI lighting & studio/room stages, eyewear/jewelry/helmet socket accessories, and optional on-device MediaPipe Face Landmarker selfie-to-face-slider fitting.
 6. **Hardware Vulkan Opt-In & Production Store Signing (`af_vk.cpp`, `release-preview.yml`)**:
    - Benchmark Xclipse 940 / Adreno hardware Vulkan vs GLES 3.1 behind an opt-in toggle in Settings, and wire protected repository keystore secrets for Play-ready signed AAB/APK releases.
+
+---
+
+## 2026-12-04 Amendments, Feature Status & Future Work / Goals
+
+**Active working branch:** [`arena/68c84a9d-3d-mega-hub`](https://github.com/davealone69-gif/3d-mega-hub/tree/arena/68c84a9d-3d-mega-hub) (branched from `ebde5ea42db4cffbbd9564039df6d638f8313377` of `arena/e2006c1b-3d-mega-hub`; `main` remains untouched at `fa9fc3658145c62bb38ecc7b4023938b0e625b8b`).
+
+### Current amendments (2026-12-04)
+
+| Area | Amendment | Status |
+|---|---|---|
+| **On-device Head Likeness Pass** (`HeadLikenessProcessor.kt`) | Replaced the skeleton with a deterministic multi-view pixel analyser (`HeadLikenessAnalyzer` + `HeadLikenessProcessor`) supporting single portraits, **Left-3/4 \| Front \| Right-3/4** head sheets, and **Front \| Side \| Back** full-body T-pose/A-pose turnaround sheets (`MAX_DECODE_SIDE = 1024`). Automatically detects 3-lobe column-energy valleys, detects T-pose/A-pose/side-profile full-body framing, excludes golden/blonde and dark-auburn/crimson hair from the CIE L\*a\*b\* skin cluster while preserving Fitzpatrick V–VI deep skin tones, and re-weights panels by measured facial skin visibility so back-of-head views reinforce hair colour without corrupting face geometry or skin melanin. | **IMPLEMENTED IN SOURCE** (verified via CI JVM unit tests & emulator builds; physical phone UI test **Not run**) |
+| **Face Studio UI** (`AvatarStudioScreen.kt`) | Added **Head Likeness Pass (Photo / Turnaround Fit)** card at the top of `CreatorCategory.FACE` with Android SAF multi-photo picker (`OpenMultipleDocuments`), bundled reference trigger, live non-compounding blend strength slider (`headLikenessBaseSelection`), colour/makeup toggles, measured skin/hair/eye/confidence readout, and Reset. | **IMPLEMENTED IN SOURCE** (CI debug/release builds, lint, and emulator smoke verified; interactive tap test on phone **Not run**) |
+| **Dropbox panel & asset hygiene** (`DropboxCloudPanel.kt`, `app/src/main/assets/head-references/mylove/`) | Removed unused `HeadLikenessProcessor` import and placeholder `.glb` click hook that triggered Android lint errors. Deleted unrelated UI mockup screenshot `photo_1.png` and relocated bundled reference renders (`turnaround_sheet.jpeg`, `photo_2.png`) to canonical Android assets. | **IMPLEMENTED IN SOURCE** (CI lint & unit tests verified) |
+| **Unit tests & CI failure diagnostics** (`HeadLikenessProcessorTest.kt`, `.github/workflows/android.yml`) | Added 6 JVM unit tests covering name sanitization, fair-vs-deep melanin separation, jaw/eye-tilt/lip/hair geometry tracking, 3-view turnaround splitting, **Front \| Side \| Back** auburn-hair panel re-weighting, adult `AvatarSpec` bounds, and real decoding/analysis of bundled reference images. Wired `tools/ci_report_test_failures.py` into `Android CI / Unit tests` for clear failure annotations. | **IMPLEMENTED IN SOURCE** (CI host unit tests verified on exact HEAD; see latest workflow runs) |
+
+### Honest status of key anatomy & character subsystems
+
+- **Tongue & open-mouth interior**: **IMPLEMENTED IN SOURCE (disabled by default in rest pose)**. `BodyField::tongueShape`, `REGION_TONGUE = 4`, `evaluateTongue`, and the `tongueOut` ARKit blendshape already exist in `af_field.cpp`, `af_rig.cpp`, `af_texture.cpp`, and `FaceAnimation.kt`. However, `apparel_.openMouth` in `af_field.h` defaults to `false` because the 3 mm mouth aperture is finer than the default 8 mm extraction lattice and half-resolved lips tear. No UI toggle currently switches `openMouth = true`.
+- **18+ Adult Base Anatomy & Bust controls**: **IMPLEMENTED IN SOURCE** (CI builds & native tests verified; phone verification on latest branch **Not run**). Unlocked via explicit 18+ confirmation (`AdultNudeModeSection` in `AvatarCreatorPanels.kt` → `Outfit.NONE` + `adultModeConfirmed = true`), with 5 procedural `BustSize` presets (`Flat`–`Huge`) and procedural unclothed surface landmarks (`adultNudeAnatomy` in `af_field.cpp`). There is **no separate `.zip` bust asset** inside the Adult section — bust and unclothed landmarks are generated procedurally by the SDF engine, while authored MPFB2/Blender corrective anatomy meshes remain on the roadmap (`docs/ADULT_MODEL_RENDER_VIDEO_INTEGRATION.md`).
+- **Character presets (Elenith & Succubus)**: `Succubus_Queen` is already present in `AppearanceControls.kt` (`Outfit.DEVIL_SUCCUBUS`, `headgear = 1` devil horns, `tailStyle = 3` demon bat wings, crimson eyes, fishnets). Currently `headgear` is a single slot (`1 = devil horns` OR `8 = pointed elf ears`), so horns and elf ears cannot yet be equipped at the same time.
+
+### Future work & goals (updated 2026-12-04)
+
+1. **Elenith facial likeness & higher-precision face fitting**:
+   - Upgrade `HeadLikenessAnalyzer` beyond coarse bounding-box ratios with optional on-device facial landmark fitting (eye-corner geometry, nasal bridge/tip curvature, cupid's bow & lip fullness, cheek/jawline contour) so Elenith's face matches the reference turnaround as closely as her body silhouette already does.
+2. **Succubus / Dark-Fantasy character design support**:
+   - Split **ear morphology** (human / pointed elf / demonic) out of `headgear` so characters can wear **Devil Horns + Pointed Elf Ears** simultaneously.
+   - Add multi-tone/torn crimson-and-black bat wing membrane shading, ornate gothic armoured corset & heeled greaves outfit variant, and optional emissive crimson iris intensity.
+3. **Opt-in Open-Mouth / Tongue & Teeth generation + live speech lip-sync**:
+   - Add an opt-in `openMouth` toggle (with localized <= 3 mm oral-aperture refinement in `af_body.cpp`) so teeth and tongue extract cleanly without torn lip triangles, then connect `ChatTranscript` + Android TTS to the 52 ARKit GPU blendshapes (`jawOpen`, mouth visemes, `tongueOut`).
+4. **Authored MPFB2/Blender base mesh, adult corrective anatomy & external 3D model pipeline**:
+   - Follow `docs/ADULT_MODEL_RENDER_VIDEO_INTEGRATION.md` and `docs/PHOTOREAL_UPGRADE_PLAN.md` for authored GLB base bodies, corrective shape keys, and multi-layer strand hair/lash cards.
+   - Support importing high-quality external `.glb` models (T-pose/A-pose, Mixamo/Humanoid skeleton, 52 ARKit blendshapes, <= 2K–4K PBR textures, modular accessories/head meshes) with UI-driven clip retargeting.
+5. **Studio Timeline, 3D MP4 Video Export, Hardware Vulkan & Branch Merge**:
+   - Expose clip blending/scrubbing and 3D MP4 reel export in Studio, benchmark hardware Vulkan on Samsung SM-S921B, publish a fresh phone-test APK after all 4 CI gates pass on exact HEAD, and consolidate onto `integration/avatarforge-renderer-port` → `main`.
+
 

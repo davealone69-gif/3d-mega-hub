@@ -192,13 +192,18 @@ object HeadLikenessAnalyzer {
 
         for (image in images) {
             val panels = extractTurnaroundPanels(image)
-            for ((panelImg, weight) in panels) {
-                reports += analyzeSinglePanel(panelImg, weight)
+            val panelReports = panels.map { (panelImg, weight) -> analyzeSinglePanel(panelImg, weight) }
+            reports += if (panelReports.size == 3) {
+                reweightTurnaroundPanels(panelReports)
+            } else {
+                panelReports
             }
         }
 
         val validReports = reports.filter { it.confidence > 0.05f }.ifEmpty { reports }
-        var totalWeight = 0f
+        val hasFrontalOrSideView = validReports.any { it.panelWeight > 0.10f }
+        var totalFaceWeight = 0f
+        var totalHairWeight = 0f
         var melaninAcc = 0f
         var hairR = 0f
         var hairG = 0f
@@ -212,16 +217,22 @@ object HeadLikenessAnalyzer {
         var maxMakeup = 0
 
         for (r in validReports) {
+            val isBackHairOnly = hasFrontalOrSideView && r.panelWeight <= 0.10f
+            val hSrgb = StudioHexColour.hexToSrgbFloats(r.hairHex) ?: floatArrayOf(0.22f, 0.14f, 0.10f)
+            val hairW = if (isBackHairOnly) 0.15f else max(0.05f, r.panelWeight * r.confidence)
+            totalHairWeight += hairW
+            hairR += hairW * hSrgb[0]
+            hairG += hairW * hSrgb[1]
+            hairB += hairW * hSrgb[2]
+
+            if (isBackHairOnly) continue
+
             val w = max(0.05f, r.panelWeight * r.confidence)
-            totalWeight += w
+            totalFaceWeight += w
             weightSumRaw += r.panelWeight
             confAcc += r.panelWeight * r.confidence
             melaninAcc += w * r.skinMelanin
-            val hSrgb = StudioHexColour.hexToSrgbFloats(r.hairHex) ?: floatArrayOf(0.22f, 0.14f, 0.10f)
             val eSrgb = StudioHexColour.hexToSrgbFloats(r.eyeHex) ?: floatArrayOf(0.25f, 0.16f, 0.12f)
-            hairR += w * hSrgb[0]
-            hairG += w * hSrgb[1]
-            hairB += w * hSrgb[2]
             eyeR += w * eSrgb[0]
             eyeG += w * eSrgb[1]
             eyeB += w * eSrgb[2]
@@ -231,14 +242,16 @@ object HeadLikenessAnalyzer {
             if (r.suggestedMakeupLevel > maxMakeup) maxMakeup = r.suggestedMakeupLevel
         }
 
-        val inv = if (totalWeight > 1e-5f) 1f / totalWeight else 1f
-        val fusedMelanin = (melaninAcc * inv).coerceIn(0.04f, 0.92f)
-        val fusedHairHex = StudioHexColour.srgbToHex(hairR * inv, hairG * inv, hairB * inv)
-        val fusedEyeHex = StudioHexColour.srgbToHex(eyeR * inv, eyeG * inv, eyeB * inv)
+        val invFace = if (totalFaceWeight > 1e-5f) 1f / totalFaceWeight else 1f
+        val invHair = if (totalHairWeight > 1e-5f) 1f / totalHairWeight else 1f
+        val fusedMelanin = (melaninAcc * invFace).coerceIn(0.04f, 0.92f)
+        val fusedHairHex = StudioHexColour.srgbToHex(hairR * invHair, hairG * invHair, hairB * invHair)
+        val fusedEyeHex = StudioHexColour.srgbToHex(eyeR * invFace, eyeG * invFace, eyeB * invFace)
         val fusedFace = List(AppearanceSelection.FACE_SLIDERS) { idx ->
-            (faceAcc[idx] * inv).coerceIn(-FACE_PARAM_CLAMP, FACE_PARAM_CLAMP)
+            (faceAcc[idx] * invFace).coerceIn(-FACE_PARAM_CLAMP, FACE_PARAM_CLAMP)
         }
-        val multiViewBonus = if (validReports.size >= 2) 0.08f else 0f
+        val faceViewCount = validReports.count { !(hasFrontalOrSideView && it.panelWeight <= 0.10f) }
+        val multiViewBonus = if (faceViewCount >= 2) 0.08f else 0f
         val fusedConfidence = (
             (if (weightSumRaw > 1e-5f) confAcc / weightSumRaw else 0.35f) + multiViewBonus
             ).coerceIn(0.10f, 0.98f)
@@ -254,6 +267,34 @@ object HeadLikenessAnalyzer {
             suggestedMakeupLevel = maxMakeup,
             perViewReports = validReports,
         )
+    }
+
+    /**
+     * Re-weights 3-panel turnaround sheets by measured facial skin visibility so both
+     * Left-3/4 | Front | Right-3/4 head sheets and Front | Side | Back full-body sheets
+     * award primary weight (1.0) to the frontal face and demote back-of-head panels (0.08)
+     * to hair-only colour support.
+     */
+    private fun reweightTurnaroundPanels(panelReports: List<HeadLikenessViewReport>): List<HeadLikenessViewReport> {
+        val maxSkin = panelReports.maxOfOrNull { it.skinPixelCount } ?: 0
+        if (maxSkin <= 0) return panelReports
+        // extractTurnaroundPanels emits [centre, left, right] (index 0 = centre).
+        // Prefer centre on symmetric Left-3/4 | Front | Right-3/4 sheets when its face cluster
+        // is comparable (>= 78% of max); otherwise pick the panel with the largest visible face.
+        val primaryIdx = if (panelReports[0].skinPixelCount >= (maxSkin * 0.78f).toInt()) {
+            0
+        } else {
+            panelReports.indices.maxByOrNull { panelReports[it].skinPixelCount } ?: 0
+        }
+        val backThreshold = max(16, (maxSkin * 0.30f).toInt())
+        return panelReports.mapIndexed { idx, rep ->
+            val newWeight = when {
+                idx == primaryIdx -> 1.0f
+                rep.skinPixelCount < backThreshold -> 0.08f
+                else -> 0.45f
+            }
+            rep.copy(panelWeight = newWeight)
+        }
     }
 
     /**
@@ -421,21 +462,28 @@ object HeadLikenessAnalyzer {
 
         val subjH = max(1, fgMaxY - fgMinY + 1)
 
-        // Detect full-body A/T-pose vs close-up head/bust portrait:
-        // On a full-body figure the head occupies the narrow top ~16% of subject height while the
-        // figure spans nearly the full vertical frame and widens significantly at the shoulders/arms.
-        val topBandWidth = rowSpanWidth(fgMask, w, fgMinY + (subjH * 0.08f).toInt())
-        val midBandWidth = rowSpanWidth(fgMask, w, fgMinY + (subjH * 0.36f).toInt())
+        // Detect full-body T-pose, A-pose, and tall narrow side-profile figures vs close-up portraits:
+        // T-pose arms widen around 0.21 of subject height; A-pose arms around 0.28..0.36; side
+        // profiles span > 72% frame height with head width < 1/5.8 of total height.
+        val topBandWidth = rowSpanWidth(fgMask, w, fgMinY + (subjH * 0.07f).toInt())
+        val midBandWidth = max(
+            rowSpanWidth(fgMask, w, fgMinY + (subjH * 0.21f).toInt()),
+            max(
+                rowSpanWidth(fgMask, w, fgMinY + (subjH * 0.28f).toInt()),
+                rowSpanWidth(fgMask, w, fgMinY + (subjH * 0.36f).toInt()),
+            ),
+        )
         val lowBandWidth = rowSpanWidth(fgMask, w, fgMinY + (subjH * 0.85f).toInt())
         val isFullBody = subjH.toFloat() / h > 0.72f &&
             topBandWidth > 0 &&
-            midBandWidth > topBandWidth * 1.9f &&
-            lowBandWidth > 0 &&
-            lowBandWidth < midBandWidth * 0.85f
+            (
+                (midBandWidth > topBandWidth * 1.9f && lowBandWidth > 0 && lowBandWidth < midBandWidth * 0.85f) ||
+                    (subjH.toFloat() / topBandWidth > 5.8f && lowBandWidth > 0 && lowBandWidth < subjH * 0.25f)
+                )
 
         val headSearchTop = fgMinY
         val headSearchBottom = if (isFullBody) {
-            min(fgMaxY, fgMinY + max(12, (subjH * 0.19f).toInt()))
+            min(fgMaxY, fgMinY + max(12, (subjH * 0.18f).toInt()))
         } else {
             fgMaxY
         }
@@ -984,6 +1032,10 @@ object HeadLikenessAnalyzer {
         if (L !in 22f..95f) return false
         // Exclude strongly yellow low-red pixels (e.g. golden/blonde hair) from skin cluster.
         if (b > 30f && b > a * 3.0f) return false
+        // Exclude dark auburn/crimson hair & dark lipstick where red chroma dominates yellow at low L*.
+        // Real deep human skin (Fitzpatrick V-VI) retains warm yellow-brown undertone (b >= a).
+        if (L < 56f && a > b * 1.05f) return false
+        if (L < 52f && a > 18f) return false
         // Porcelain/very fair skin has high lightness and subtle pink/warm tint.
         val porcelainSkin = L >= 58f && a in 1.2f..22f && b in -1.5f..26f && (a + b) >= 2.2f
         // Standard warm-to-deep human skin locus in CIE L*a*b*.
@@ -1105,7 +1157,7 @@ class HeadLikenessProcessor(private val context: Context) {
 
     companion object {
         private const val TAG = "HeadLikenessPass"
-        private const val MAX_DECODE_SIDE = 384
+        private const val MAX_DECODE_SIDE = 1024
         private const val MAX_IMAGE_BYTES = 24 * 1024 * 1024
 
         /** Known character reference filenames bundled under `head-references/<name>/`. */
