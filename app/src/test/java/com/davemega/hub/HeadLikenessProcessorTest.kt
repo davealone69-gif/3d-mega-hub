@@ -5,7 +5,6 @@ import com.davemega.hub.avatarforge.HeadLikenessAnalyzer
 import com.davemega.hub.avatarforge.HeadLikenessImage
 import com.davemega.hub.avatarforge.HeadLikenessProcessor
 import java.io.File
-import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
@@ -178,13 +177,7 @@ class HeadLikenessProcessorTest {
         val images = HeadLikenessProcessor.BUNDLED_MYLOVE_FILES.map { fileName ->
             val file = File(assetDir, fileName)
             assertTrue("Expected bundled reference ${file.absolutePath}", file.isFile)
-            val buffered = ImageIO.read(file)
-            assertNotNull("Failed to decode $fileName via ImageIO", buffered)
-            val w = buffered.width
-            val h = buffered.height
-            val pixels = IntArray(w * h)
-            buffered.getRGB(0, 0, w, h, pixels, 0, w)
-            HeadLikenessImage(fileName, w, h, pixels)
+            decodeImageViaJdkImageIo(file)
         }
 
         val fit = HeadLikenessAnalyzer.analyze(images, "mylove")
@@ -197,6 +190,29 @@ class HeadLikenessProcessorTest {
             hairSrgb[0] > hairSrgb[2] && hairSrgb[1] < 0.35f,
         )
         assertTrue("Confidence should be meaningful (> 0.45), got ${fit.confidence}", fit.confidence > 0.45f)
+    }
+
+    private fun decodeImageViaJdkImageIo(file: File): HeadLikenessImage {
+        val imageIoClass = Class.forName("javax.imageio.ImageIO")
+        val readMethod = imageIoClass.getMethod("read", File::class.java)
+        val buffered = readMethod.invoke(null, file)
+        assertNotNull("Failed to decode ${file.name} via JDK ImageIO", buffered)
+        val imgClass = buffered!!.javaClass
+        val w = imgClass.getMethod("getWidth").invoke(buffered) as Int
+        val h = imgClass.getMethod("getHeight").invoke(buffered) as Int
+        val pixels = IntArray(w * h)
+        val getRgb = imgClass.getMethod(
+            "getRGB",
+            Int::class.java,
+            Int::class.java,
+            Int::class.java,
+            Int::class.java,
+            IntArray::class.java,
+            Int::class.java,
+            Int::class.java,
+        )
+        getRgb.invoke(buffered, 0, 0, w, h, pixels, 0, w)
+        return HeadLikenessImage(file.name, w, h, pixels)
     }
 
     private fun rgb(r: Int, g: Int, b: Int): Int =
