@@ -163,8 +163,17 @@ object HeadLikenessAnalyzer {
     private const val FACE_PARAM_CLAMP = 0.80f
 
     fun sanitizeName(rawName: String): String {
-        val cleaned = buildString(rawName.length) {
-            for (ch in rawName) {
+        val base = rawName
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .let { name ->
+                val dot = name.lastIndexOf('.')
+                if (dot > 0) name.substring(0, dot) else name
+            }
+        val cleaned = buildString(base.length) {
+            for (ch in base) {
                 if ((ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '_' || ch == '-') {
                     append(ch)
                 }
@@ -281,7 +290,7 @@ object HeadLikenessAnalyzer {
         val seam2 = averageSlice(colEnergy, (2 * third * 0.95f).toInt(), min(image.width, (2 * third * 1.05f).toInt()))
 
         val hasThreeLobes = leftPeak > 0.18f && midPeak > 0.18f && rightPeak > 0.18f &&
-            (seam1 < min(leftPeak, midPeak) * 0.75f || seam2 < min(midPeak, rightPeak) * 0.75f)
+            (seam1 < min(leftPeak, midPeak) * 0.85f || seam2 < min(midPeak, rightPeak) * 0.85f)
         if (!hasThreeLobes) {
             return listOf(image to 1.0f)
         }
