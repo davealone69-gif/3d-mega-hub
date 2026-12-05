@@ -516,6 +516,7 @@ int parsePrompt(const char* prompt, af_spec* spec, PromptParse* out) {
         static const char* const kTrenchArmor[] = {"sappenpanzer", "ballistic", "juggernaut", "trenchplate"};
         static const char* const kGoddess[] = {"goddess", "pareo", "siren"};
         static const char* const kHarness[] = {"harness", "straps", "bondage"};
+        static const char* const kDarkValkyrie[] = {"valkyrie", "darkvalkyrie", "warmaiden"};
         static const char* const kBoots[] = {"boots", "boot"};
         static const char* const kSneakers[] = {"sneakers", "sneaker", "trainers", "shoes", "shoe", "runners"};
         static const char* const kHeels[] = {"heels", "stilettos", "high-heels"};
@@ -589,6 +590,15 @@ int parsePrompt(const char* prompt, af_spec* spec, PromptParse* out) {
             spec->outfit = AF_OUTFIT_BODY_HARNESS;
             sawSignatureOutfit = true;
             if (spec->footwear == AF_FOOTWEAR_NONE) spec->footwear = AF_FOOTWEAR_BOOT;
+            record(out, w, "outfit", &matched);
+            continue;
+        }
+        if (anyOf(w, kDarkValkyrie, 3)) {
+            spec->outfit = AF_OUTFIT_DARK_VALKYRIE;
+            sawSignatureOutfit = true;
+            if (spec->footwear == AF_FOOTWEAR_NONE) {
+                spec->footwear = (spec->sex == AF_SEX_MALE) ? AF_FOOTWEAR_SABATON : AF_FOOTWEAR_HEEL;
+            }
             record(out, w, "outfit", &matched);
             continue;
         }

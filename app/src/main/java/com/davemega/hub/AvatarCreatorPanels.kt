@@ -220,6 +220,7 @@ object PresetThumbnails {
         Outfit.TRENCH_ARMOR -> R.drawable.preset_outfit_trench_armor
         Outfit.SILK_GODDESS -> R.drawable.preset_outfit_silk_goddess
         Outfit.BODY_HARNESS -> R.drawable.preset_outfit_body_harness
+        Outfit.DARK_VALKYRIE -> R.drawable.preset_outfit_devil_succubus
     }
 
     @DrawableRes
@@ -299,6 +300,7 @@ object CreatorLabels {
         Outfit.TRENCH_ARMOR -> "Trench knight"
         Outfit.SILK_GODDESS -> "Silk pareo"
         Outfit.BODY_HARNESS -> "Body harness"
+        Outfit.DARK_VALKYRIE -> "Dark Valkyrie"
     }
 
     val hosieryOptions: List<String> = listOf(

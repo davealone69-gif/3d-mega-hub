@@ -319,6 +319,48 @@ int main() {
               static_cast<double>(tongueVerts), 1.0, 100000.0);
         check(gearVerts > 0, "Succubus extracted mesh contains REGION_GEAR vertices (Devil Horns stacked with Ears)",
               static_cast<double>(gearVerts), 1.0, 100000.0);
+
+        /* Dark Valkyrie (AF_OUTFIT_DARK_VALKYRIE = 27): gothic armoured corset + spiked pauldrons + plate greaves. */
+        af_spec valkSpec{};
+        af_spec_init(&valkSpec);
+        valkSpec.sex = AF_SEX_FEMALE;
+        valkSpec.age_years = 26.0f;
+        valkSpec.height_m = 1.73f;
+        valkSpec.build = AF_BUILD_CURVY;
+        valkSpec.outfit = AF_OUTFIT_DARK_VALKYRIE;
+        valkSpec.footwear = AF_FOOTWEAR_HEEL;
+        valkSpec.hair_style = AF_HAIR_NONE;
+
+        const af::BodyMetrics vm = af::Anatomy::solve(valkSpec);
+        af::BodyField valkField(vm);
+        af::ApparelOptions valkApp{};
+        valkApp.outfit = valkSpec.outfit;
+        valkApp.footwear = valkSpec.footwear;
+        valkApp.headgear = 1;
+        valkApp.earStyle = 2;
+        valkApp.mouthMode = 1;
+        valkApp.openMouth = true;
+        valkApp.fangs = true;
+        valkField.setApparel(valkApp);
+
+        af::Mesh valkMesh;
+        af::BodyBuildReport valkRep{};
+        const bool valkOk = af::buildBodyMesh(valkField, opts, &valkMesh, &valkRep);
+        check(valkOk, "buildBodyMesh succeeds for AF_OUTFIT_DARK_VALKYRIE (armoured corset + greaves)");
+        check(valkRep.openEdgesAfterRepair == 0, "Dark Valkyrie mesh has 0 open edges",
+              static_cast<double>(valkRep.openEdgesAfterRepair), 0.0, 0.0);
+        check(valkRep.nonManifoldEdges == 0, "Dark Valkyrie mesh has 0 non-manifold edges",
+              static_cast<double>(valkRep.nonManifoldEdges), 0.0, 0.0);
+        size_t valkGear = 0, valkCloth = 0;
+        for (size_t i = 0; i < valkMesh.regions.size(); ++i) {
+            if (valkMesh.regions[i] == af::REGION_GEAR) ++valkGear;
+            else if (valkMesh.regions[i] == af::REGION_CLOTH_UPPER ||
+                     valkMesh.regions[i] == af::REGION_CLOTH_LOWER) ++valkCloth;
+        }
+        check(valkGear > 100, "Dark Valkyrie extracted mesh has armoured plate REGION_GEAR vertices",
+              static_cast<double>(valkGear), 100.0, 200000.0);
+        check(valkCloth > 100, "Dark Valkyrie extracted mesh has corset REGION_CLOTH vertices",
+              static_cast<double>(valkCloth), 100.0, 200000.0);
     }
 
     if (gFailures > 0) {

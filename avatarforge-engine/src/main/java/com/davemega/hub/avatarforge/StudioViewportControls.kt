@@ -177,6 +177,7 @@ data class AvatarCustomizationState(
             Outfit.TRENCH_ARMOR -> "trench knight armor"
             Outfit.SILK_GODDESS -> "draped silk pareo gown"
             Outfit.BODY_HARNESS -> "leather o-ring body harness"
+            Outfit.DARK_VALKYRIE -> "dark valkyrie gothic armoured corset and greaves"
         }
         parts += sexWord
         parts += buildWord
@@ -198,7 +199,8 @@ data class AvatarCustomizationState(
             Outfit.VIKING_FUR, Outfit.GOTHIC_DOLL, Outfit.BODY_HARNESS -> Footwear.BOOT
             Outfit.TSHIRT, Outfit.JEANS_JACKET, Outfit.ATHLETIC -> Footwear.SNEAKER
             Outfit.DRESS, Outfit.CORSET, Outfit.LACE_LINGERIE, Outfit.DEVIL_SUCCUBUS,
-            Outfit.BUNNY_CLUB, Outfit.LATEX_NURSE, Outfit.SILK_GODDESS -> Footwear.HEEL
+            Outfit.BUNNY_CLUB, Outfit.LATEX_NURSE, Outfit.SILK_GODDESS,
+            Outfit.DARK_VALKYRIE -> Footwear.HEEL
             Outfit.SUIT -> Footwear.BOOT
             Outfit.NONE, Outfit.SWIMWEAR -> Footwear.NONE
         }
@@ -224,6 +226,7 @@ data class AvatarCustomizationState(
             Outfit.GOTHIC_DOLL,
             Outfit.SILK_GODDESS,
             Outfit.BODY_HARNESS,
+            Outfit.DARK_VALKYRIE,
             Outfit.ROMAN_CENTURION,
             Outfit.VIKING_FUR,
             Outfit.TRENCH_ARMOR,
@@ -292,6 +295,7 @@ data class AvatarCustomizationState(
             Outfit.TRENCH_ARMOR -> "Trench Knight"
             Outfit.SILK_GODDESS -> "Silk Goddess"
             Outfit.BODY_HARNESS -> "Body Harness"
+            Outfit.DARK_VALKYRIE -> "Dark Valkyrie"
         }
 
         fun displayName(build: Build): String = when (build) {

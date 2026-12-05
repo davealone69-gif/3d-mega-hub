@@ -1550,8 +1550,9 @@ void evaluateCloth(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOu
     /* Fabric-specific base sheen: smooth satin/elastane/leather/latex skip the heavy denim twill ridges! */
     bool wovenTwillFabric = true;
     if (o == AF_OUTFIT_DRESS || o == AF_OUTFIT_SILK_GODDESS) { roughness = 0.24f; weave = 0.06f; wovenTwillFabric = false; }
-    else if (o == AF_OUTFIT_CORSET || o == AF_OUTFIT_DEVIL_SUCCUBUS || o == AF_OUTFIT_GOTHIC_DOLL) {
-        roughness = upper ? 0.26f : 0.30f; weave = 0.08f; wovenTwillFabric = false;
+    else if (o == AF_OUTFIT_CORSET || o == AF_OUTFIT_DEVIL_SUCCUBUS || o == AF_OUTFIT_GOTHIC_DOLL ||
+             o == AF_OUTFIT_DARK_VALKYRIE) {
+        roughness = upper ? 0.24f : 0.28f; weave = 0.08f; wovenTwillFabric = false;
     }
     else if (o == AF_OUTFIT_BIKER_GOTH || o == AF_OUTFIT_FISHNET_GOTH || o == AF_OUTFIT_BODY_HARNESS) {
         roughness = 0.24f; weave = 0.05f; wovenTwillFabric = false;
@@ -1881,7 +1882,7 @@ void evaluateShoe(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
                        ctx.outfit == AF_OUTFIT_CORSET || ctx.outfit == AF_OUTFIT_HELLKNIGHT ||
                        ctx.outfit == AF_OUTFIT_LACE_LINGERIE || ctx.outfit == AF_OUTFIT_FISHNET_GOTH ||
                        ctx.outfit == AF_OUTFIT_DEVIL_SUCCUBUS || ctx.outfit == AF_OUTFIT_GOTHIC_DOLL ||
-                       ctx.outfit == AF_OUTFIT_BODY_HARNESS) {
+                       ctx.outfit == AF_OUTFIT_BODY_HARNESS || ctx.outfit == AF_OUTFIT_DARK_VALKYRIE) {
                 base = Vec3(0.016f, 0.016f, 0.022f); rough = 0.22f;
             } else if (ctx.outfit == AF_OUTFIT_TRENCH_ARMOR) {
                 base = Vec3(0.038f, 0.026f, 0.018f); rough = 0.44f;
@@ -2146,6 +2147,25 @@ void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
         out->albedo = (ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.016f, 0.015f, 0.022f)) * (0.92f + 0.16f * grain);
         out->roughness = 0.24f; out->metallic = 0.0f;
         out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+        return;
+    }
+    if (ctx.outfit == AF_OUTFIT_DARK_VALKYRIE) {
+        /* Hammered blackened gothic obsidian-steel plate with ornate crimson-silver filigree trim! */
+        const float hammer = fbm(ctx.noise, s.position * 30.0f, 3, 2.0f, 0.5f);
+        const float filigree = 0.5f + 0.5f * std::sin((s.position.x + s.position.y) * 240.0f);
+        if (part == PART_TRIM) {
+            out->albedo = Vec3(0.56f, 0.045f, 0.068f).lerp(Vec3(0.74f, 0.72f, 0.78f), filigree * 0.55f);
+            out->roughness = 0.16f;
+            out->metallic = 0.90f;
+            out->occlusion = saturate(0.65f + 0.35f * s.curvature);
+            return;
+        }
+        const Vec3 plateBase = ctx.gearGiven ? ctx.tone[REGION_GEAR] : Vec3(0.032f, 0.030f, 0.042f);
+        out->albedo = plateBase * (0.86f + 0.28f * hammer);
+        out->roughness = lerpf(0.18f, 0.28f, hammer);
+        out->metallic = 0.88f;
+        out->occlusion = saturate(0.56f + 0.44f * s.curvature);
+        out->reliefGradient = Vec3((hammer - 0.5f) * 0.45f, (filigree - 0.5f) * 0.25f, 0.0f);
         return;
     }
     if (ctx.outfit == AF_OUTFIT_HELLKNIGHT) {
@@ -2464,7 +2484,8 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
                 o == AF_OUTFIT_ROMAN_CENTURION || o == AF_OUTFIT_VIKING_FUR ||
                 o == AF_OUTFIT_GOTHIC_DOLL || o == AF_OUTFIT_BUNNY_CLUB ||
                 o == AF_OUTFIT_LATEX_NURSE || o == AF_OUTFIT_TRENCH_ARMOR ||
-                o == AF_OUTFIT_SILK_GODDESS || o == AF_OUTFIT_BODY_HARNESS) {
+                o == AF_OUTFIT_SILK_GODDESS || o == AF_OUTFIT_BODY_HARNESS ||
+                o == AF_OUTFIT_DARK_VALKYRIE) {
                 ctx.tone[REGION_CLOTH_LOWER] = c;
             }
         }
@@ -2501,6 +2522,7 @@ bool bakeTextures(const Mesh& mesh, const UVLayout& layout, const BodyMetrics& m
                 case AF_OUTFIT_TRENCH_ARMOR:  up = Vec3(0.072f, 0.080f, 0.056f); lo = Vec3(0.055f, 0.060f, 0.044f); break; /* ballistic olive field wool */
                 case AF_OUTFIT_SILK_GODDESS:  up = Vec3(0.680f, 0.560f, 0.480f); lo = up; break;                           /* pearl-champagne silk pareo */
                 case AF_OUTFIT_BODY_HARNESS:  up = Vec3(0.016f, 0.015f, 0.020f); lo = up; break;                           /* obsidian leather harness   */
+                case AF_OUTFIT_DARK_VALKYRIE: up = Vec3(0.220f, 0.012f, 0.024f); lo = Vec3(0.015f, 0.013f, 0.019f); break; /* crimson velvet corset & obsidian plate */
                 default: break;
             }
         } else if (spec.outfit == AF_OUTFIT_COAT) {

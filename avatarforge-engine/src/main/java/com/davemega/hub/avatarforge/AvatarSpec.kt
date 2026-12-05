@@ -115,7 +115,10 @@ enum class Outfit(val value: Int) {
     SILK_GODDESS(25),
 
     /** Strappy O-ring black leather chest, waist, and thigh-garter cage harness. */
-    BODY_HARNESS(26);
+    BODY_HARNESS(26),
+
+    /** Gothic armoured sweetheart corset, spiked wing-pauldrons, forearm bracers & knee-high plate greaves. */
+    DARK_VALKYRIE(27);
 
     companion object {
         fun of(value: Int) = entries.firstOrNull { it.value == value } ?: NONE

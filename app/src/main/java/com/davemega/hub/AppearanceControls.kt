@@ -127,7 +127,10 @@ object AppearanceCatalogue {
         Colour("Grey", 0.300f, 0.300f, 0.300f),
         Colour("White", 0.780f, 0.780f, 0.760f),
         Colour("Blue", 0.030f, 0.120f, 0.520f),
-        Colour("Purple", 0.340f, 0.060f, 0.780f)
+        Colour("Purple", 0.340f, 0.060f, 0.780f),
+        Colour("Deep Auburn", 0.165f, 0.038f, 0.028f),
+        Colour("Crimson Wine", 0.145f, 0.008f, 0.016f),
+        Colour("Silver Ash", 0.580f, 0.610f, 0.680f)
     )
 
     /** Iris colours. Index 0 is the engine's own choice, which follows the skin tone. */
@@ -140,7 +143,11 @@ object AppearanceCatalogue {
         Colour("Blue", 0.150f, 0.300f, 0.560f),
         Colour("Grey", 0.330f, 0.380f, 0.420f),
         Colour("Violet", 0.360f, 0.080f, 0.800f),
-        Colour("Cyber Cyan", 0.040f, 0.650f, 0.850f)
+        Colour("Cyber Cyan", 0.040f, 0.650f, 0.850f),
+        Colour("Blood Crimson", 0.780f, 0.030f, 0.045f),
+        Colour("Molten Gold", 0.840f, 0.520f, 0.040f),
+        Colour("Emerald Venom", 0.050f, 0.720f, 0.220f),
+        Colour("Silver Moon", 0.680f, 0.740f, 0.820f)
     )
 
     val clothColours: List<Colour> = listOf(
@@ -568,6 +575,37 @@ object StudioPresets {
                 hosieryStyle = 1,
                 makeup = 4,
                 accentHex = "991B1B"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "dark_valkyrie",
+            title = "Dark_Valkyrie",
+            subtitle = "Armour · Greaves · Fangs",
+            badgeHex = "991B1B",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.BIG,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.DARK_VALKYRIE,
+                footwear = Footwear.HEEL,
+                heightM = 1.74f,
+                skinMelanin = 0.15f,
+                ageYears = 26f,
+                headShapeIndex = 7,
+                face = AppearanceCatalogue.headShapes[7],
+                customHairHex = "140B12",
+                hairDipMode = 1,
+                customHairDipHex = "B91C1C",
+                customEyeHex = "EF4444",
+                headgear = 1,
+                earStyle = 2,
+                mouthMode = 1,
+                tailStyle = 4,
+                hosieryStyle = 3,
+                makeup = 5,
+                accentHex = "DC2626"
             )
         ),
         StudioIdentityPreset(

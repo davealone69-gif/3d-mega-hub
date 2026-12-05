@@ -90,8 +90,24 @@ object ExpressionPresets {
         "skeptical", "Doubt", "browOuterUpLeft" to 0.85f, "browDownRight" to 0.65f, "mouthLeft" to 0.4f, "mouthPressRight" to 0.35f,
         "eyeSquintRight" to 0.3f
     )
+    val SMIRK = preset(
+        "smirk", "Dark Smirk", "mouthSmileRight" to 0.78f, "mouthUpperUpRight" to 0.45f,
+        "browOuterUpLeft" to 0.58f, both("eyeSquint", 0.32f)
+    )
+    val SNARL = preset(
+        "snarl", "Fang Snarl", both("mouthUpperUp", 0.85f), both("noseSneer", 0.45f),
+        "jawOpen" to 0.34f, both("browDown", 0.55f), both("eyeSquint", 0.30f)
+    )
+    val TEASE = preset(
+        "tease", "Tongue Out", "jawOpen" to 0.44f, "tongueOut" to 0.92f,
+        "eyeBlinkLeft" to 0.92f, "mouthSmileLeft" to 0.65f, "mouthSmileRight" to 0.45f,
+        "cheekSquintLeft" to 0.50f
+    )
 
-    val ALL: List<ExpressionPreset> = listOf(NEUTRAL, SMILE, JOY, SAD, ANGRY, SURPRISED, FEAR, DISGUST, WINK, KISS, SKEPTICAL)
+    val ALL: List<ExpressionPreset> = listOf(
+        NEUTRAL, SMILE, JOY, SAD, ANGRY, SURPRISED, FEAR, DISGUST, WINK, KISS, SKEPTICAL,
+        SMIRK, SNARL, TEASE
+    )
 
     fun find(name: String): ExpressionPreset? = ALL.firstOrNull { it.name.equals(name, ignoreCase = true) || it.label.equals(name, ignoreCase = true) }
 }

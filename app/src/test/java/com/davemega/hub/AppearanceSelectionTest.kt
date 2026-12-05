@@ -258,6 +258,7 @@ class AppearanceSelectionTest {
         assertEquals(16, Outfit.FISHNET_GOTH.value)
         assertEquals(17, Outfit.HARLEY_JESTER.value)
         assertEquals(26, Outfit.BODY_HARNESS.value)
+        assertEquals(27, Outfit.DARK_VALKYRIE.value)
     }
 
     @Test
@@ -293,6 +294,15 @@ class AppearanceSelectionTest {
         assertEquals("713730", elenithPreset.customHairHex)
         assertEquals(1, elenithPreset.mouthMode)
         assertEquals(Outfit.CORSET, elenithPreset.outfit)
+
+        val valkyriePreset = StudioPresets.builtIn.first { it.id == "dark_valkyrie" }.selection
+        assertEquals(Outfit.DARK_VALKYRIE, valkyriePreset.outfit)
+        assertEquals(1, valkyriePreset.headgear)
+        assertEquals(2, valkyriePreset.earStyle)
+        assertEquals(1, valkyriePreset.mouthMode)
+        assertEquals(4, valkyriePreset.tailStyle)
+        assertTrue(AppearanceCatalogue.eyeColours.any { it.label == "Blood Crimson" })
+        assertTrue(AppearanceCatalogue.hairColours.any { it.label == "Deep Auburn" })
 
         val elfPreset = StudioPresets.builtIn.first { it.id == "elf_goddess" }.selection
         assertEquals(1, elfPreset.earStyle)

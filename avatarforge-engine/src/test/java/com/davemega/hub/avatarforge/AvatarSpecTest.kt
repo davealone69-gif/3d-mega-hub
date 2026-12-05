@@ -78,6 +78,7 @@ class AvatarSpecTest {
             Outfit.TRENCH_ARMOR to 24,
             Outfit.SILK_GODDESS to 25,
             Outfit.BODY_HARNESS to 26,
+            Outfit.DARK_VALKYRIE to 27,
         )
         for ((outfit, id) in expectedOutfits) {
             assertEquals(id, outfit.value)

@@ -656,13 +656,20 @@ object HeadLikenessAnalyzer {
         val cheekbones = (((zygomaForeheadRatio - 1.00f) * 2.4f) + ((malarContrast - 4.5f) * 0.055f))
             .coerceIn(-0.65f, 0.75f)
 
-        // ---- 5. Nose bridge height & alar width ----
-        val noseBridge = measureNoseBridge(labL, w, h, faceLeft, faceTop, fw, fh)
+        // ---- 5. Nose bridge height & alar width (anchored to bilateral eye midline when both eyes are visible) ----
+        val boxMidX = faceLeft + fw * 0.5f
+        val eyeMidX = if (leftEye.darkPixels >= 6 && rightEye.darkPixels >= 6) {
+            ((leftEye.centerX + rightEye.centerX) * 0.5f * 0.70f + boxMidX * 0.30f)
+                .coerceIn(faceLeft + fw * 0.35f, faceLeft + fw * 0.65f)
+        } else {
+            boxMidX
+        }
+        val noseBridge = measureNoseBridge(labL, w, h, faceLeft, faceTop, fw, fh, eyeMidX)
         val interOcularPx = max(6f, rightEye.centerX - leftEye.centerX)
-        val noseWidth = measureNoseWidth(labL, w, h, faceLeft, faceTop, fw, fh, interOcularPx)
+        val noseWidth = measureNoseWidth(labL, w, h, faceLeft, faceTop, fw, fh, interOcularPx, eyeMidX)
 
         // ---- 6. Lip fullness & makeup contrast hint ----
-        val lipMeasurement = measureLips(labL, labA, w, h, faceLeft, faceTop, fw, fh, measuredSkinL)
+        val lipMeasurement = measureLips(labL, labA, w, h, faceLeft, faceTop, fw, fh, measuredSkinL, eyeMidX)
         val lipFullness = ((lipMeasurement.heightFrac - 0.078f) * 8.5f).coerceIn(-0.65f, 0.75f)
 
         val orbitalDarkness = max(0f, measuredSkinL - min(leftEye.meanDarkL, rightEye.meanDarkL))
@@ -889,12 +896,17 @@ object HeadLikenessAnalyzer {
         faceTop: Int,
         fw: Int,
         fh: Int,
+        midX: Float = faceLeft + fw * 0.5f,
     ): Float {
         val y0 = faceTop + (fh * 0.36f).toInt()
         val y1 = faceTop + (fh * 0.60f).toInt()
-        val ridge = meanBoxL(labL, w, h, faceLeft + (fw * 0.46f).toInt(), faceLeft + (fw * 0.54f).toInt(), y0, y1)
-        val sideL = meanBoxL(labL, w, h, faceLeft + (fw * 0.36f).toInt(), faceLeft + (fw * 0.44f).toInt(), y0, y1)
-        val sideR = meanBoxL(labL, w, h, faceLeft + (fw * 0.56f).toInt(), faceLeft + (fw * 0.64f).toInt(), y0, y1)
+        val cx = midX.roundToInt()
+        val ridgeHalf = max(1, (fw * 0.04f).toInt())
+        val sideIn = max(2, (fw * 0.06f).toInt())
+        val sideOut = max(sideIn + 1, (fw * 0.14f).toInt())
+        val ridge = meanBoxL(labL, w, h, cx - ridgeHalf, cx + ridgeHalf, y0, y1)
+        val sideL = meanBoxL(labL, w, h, cx - sideOut, cx - sideIn, y0, y1)
+        val sideR = meanBoxL(labL, w, h, cx + sideIn, cx + sideOut, y0, y1)
         val contrast = ridge - (sideL + sideR) * 0.5f
         // Typical lit nasal bridge shows +3..+9 L* contrast over sidewalls.
         return ((contrast - 4.0f) * 0.085f).coerceIn(-0.65f, 0.70f)
@@ -909,10 +921,11 @@ object HeadLikenessAnalyzer {
         fw: Int,
         fh: Int,
         interOcularPx: Float,
+        midX: Float = faceLeft + fw * 0.5f,
     ): Float {
         val y0 = (faceTop + fh * 0.56f).toInt().coerceIn(0, h - 1)
         val y1 = (faceTop + fh * 0.66f).toInt().coerceIn(y0, h - 1)
-        val cx = faceLeft + fw / 2
+        val cx = midX.roundToInt().coerceIn(faceLeft, faceLeft + fw)
         val searchHalf = max(3, (fw * 0.24f).toInt())
         var leftMinX = cx - max(2, (fw * 0.10f).toInt())
         var leftMinL = 1e9f
@@ -958,9 +971,12 @@ object HeadLikenessAnalyzer {
         fw: Int,
         fh: Int,
         skinL: Float,
+        midX: Float = faceLeft + fw * 0.5f,
     ): LipMeasurement {
-        val x0 = (faceLeft + fw * 0.32f).toInt().coerceIn(0, w - 1)
-        val x1 = (faceLeft + fw * 0.68f).toInt().coerceIn(x0, w - 1)
+        val halfMouth = max(3, (fw * 0.18f).toInt())
+        val cx = midX.roundToInt()
+        val x0 = (cx - halfMouth).coerceIn(0, w - 1)
+        val x1 = (cx + halfMouth).coerceIn(x0, w - 1)
         val y0 = (faceTop + fh * 0.68f).toInt().coerceIn(0, h - 1)
         val y1 = (faceTop + fh * 0.85f).toInt().coerceIn(y0, h - 1)
 

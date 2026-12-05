@@ -143,7 +143,8 @@ typedef enum af_outfit {
     AF_OUTFIT_LATEX_NURSE = 23,     /* high-gloss collared crop top + medical-cross pleated miniskirt */
     AF_OUTFIT_TRENCH_ARMOR = 24,    /* heavy segmented iron Sappenpanzer ballistic plate + collar     */
     AF_OUTFIT_SILK_GODDESS = 25,    /* sheer silk pareo high-slit goddess drape + gold body chains    */
-    AF_OUTFIT_BODY_HARNESS = 26     /* sculpted leather & silver O-ring cage harness + studded straps */
+    AF_OUTFIT_BODY_HARNESS = 26,    /* sculpted leather & silver O-ring cage harness + studded straps */
+    AF_OUTFIT_DARK_VALKYRIE = 27    /* gothic armoured corset, spiked wing-pauldrons, bracers & knee-high greaves */
 } af_outfit;
 
 typedef enum af_footwear { AF_FOOTWEAR_NONE = 0, AF_FOOTWEAR_SNEAKER = 1, AF_FOOTWEAR_BOOT = 2,

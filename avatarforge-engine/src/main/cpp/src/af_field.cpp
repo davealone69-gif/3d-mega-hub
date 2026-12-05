@@ -2181,6 +2181,20 @@ float BodyField::clothUpper(const Vec3& p) const {
                  hemY = m_.y.underbustY - 0.010f * H - 0.026f * H * b * b;
                  break;
         }
+        case 27: { /* Dark Valkyrie: sculpted gothic armoured sweetheart corset + flared hip battle-tassets */
+                 thickness = 0.0056f; sleeveReach = -0.28f; neckDrop = 0.0f;
+                 const bool front = (p.z < m_.chest.centreZ);
+                 const float sweetDip = front ? 0.034f * H * std::exp(-(p.x * p.x) / (0.038f * 0.038f)) : 0.020f * H;
+                 topY = m_.y.bustY + 0.052f * H - sweetDip;
+                 hemY = m_.y.hipY + 0.012f * H;
+                 if (m_.sex != AF_SEX_MALE) {
+                     skirtHemY = m_.y.crotchY - m_.thighLen * 0.16f;
+                     skirtFlare = 1.24f;
+                 } else {
+                     hemY = m_.y.crotchY + 0.010f * H;
+                 }
+                 break;
+        }
         default: return 1e9f;
     }
     thickness = maxf(thickness, layer);
@@ -2246,15 +2260,17 @@ float BodyField::clothLower(const Vec3& p) const {
         case 25: thickness = 0.0036f; hemY = m_.y.crotchY - 0.014f * H; break;       /* silk goddess high-hip brief */
         case 26: thickness = 0.0038f;                                                 /* harness V-briefs          */
                  hemY = (m_.sex == AF_SEX_MALE) ? m_.y.crotchY - m_.thighLen * 0.22f : m_.y.crotchY - 0.014f * H; break;
+        case 27: thickness = 0.0044f;                                                 /* valkyrie battle briefs    */
+                 hemY = (m_.sex == AF_SEX_MALE) ? m_.y.crotchY - m_.thighLen * 0.26f : m_.y.crotchY - 0.014f * H; break;
         default: return 1e9f;
     }
     thickness = maxf(thickness, minLayer());
-    const bool briefs = ((apparel_.outfit == 10 || apparel_.outfit == 25 || apparel_.outfit == 26) && m_.sex != AF_SEX_MALE);
+    const bool briefs = ((apparel_.outfit == 10 || apparel_.outfit == 25 || apparel_.outfit == 26 || apparel_.outfit == 27) && m_.sex != AF_SEX_MALE);
     const bool corsetStockings = ((apparel_.outfit == 11 || apparel_.outfit == 15 || apparel_.outfit == 17 ||
                                    apparel_.outfit == 18 || apparel_.outfit == 21 || apparel_.outfit == 22 ||
                                    apparel_.outfit == 23) && m_.sex != AF_SEX_MALE);
-    /* Swimwear / pareo / harness briefs sit on the hips; everything else comes up past the waist. */
-    const float topY = (apparel_.outfit == 10 || apparel_.outfit == 25 || apparel_.outfit == 26)
+    /* Swimwear / pareo / harness / valkyrie briefs sit on the hips; everything else comes up past the waist. */
+    const float topY = (apparel_.outfit == 10 || apparel_.outfit == 25 || apparel_.outfit == 26 || apparel_.outfit == 27)
         ? (m_.sex == AF_SEX_MALE ? m_.y.hipY + 0.038f * H : m_.y.hipY + 0.044f * H)
         : m_.y.waistY + 0.030f;
     if (p.y > topY + 0.05f) return p.y - topY - 0.01f;
@@ -2492,7 +2508,7 @@ enum GearPiece {
 bool BodyField::hasGear() const {
     const int o = apparel_.outfit;
     if (o == 5 || o == 6 || o == 7 || o == 13 || o == 14 ||
-        o == 17 || o == 18 || o == 19 || o == 20 || o == 22 || o == 24 || o == 26) {
+        o == 17 || o == 18 || o == 19 || o == 20 || o == 22 || o == 24 || o == 26 || o == 27) {
         return true;
     }
     if (apparel_.headgear >= 1 && apparel_.headgear <= 7) return true;
@@ -2871,6 +2887,47 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
             const float garterDrop = maxf(std::fabs(std::fabs(p.x) - m_.legSeparation * 1.02f) - 0.010f,
                                           maxf(garterY - p.y, p.y - (m_.y.waistY + 0.006f * H)));
             take(trunkAndLegs(p) - layerOffset(minf(garterRing, garterDrop), harT, 0.008f), GEAR_HARNESS);
+        }
+    }
+
+    /* --- Dark Valkyrie Armoured Gothic Corset Plate, Spiked Pauldrons, Bracers & Heeled Greaves (27) --- */
+    if (o == 27) {
+        const float plateT = maxf(0.0075f, layer + 0.0022f);
+        /* Sculpted V-pointed steel waist-cincher & gothic corset breastplate crest! */
+        if (p.y > m_.y.hipY - 0.04f && p.y < m_.y.bustY + 0.07f * H) {
+            const float vDip = 0.042f * H * std::exp(-(p.x * p.x) / (0.045f * 0.045f));
+            const float band = maxf((m_.y.hipY + 0.022f * H - vDip) - p.y,
+                                    p.y - (m_.y.waistY + 0.056f * H + vDip * 0.45f));
+            take(torso(p) - layerOffset(band, plateT, 0.010f), GEAR_CUIRASS);
+        }
+        /* Bilateral swept spiked gothic wing-pauldrons, sculpted forearm bracers & knee-high plate greaves! */
+        for (int side = -1; side <= 1; side += 2) {
+            const Chain& c = chain(side);
+            const float sx = static_cast<float>(side);
+            const float r = m_.deltoidR * 1.18f + plateT * 0.5f;
+            const Vec3 pc(c.shoulder.x + sx * r * 0.22f, c.shoulder.y + r * 0.04f, c.shoulder.z);
+            float pad = sdEllipsoid(p - pc, Vec3(r * 1.08f, r * 0.88f, r * 0.96f));
+            pad = smax(pad, (c.shoulder.y - r * 0.52f) - p.y, 0.006f);
+            /* Swept gothic upper blade fin rising cleanly off the pauldron crest. */
+            const Vec3 finA(c.shoulder.x + sx * r * 0.35f, c.shoulder.y + r * 0.45f, c.shoulder.z);
+            const Vec3 finB(c.shoulder.x + sx * (r * 1.25f), c.shoulder.y + r * 1.12f, c.shoulder.z + 0.028f);
+            pad = smin(pad, sdTaperedCapsule(p, finA, finB, 0.015f, 0.0055f), 0.006f);
+            take(pad, GEAR_PAULDRON);
+            if (p.y < c.elbow.y + 0.02f && p.y > c.wrist.y - 0.03f && sx * p.x > 0.0f) {
+                const Vec3 axisF = (c.wrist - c.elbow).normalizedOr({0.0f, -1.0f, 0.0f});
+                const float f = (p - c.elbow).dot(axisF);
+                take(smax(armChain(p, c) - plateT * 0.92f,
+                          maxf(m_.forearmLen * 0.22f - f, f - m_.forearmLen * 0.94f), 0.004f), GEAR_ARM);
+            }
+            if (p.y < m_.y.kneeY + 0.09f && p.y > m_.y.ankleY - 0.01f && sx * p.x > -0.02f) {
+                take(smax(legChain(p, c) - plateT * 0.96f,
+                          maxf((m_.y.ankleY + 0.020f) - p.y, p.y - (m_.y.kneeY - 0.015f)), 0.004f), GEAR_GREAVE);
+                const float kr = m_.kneeR + plateT + 0.005f;
+                const Vec3 poleynC = c.knee + Vec3(0.0f, 0.014f, -m_.kneeR * 0.48f);
+                float poleyn = sdEllipsoid(p - poleynC, Vec3(kr * 0.92f, kr * 1.24f, kr * 0.82f));
+                poleyn = smin(poleyn, sdTaperedCapsule(p, poleynC, poleynC + Vec3(0.0f, kr * 1.15f, -0.010f), 0.016f, 0.006f), 0.005f);
+                take(poleyn, GEAR_POLEYN);
+            }
         }
     }
 
@@ -3707,7 +3764,7 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                 if (up < 0.024f) return PART_TRIM;
                 const int bo = apparel_.outfit;
                 const bool gothBoot = (bo == 11 || bo == 12 || bo == 14 || bo == 15 || bo == 16 ||
-                                       bo == 17 || bo == 18 || bo == 21 || bo == 26);
+                                       bo == 17 || bo == 18 || bo == 21 || bo == 26 || bo == 27);
                 if (gothBoot && p.y > c.ankle.y - 0.005f && p.y < shoeTopY() - 0.014f) {
                     /* 4 horizontal moto/gothic leather buckle straps with silver outer buckles! */
                     const float h = p.y - c.ankle.y;
@@ -4129,6 +4186,13 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
                     std::fabs(p.y - (m_.y.waistY + 0.006f * H)) < 0.006f) return PART_METAL;
             }
             return PART_PANEL; /* rich matte obsidian harness leather! */
+        }
+        if (o == 27) {
+            /* Dark Valkyrie blackened obsidian plate with crimson/silver embossed gothic trim ridges! */
+            if (piece == GEAR_PAULDRON && p.y > m_.y.shoulderY + m_.deltoidR * 0.40f) return PART_TRIM;
+            if (piece == GEAR_CUIRASS && std::fabs(p.x) < 0.022f && p.z < m_.chest.centreZ) return PART_TRIM;
+            if (piece == GEAR_POLEYN && p.y > m_.y.kneeY + m_.kneeR * 0.65f) return PART_TRIM;
+            return PART_STEEL;
         }
         return PART_BASE;
     }
