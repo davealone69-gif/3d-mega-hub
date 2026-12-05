@@ -97,6 +97,7 @@ import com.davemega.hub.export.PhotoBoothAspectPreset
 import com.davemega.hub.export.PhotoBoothBackdrop
 import com.davemega.hub.export.PhotoBoothComposer
 import com.davemega.hub.export.TurntableSweepPreset
+import com.davemega.hub.export.VampireAwakeningTimeline
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -105,6 +106,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -240,7 +242,16 @@ fun AvatarStudioScreen(
     var avatarPlaybackState by remember(avatarUri) { mutableStateOf(AnimationPlaybackState()) }
     var faceChannels by remember(avatarUri) { mutableStateOf<List<String>>(emptyList()) }
     var selectedExpressionPreset by remember(avatarUri) { mutableStateOf(ExpressionPresets.NEUTRAL) }
+    var awakeningPreviewJob by remember(avatarUri) { mutableStateOf<Job?>(null) }
+    var isAwakeningPreviewRunning by remember(avatarUri) { mutableStateOf(false) }
     var autoBlinkEnabled by remember(avatarUri) { mutableStateOf(true) }
+    DisposableEffect(avatarUri) {
+        onDispose {
+            awakeningPreviewJob?.cancel()
+            awakeningPreviewJob = null
+            isAwakeningPreviewRunning = false
+        }
+    }
     var studioVoiceLine by remember {
         mutableStateOf("Hello there! Think how smooth fifty-two GPU face channels look up close.")
     }
@@ -1617,13 +1628,48 @@ fun AvatarStudioScreen(
                             fontWeight = FontWeight.Bold
                         )
                         val isRage = selectedExpressionPreset.name == ExpressionPresets.VAMPIRE_RAGE.name
-                        CreatorChip(
-                            label = if (isRage) "Rage: ON" else "Calm -> Rage",
-                            selected = isRage
-                        ) {
-                            val next = if (isRage) ExpressionPresets.NEUTRAL else ExpressionPresets.VAMPIRE_RAGE
-                            selectedExpressionPreset = next
-                            avatarView?.setExpressionPreset(next)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CreatorChip(
+                                label = if (isAwakeningPreviewRunning) "Stop Awaken" else "Awaken",
+                                selected = isAwakeningPreviewRunning
+                            ) {
+                                if (isAwakeningPreviewRunning) {
+                                    awakeningPreviewJob?.cancel()
+                                    awakeningPreviewJob = null
+                                    isAwakeningPreviewRunning = false
+                                    avatarView?.setExpressionPreset(selectedExpressionPreset)
+                                } else {
+                                    awakeningPreviewJob?.cancel()
+                                    val view = avatarView ?: return@CreatorChip
+                                    view.focusCamera(true)
+                                    isAwakeningPreviewRunning = true
+                                    awakeningPreviewJob = scope.launch {
+                                        try {
+                                            val steps = 135 // 4.5s @ ~30 Hz
+                                            for (step in 0..steps) {
+                                                val progress = step.toFloat() / steps.toFloat()
+                                                view.setCustomFaceWeights(VampireAwakeningTimeline.weightsAt(progress))
+                                                delay(33L)
+                                            }
+                                        } finally {
+                                            isAwakeningPreviewRunning = false
+                                            awakeningPreviewJob = null
+                                            view.setExpressionPreset(selectedExpressionPreset)
+                                        }
+                                    }
+                                }
+                            }
+                            CreatorChip(
+                                label = if (isRage) "Rage: ON" else "Calm -> Rage",
+                                selected = isRage
+                            ) {
+                                awakeningPreviewJob?.cancel()
+                                awakeningPreviewJob = null
+                                isAwakeningPreviewRunning = false
+                                val next = if (isRage) ExpressionPresets.NEUTRAL else ExpressionPresets.VAMPIRE_RAGE
+                                selectedExpressionPreset = next
+                                avatarView?.setExpressionPreset(next)
+                            }
                         }
                     }
                     Row(
@@ -1632,6 +1678,9 @@ fun AvatarStudioScreen(
                     ) {
                         ExpressionPresets.ALL.forEach { preset: ExpressionPreset ->
                             CreatorChip(preset.label, selectedExpressionPreset.name == preset.name) {
+                                awakeningPreviewJob?.cancel()
+                                awakeningPreviewJob = null
+                                isAwakeningPreviewRunning = false
                                 selectedExpressionPreset = preset
                                 avatarView?.setExpressionPreset(preset)
                             }

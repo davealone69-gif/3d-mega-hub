@@ -122,6 +122,7 @@ class AvatarForgeSurfaceView(
         val totalYawDegrees: Float,
         val fps: Int,
         val transparentCutout: Boolean,
+        val onBeforeFrame: ((frameIndex: Int, frameCount: Int) -> Unit)? = null,
         val onFrame: (frameIndex: Int, argbPixels: IntArray) -> Boolean,
         val onComplete: (Result<Int>) -> Unit,
     )
@@ -454,6 +455,7 @@ class AvatarForgeSurfaceView(
         totalYawDegrees: Float = 360f,
         fps: Int = 24,
         transparentCutout: Boolean = false,
+        onBeforeFrame: ((frameIndex: Int, frameCount: Int) -> Unit)? = null,
         onFrame: (frameIndex: Int, argbPixels: IntArray) -> Boolean,
         onComplete: (Result<Int>) -> Unit,
     ) {
@@ -476,6 +478,7 @@ class AvatarForgeSurfaceView(
                     totalYawDegrees = if (totalYawDegrees.isFinite()) totalYawDegrees else 360f,
                     fps = safeFps,
                     transparentCutout = transparentCutout,
+                    onBeforeFrame = onBeforeFrame,
                     onFrame = onFrame,
                     onComplete = onComplete,
                 )
@@ -1180,6 +1183,8 @@ class AvatarForgeSurfaceView(
                         for (req in turntableCapturesNow) {
                             val stepDt = 1f / req.fps.toFloat()
                             val stepYaw = if (req.frameCount > 0) req.totalYawDegrees / req.frameCount.toFloat() else 0f
+                            val savedPreset = synchronized(animationLock) { activeExpressionPreset }
+                            val savedCustom = synchronized(animationLock) { customFaceWeights }
                             var orbitedYaw = 0f
                             var captured = 0
                             var failReason: Throwable? = null
@@ -1188,6 +1193,7 @@ class AvatarForgeSurfaceView(
                                     failReason = IllegalStateException("3D surface closed during turntable capture.")
                                     break
                                 }
+                                req.onBeforeFrame?.invoke(fi, req.frameCount)
                                 if (channelsNow.isNotEmpty() && faceAnimator.hasActiveOverride()) {
                                     val w = faceAnimator.tick(stepDt)
                                     if (w != null) nativeSetFaceWeights(nativeHandle, w)
@@ -1208,6 +1214,13 @@ class AvatarForgeSurfaceView(
                                 if (stepYaw != 0f) {
                                     nativeOrbitCamera(nativeHandle, stepYaw, 0f, 1f)
                                     orbitedYaw += stepYaw
+                                }
+                            }
+                            if (req.onBeforeFrame != null) {
+                                if (savedCustom != null) {
+                                    setCustomFaceWeights(savedCustom)
+                                } else {
+                                    setExpressionPreset(savedPreset)
                                 }
                             }
                             if (orbitedYaw != 0f) {

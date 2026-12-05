@@ -10,6 +10,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
+import com.davemega.hub.avatarforge.animation.ExpressionPresets
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -92,6 +93,20 @@ enum class PhotoBoothBackdrop(
         previewTopArgb = 0xFF180B2E.toInt(),
         previewBottomArgb = 0xFF071B2E.toInt(),
     ),
+    BLOOD_MOON(
+        label = "Blood Moon Gothic",
+        usesCutoutPass = true,
+        preservesAlpha = false,
+        previewTopArgb = 0xFF5A0A14.toInt(),
+        previewBottomArgb = 0xFF0A040A.toInt(),
+    ),
+    CRIMSON_VELVET(
+        label = "Crimson Velvet",
+        usesCutoutPass = true,
+        preservesAlpha = false,
+        previewTopArgb = 0xFF3A0712.toInt(),
+        previewBottomArgb = 0xFF080205.toInt(),
+    ),
     CHROMA_GREEN(
         label = "Chroma Green",
         usesCutoutPass = true,
@@ -109,6 +124,49 @@ enum class TurntableSweepPreset(
     ORBIT_360("360° Orbit", 360f, 4.0f),
     ORBIT_720("720° Showcase", 720f, 6.0f),
     POSE_CLIP("Front Motion / Speech", 0f, 3.5f),
+    VAMPIRE_AWAKENING("Vampire Awakening", 36f, 4.5f),
+}
+
+/**
+ * Deterministic calm-to-feral facial transformation timeline for the 4.5-second Vampire Awakening
+ * showcase reel (MP4 / Animated GIF) and live Studio transformation preview.
+ *
+ * - `0.00..0.28`: Calm poised `Dark Smirk` (`rage = 0.0`, natural eyes)
+ * - `0.28..0.44`: Smooth cubic ignition into `Vampire Rage` (`0.0 -> 1.0`: HDR crimson eyes ignite,
+ *                 sclera darkens, pale pallor + blood tears emerge, all 4 fangs bare)
+ * - `0.44..0.84`: Peak feral `Vampire Rage` held (`rage = 1.0`)
+ * - `0.84..1.00`: Smooth cool-down back to `Dark Smirk` for seamless GIF looping
+ */
+object VampireAwakeningTimeline {
+    fun rageFactorAt(progress01: Float): Float {
+        val p = progress01.coerceIn(0f, 1f)
+        return when {
+            p <= 0.28f -> 0f
+            p < 0.44f -> smoothstep((p - 0.28f) / 0.16f)
+            p <= 0.84f -> 1f
+            else -> 1f - smoothstep((p - 0.84f) / 0.16f)
+        }
+    }
+
+    fun weightsAt(progress01: Float): Map<String, Float> {
+        val rage = rageFactorAt(progress01)
+        val calmWeight = (1f - rage) * 0.65f
+        val out = LinkedHashMap<String, Float>()
+        for ((k, v) in ExpressionPresets.SMIRK.weights) {
+            val w = (v * calmWeight).coerceIn(0f, 1f)
+            if (w > 0.001f) out[k] = w
+        }
+        for ((k, v) in ExpressionPresets.VAMPIRE_RAGE.weights) {
+            val blended = ((out[k] ?: 0f) + v * rage).coerceIn(0f, 1f)
+            if (blended > 0.001f) out[k] = blended
+        }
+        return out
+    }
+
+    private fun smoothstep(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
 }
 
 data class ExportArtifact(
@@ -200,6 +258,26 @@ object PhotoBoothComposer {
                             val b = (34f + 225f * gridMask).toInt().coerceIn(0, 255)
                             packOpaque(r, g, b)
                         }
+                    }
+                    PhotoBoothBackdrop.BLOOD_MOON -> {
+                        val aspectScale = width.toFloat() / max(1, height).toFloat()
+                        val mdx = (u - 0.5f) * aspectScale
+                        val mdy = v - 0.28f
+                        val moonDist = hypot(mdx, mdy)
+                        val moonDisk = (1f - ((moonDist - 0.16f) / 0.025f)).coerceIn(0f, 1f)
+                        val halo = (1f - (moonDist / 0.68f)).coerceIn(0f, 1f)
+                        val mist = ((v - 0.56f) / 0.44f).coerceIn(0f, 1f)
+                        val r = (9f + 18f * (1f - v) + 92f * halo * halo + 128f * moonDisk + 24f * mist * (1f - abs(dx) * 0.5f)).toInt()
+                        val g = (4f + 5f * (1f - v) + 12f * halo * halo + 22f * moonDisk + 6f * mist).toInt()
+                        val b = (11f + 12f * (1f - v) + 18f * halo * halo + 18f * moonDisk + 14f * mist).toInt()
+                        packOpaque(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+                    }
+                    PhotoBoothBackdrop.CRIMSON_VELVET -> {
+                        val spot = (1f - (rad / 1.18f)).coerceIn(0f, 1f)
+                        val r = (8f + 14f * (1f - v) + 64f * spot * spot).toInt()
+                        val g = (2f + 4f * (1f - v) + 10f * spot * spot).toInt()
+                        val b = (5f + 8f * (1f - v) + 18f * spot * spot).toInt()
+                        packOpaque(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
                     }
                     else -> packOpaque(14, 18, 26)
                 }

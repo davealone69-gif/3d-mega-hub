@@ -141,6 +141,12 @@ object AvatarGlesMp4Exporter {
                         totalYawDegrees = sweep.yawDegrees,
                         fps = safeFps,
                         transparentCutout = effectiveBackdrop.usesCutoutPass,
+                        onBeforeFrame = if (sweep == TurntableSweepPreset.VAMPIRE_AWAKENING) {
+                            { frameIdx, count ->
+                                val progress = frameIdx.toFloat() / max(1, count - 1).toFloat()
+                                surfaceView.setCustomFaceWeights(VampireAwakeningTimeline.weightsAt(progress))
+                            }
+                        } else null,
                         onFrame = { frameIdx, rawArgb ->
                             try {
                                 val framePixels = if (bgPixels != null && compositeScratch != null) {

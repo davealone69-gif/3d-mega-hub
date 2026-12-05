@@ -596,6 +596,65 @@ object AvatarPoseLibrary {
             ),
             builtIn = true,
         ),
+        AvatarPose(
+            id = "builtin_vampire_prowl",
+            name = "Vampire Prowl",
+            category = "Gothic",
+            hipsOffset = Vec3Meters(x = 0f, y = -0.11f, z = -0.02f),
+            jointEulers = mapOf(
+                "hips" to EulerAnglesDeg(pitchX = 14f, yawY = -12f, rollZ = 0f),
+                "spine_02" to EulerAnglesDeg(pitchX = 12f, yawY = 6f, rollZ = 0f),
+                "chest" to EulerAnglesDeg(pitchX = 10f, yawY = 6f, rollZ = -2f),
+                "neck_01" to EulerAnglesDeg(pitchX = -14f, yawY = 4f, rollZ = 0f),
+                "head" to EulerAnglesDeg(pitchX = -16f, yawY = 4f, rollZ = 5f),
+                "hand_L" to EulerAnglesDeg(pitchX = -26f, yawY = -14f, rollZ = 12f),
+                "hand_R" to EulerAnglesDeg(pitchX = -26f, yawY = 14f, rollZ = -12f),
+            ),
+            ikTargets = mapOf(
+                LimbIkChain.LEFT_ARM to LimbIkTarget(1f, Vec3Meters(x = -0.10f, y = 0.38f, z = -0.32f), swivelDeg = -32f),
+                LimbIkChain.RIGHT_ARM to LimbIkTarget(1f, Vec3Meters(x = 0.14f, y = 0.44f, z = -0.28f), swivelDeg = 32f),
+                LimbIkChain.LEFT_LEG to LimbIkTarget(1f, Vec3Meters(x = 0.05f, y = 0.0f, z = -0.15f), swivelDeg = 8f),
+                LimbIkChain.RIGHT_LEG to LimbIkTarget(1f, Vec3Meters(x = -0.06f, y = 0.0f, z = 0.15f), swivelDeg = -8f),
+            ),
+            builtIn = true,
+        ),
+        AvatarPose(
+            id = "builtin_gothic_throne",
+            name = "Gothic Throne",
+            category = "Gothic",
+            hipsOffset = Vec3Meters(x = 0.03f, y = -0.01f, z = 0f),
+            jointEulers = mapOf(
+                "hips" to EulerAnglesDeg(pitchX = -2f, yawY = 14f, rollZ = -5f),
+                "spine_02" to EulerAnglesDeg(pitchX = -6f, yawY = -8f, rollZ = 4f),
+                "chest" to EulerAnglesDeg(pitchX = -8f, yawY = -8f, rollZ = 3f),
+                "head" to EulerAnglesDeg(pitchX = -9f, yawY = 12f, rollZ = -6f),
+                "hand_R" to EulerAnglesDeg(pitchX = -22f, yawY = -10f, rollZ = 14f),
+            ),
+            ikTargets = mapOf(
+                LimbIkChain.LEFT_ARM to LimbIkTarget(1f, Vec3Meters(x = -0.22f, y = 0.09f, z = 0.01f), swivelDeg = -34f),
+                LimbIkChain.RIGHT_ARM to LimbIkTarget(1f, Vec3Meters(x = 0.34f, y = 0.43f, z = -0.16f), swivelDeg = 18f),
+            ),
+            builtIn = true,
+        ),
+        AvatarPose(
+            id = "builtin_dark_valkyrie",
+            name = "Dark Valkyrie",
+            category = "Gothic",
+            hipsOffset = Vec3Meters(x = 0f, y = -0.04f, z = 0f),
+            jointEulers = mapOf(
+                "hips" to EulerAnglesDeg(pitchX = 4f, yawY = -18f, rollZ = 0f),
+                "spine_02" to EulerAnglesDeg(pitchX = -6f, yawY = 10f, rollZ = 0f),
+                "chest" to EulerAnglesDeg(pitchX = -8f, yawY = 14f, rollZ = -2f),
+                "head" to EulerAnglesDeg(pitchX = -4f, yawY = -14f, rollZ = 4f),
+                "thigh_L" to EulerAnglesDeg(pitchX = -4f, yawY = 8f, rollZ = 8f),
+                "thigh_R" to EulerAnglesDeg(pitchX = 4f, yawY = -8f, rollZ = -8f),
+            ),
+            ikTargets = mapOf(
+                LimbIkChain.RIGHT_ARM to LimbIkTarget(1f, Vec3Meters(x = 0.16f, y = 0.62f, z = -0.18f), swivelDeg = 28f),
+                LimbIkChain.LEFT_ARM to LimbIkTarget(1f, Vec3Meters(x = -0.18f, y = 0.24f, z = -0.22f), swivelDeg = -28f),
+            ),
+            builtIn = true,
+        ),
     )
 
     fun loadSavedPoses(directory: File): List<AvatarPose> {

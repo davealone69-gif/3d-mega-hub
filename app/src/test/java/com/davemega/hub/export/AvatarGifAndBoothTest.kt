@@ -33,6 +33,17 @@ class AvatarGifAndBoothTest {
         assertTrue(synthBg.all { (it ushr 24) == 255 })
         assertTrue(synthBg.toSet().size > 12)
 
+        val bloodMoonBg = PhotoBoothComposer.generateBackdropPixels(w, h, PhotoBoothBackdrop.BLOOD_MOON)
+        assertTrue(bloodMoonBg.all { (it ushr 24) == 255 })
+        // Center moon pixel near (w/2, 0.28*h) should be clearly red-dominant over dark corner
+        val moonPx = bloodMoonBg[(h * 7 / 25) * w + (w / 2)]
+        val cornerPx = bloodMoonBg[0]
+        assertTrue(((moonPx ushr 16) and 0xFF) > ((cornerPx ushr 16) and 0xFF) + 80)
+
+        val crimsonVelvetBg = PhotoBoothComposer.generateBackdropPixels(w, h, PhotoBoothBackdrop.CRIMSON_VELVET)
+        assertTrue(crimsonVelvetBg.all { (it ushr 24) == 255 })
+        assertTrue(crimsonVelvetBg.toSet().size > 8)
+
         // Foreground: pixel 0 transparent, pixel 1 opaque red, pixel 2 50% white over chroma green
         val fg = IntArray(w * h)
         fg[0] = 0x00000000
@@ -217,5 +228,26 @@ class AvatarGifAndBoothTest {
             prevCode = code
         }
         return out.toByteArray()
+    }
+
+    @Test
+    fun vampireAwakeningTimelineLoopsSeamlesslyBetweenCalmSmirkAndPeakRage() {
+        assertEquals(0f, VampireAwakeningTimeline.rageFactorAt(0f), 1e-4f)
+        assertEquals(0f, VampireAwakeningTimeline.rageFactorAt(0.20f), 1e-4f)
+        assertTrue(VampireAwakeningTimeline.rageFactorAt(0.36f) in 0.40f..0.60f)
+        assertEquals(1f, VampireAwakeningTimeline.rageFactorAt(0.60f), 1e-4f)
+        assertEquals(0f, VampireAwakeningTimeline.rageFactorAt(1f), 1e-4f)
+
+        val startWeights = VampireAwakeningTimeline.weightsAt(0f)
+        val endWeights = VampireAwakeningTimeline.weightsAt(1f)
+        assertEquals(startWeights, endWeights)
+        assertTrue((startWeights["browDownLeft"] ?: 0f) < 0.01f)
+        assertTrue((startWeights["mouthSmileRight"] ?: 0f) > 0.40f)
+
+        val peakWeights = VampireAwakeningTimeline.weightsAt(0.60f)
+        assertTrue((peakWeights["browDownLeft"] ?: 0f) > 0.95f)
+        assertTrue((peakWeights["noseSneerLeft"] ?: 0f) > 0.95f)
+        assertTrue((peakWeights["eyeSquintLeft"] ?: 0f) > 0.65f)
+        assertTrue((peakWeights["jawOpen"] ?: 0f) > 0.80f)
     }
 }

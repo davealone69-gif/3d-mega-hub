@@ -13,8 +13,12 @@ class AvatarPoseLibraryTest {
     @Test
     fun builtInPosesSerializeAndRoundTripThroughJson() {
         val poses = AvatarPoseLibrary.builtInPoses
-        assertTrue("Expected at least 10 studio poses", poses.size >= 10)
+        assertTrue("Expected at least 13 studio poses including Gothic poses", poses.size >= 13)
         assertEquals(poses.size, poses.map { it.id }.toSet().size)
+        val ids = poses.map { it.id }.toSet()
+        assertTrue(ids.contains("builtin_vampire_prowl"))
+        assertTrue(ids.contains("builtin_gothic_throne"))
+        assertTrue(ids.contains("builtin_dark_valkyrie"))
 
         for (pose in poses) {
             val json = pose.toJson()
