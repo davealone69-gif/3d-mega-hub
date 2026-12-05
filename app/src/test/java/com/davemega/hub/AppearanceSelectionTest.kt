@@ -275,10 +275,10 @@ class AppearanceSelectionTest {
         )
         assertTrue(succubus.hasCosmeticFx())
         val prompt = succubus.toSpec().prompt
-        assertTrue(prompt.contains(":hg1"), "Expected Devil Horns tag :hg1 in $prompt")
-        assertTrue(prompt.contains(":er2"), "Expected Long Succubus Ears tag :er2 in $prompt")
-        assertTrue(prompt.contains(":mt3"), "Expected Open + Fangs & Tongue tag :mt3 in $prompt")
-        assertTrue(prompt.contains(":tl3"), "Expected Demon Bat Wings tag :tl3 in $prompt")
+        assertTrue("Expected Devil Horns tag :hg1 in $prompt", prompt.contains(":hg1"))
+        assertTrue("Expected Long Succubus Ears tag :er2 in $prompt", prompt.contains(":er2"))
+        assertTrue("Expected Open + Fangs & Tongue tag :mt3 in $prompt", prompt.contains(":mt3"))
+        assertTrue("Expected Demon Bat Wings tag :tl3 in $prompt", prompt.contains(":tl3"))
 
         val restored = AppearanceSelection.fromJsonString(succubus.toJsonString())
         assertEquals(succubus, restored)
