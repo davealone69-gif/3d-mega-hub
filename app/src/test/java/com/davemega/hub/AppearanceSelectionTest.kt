@@ -308,4 +308,32 @@ class AppearanceSelectionTest {
         assertEquals(1, elfPreset.earStyle)
         assertEquals(0, elfPreset.headgear)
     }
+
+    @Test
+    fun royalRamHornsAndFeatheredWingsRoundTripAndShipPresets() {
+        val arch = StudioPresets.builtIn.first { it.id == "arch_succubus" }.selection
+        assertEquals(9, arch.headgear)
+        assertEquals(5, arch.tailStyle)
+        assertEquals(2, arch.earStyle)
+        assertEquals(3, arch.mouthMode)
+        assertEquals(Outfit.DARK_VALKYRIE, arch.outfit)
+        val archPrompt = arch.toSpec().prompt
+        assertTrue("Expected :hg9 in Arch_Succubus prompt: $archPrompt", archPrompt.contains(":hg9"))
+        assertTrue("Expected :tl5 in Arch_Succubus prompt: $archPrompt", archPrompt.contains(":tl5"))
+
+        val restored = AppearanceSelection.fromJson(arch.toJson())
+        assertEquals(9, restored.headgear)
+        assertEquals(5, restored.tailStyle)
+
+        val seraph = StudioPresets.builtIn.first { it.id == "seraph_valkyrie" }.selection
+        assertEquals(5, seraph.tailStyle)
+        assertEquals(6, seraph.headgear)
+        assertEquals(Outfit.SILK_GODDESS, seraph.outfit)
+        assertTrue(
+            "Expected :tl5 in Seraph_Valkyrie prompt",
+            seraph.toSpec().prompt.contains(":tl5")
+        )
+        assertEquals("Royal Ram Horns", CreatorLabels.headgearOptions[9])
+        assertEquals("Feathered Wings", CreatorLabels.tailOptions[5])
+    }
 }

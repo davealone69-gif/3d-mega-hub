@@ -191,8 +191,8 @@ struct CosmeticFx {
     int facialHair = 0;  /* 0=none, 1=light stubble, 2=heavy stubble, 3=goatee, 4=beard    */
     int brows = 0;       /* 0=natural, 1=sharp, 2=cyber slit, 3=bold                       */
     int hosiery = 0;     /* 0=auto, 1=fine net, 2=wide rebel net, 3=garter net, 4=bodystocking, 5=sheer lace, 6=striped */
-    int headgear = 0;    /* 0=none, 1=horns, 2=roman, 3=knight, 4=bunny, 5=nurse, 6=crown, 7=visor, 8=elf ears */
-    int tailWings = 0;   /* 0=none, 1=devil tail, 2=bunny tail, 3=demon wings, 4=wings+tail */
+    int headgear = 0;    /* 0=none, 1=horns, 2=roman, 3=knight, 4=bunny, 5=nurse, 6=crown, 7=visor, 8=elf ears, 9=royal ram horns */
+    int tailWings = 0;   /* 0=none, 1=devil tail, 2=bunny tail, 3=demon wings, 4=wings+tail, 5=feathered angel/valkyrie wings */
     int hairDipMode = 0; /* 0=none, 1=tip dip-dye, 2=Harley split blue-left / dip-right    */
     bool hasHosieryTint = false;
     Vec3 hosieryTint{0.011f, 0.010f, 0.015f};
@@ -264,8 +264,8 @@ inline CosmeticFx parseCosmeticFx(const char* prompt) {
             else if (k0 == 'f' && k1 == 'h') fx.facialHair = mini(4, val);
             else if (k0 == 'b' && k1 == 'w') fx.brows = mini(3, val);
             else if (k0 == 'h' && k1 == 's') fx.hosiery = mini(6, val);
-            else if (k0 == 'h' && k1 == 'g') fx.headgear = mini(8, val);
-            else if (k0 == 't' && k1 == 'l') fx.tailWings = mini(4, val);
+            else if (k0 == 'h' && k1 == 'g') fx.headgear = mini(9, val);
+            else if (k0 == 't' && k1 == 'l') fx.tailWings = mini(5, val);
             else if (k0 == 'h' && k1 == 'm') fx.hairDipMode = mini(2, val);
         } else {
             break;
@@ -1934,20 +1934,34 @@ void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
     const bool aboveShoulders = ctx.m && (s.position.y > ctx.m->y.chinY + 0.015f);
     const bool behindPelvis = ctx.m && (s.position.z > ctx.m->hip.centreZ + ctx.m->hip.rz * 0.55f);
 
-    /* --- 1. Standalone 3D Headgear / Horns / Ears / Tails / Demon Wings --- */
-    if (part == PART_SHIRT && (ctx.fx.headgear == 1 || ctx.fx.tailWings == 1 || ctx.fx.tailWings == 4)) {
-        /* Curved Demon / Succubus Horns (above crown) & Spade-Tipped Devil Tail (behind pelvis):
-           ridged dark obsidian keratin warming to smouldering blood-crimson toward the tip! */
-        const float ring = 0.5f + 0.5f * std::sin((s.position.y + s.position.z) * 280.0f);
+    /* --- 1. Standalone 3D Headgear / Horns / Ears / Tails / Demon & Feathered Wings --- */
+    if (ctx.fx.headgear == 9 && aboveShoulders && part == PART_METAL) {
+        /* Burnished dark-gold ornamental spiral bands wrapping Royal Ram Horns! */
+        const float sheen = fbm(ctx.noise, s.position * 140.0f, 2);
+        out->albedo = Vec3(0.76f, 0.56f, 0.22f) * (0.90f + 0.18f * sheen);
+        out->roughness = 0.18f;
+        out->metallic = 0.90f;
+        out->occlusion = saturate(0.58f + 0.42f * s.curvature);
+        return;
+    }
+    if (part == PART_SHIRT && (ctx.fx.headgear == 1 || ctx.fx.headgear == 9 || ctx.fx.tailWings == 1 || ctx.fx.tailWings == 4)) {
+        /* Curved Demon / Royal Ram Horns (above crown/temples) & Spade-Tipped Devil Tail:
+           ridged dark obsidian keratin warming to smouldering crimson/amber toward the tip! */
+        const float ring = 0.5f + 0.5f * std::sin((s.position.y + s.position.z) * 260.0f);
         const float tipGrad = aboveShoulders
-            ? smoothstepf(ctx.m->y.crownY - 0.02f, ctx.m->y.crownY + 0.12f, s.position.y)
+            ? ((ctx.fx.headgear == 9)
+                ? smoothstepf(ctx.m->head.rx * 1.15f, ctx.m->head.rx * 1.85f, std::fabs(s.position.x))
+                : smoothstepf(ctx.m->y.crownY - 0.02f, ctx.m->y.crownY + 0.12f, s.position.y))
             : smoothstepf(0.06f, 0.30f, s.position.z - ctx.m->hip.centreZ);
-        out->albedo = Vec3(0.020f, 0.014f, 0.018f).lerp(Vec3(0.44f, 0.020f, 0.028f), tipGrad * 0.85f) *
+        const Vec3 tipTint = (ctx.fx.headgear == 9)
+            ? Vec3(0.32f, 0.08f, 0.18f).lerp(ctx.fx.accent * 0.55f, 0.45f)
+            : Vec3(0.44f, 0.020f, 0.028f);
+        out->albedo = Vec3(0.020f, 0.014f, 0.018f).lerp(tipTint, tipGrad * 0.85f) *
                       (0.84f + 0.28f * ring);
         out->roughness = lerpf(0.32f, 0.18f, tipGrad);
-        out->metallic = 0.06f;
+        out->metallic = 0.08f;
         out->occlusion = saturate(0.55f + 0.45f * s.curvature);
-        out->reliefGradient = Vec3(0.0f, std::cos((s.position.y + s.position.z) * 280.0f) * 0.35f, 0.0f);
+        out->reliefGradient = Vec3(0.0f, std::cos((s.position.y + s.position.z) * 260.0f) * 0.35f, 0.0f);
         return;
     }
     if (ctx.fx.tailWings == 2 && behindPelvis && part == PART_LACE) {
@@ -1982,6 +1996,44 @@ void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
             out->reliefGradient = Vec3(microFold * 0.70f, (vein - 0.5f) * 0.65f, 0.0f);
         }
         out->occlusion = saturate(0.52f + 0.48f * s.curvature);
+        return;
+    }
+    if (ctx.fx.tailWings == 5 &&
+        (part == PART_TRIM || part == PART_LACE) &&
+        s.position.z > ctx.m->chest.centreZ + 0.04f &&
+        s.position.y > ctx.m->y.hipY - 0.14f && std::fabs(s.position.x) > 0.03f) {
+        /* Sculpted Feathered Angel / Valkyrie Wings: iridescent raven-obsidian plumage on
+           dark-fantasy outfits, or luminous pearlescent ivory-gold angel plumage otherwise! */
+        const bool darkPlumage = (ctx.outfit == AF_OUTFIT_DARK_VALKYRIE ||
+                                  ctx.outfit == AF_OUTFIT_HELLKNIGHT ||
+                                  ctx.outfit == AF_OUTFIT_DEVIL_SUCCUBUS ||
+                                  ctx.outfit == AF_OUTFIT_GOTHIC_DOLL ||
+                                  ctx.outfit == AF_OUTFIT_FISHNET_GOTH ||
+                                  ctx.outfit == AF_OUTFIT_BIKER_GOTH ||
+                                  ctx.outfit == AF_OUTFIT_BODY_HARNESS ||
+                                  ctx.outfit == AF_OUTFIT_CORSET);
+        const float barb = 0.5f + 0.5f * std::sin((std::fabs(s.position.x) * 320.0f) - (s.position.y * 210.0f));
+        const float plumeVar = fbm(ctx.noise, s.position * 48.0f, 3);
+        const float spanFrac = saturate((std::fabs(s.position.x) - 0.05f) / 0.38f);
+        if (darkPlumage) {
+            const Vec3 baseRaven = Vec3(0.018f, 0.016f, 0.026f);
+            const Vec3 sheenTint = Vec3(0.11f, 0.045f, 0.16f).lerp(ctx.fx.accent * 0.32f, 0.45f);
+            out->albedo = baseRaven.lerp(sheenTint, saturate((part == PART_TRIM ? 0.55f : 0.28f) * barb + 0.25f * spanFrac));
+            out->roughness = (part == PART_TRIM) ? 0.28f : 0.44f;
+            out->metallic = (part == PART_TRIM) ? 0.22f : 0.08f;
+        } else {
+            const Vec3 ivory = Vec3(0.92f, 0.90f, 0.87f);
+            const Vec3 warmGold = Vec3(0.88f, 0.74f, 0.48f);
+            out->albedo = ivory.lerp(warmGold, (part == PART_TRIM ? 0.36f : 0.12f) * (0.6f + 0.4f * plumeVar)) *
+                          (0.90f + 0.14f * barb);
+            out->roughness = (part == PART_TRIM) ? 0.34f : 0.52f;
+            out->metallic = (part == PART_TRIM) ? 0.12f : 0.0f;
+            out->thickness = 0.012f;
+            out->scatterRadius = 0.014f;
+        }
+        out->occlusion = saturate(0.56f + 0.44f * s.curvature);
+        out->reliefGradient = Vec3(std::cos((std::fabs(s.position.x) * 320.0f) - (s.position.y * 210.0f)) * 0.55f,
+                                   (plumeVar - 0.5f) * 0.40f, 0.0f);
         return;
     }
     if (aboveShoulders && ctx.fx.headgear >= 2) {

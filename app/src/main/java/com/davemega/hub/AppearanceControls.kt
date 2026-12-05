@@ -285,13 +285,13 @@ data class AppearanceSelection(
     /** Standalone Mix-and-Match Hosiery / Fishnets layer (0=Off, 1=Fine Diamond, 2=Wide Rebel, 3=Thigh-High Garter, 4=Full Bodystocking, 5=Sheer Lace-Top, 6=Striped Goth). */
     val hosieryStyle: Int = 0,
     val customHosieryHex: String? = null,
-    /** 3D Sculpted Headgear (0=None, 1=Devil Horns, 2=Roman Galea, 3=Knight Visor, 4=Bunny Ears, 5=Nurse Cap, 6=Rose Crown, 7=Cyber Visor, 8=Legacy Elf Ears). */
+    /** 3D Sculpted Headgear (0=None, 1=Devil Horns, 2=Roman Galea, 3=Knight Visor, 4=Bunny Ears, 5=Nurse Cap, 6=Rose Crown, 7=Cyber Visor, 8=Legacy Elf Ears, 9=Royal Ram Horns). */
     val headgear: Int = 0,
     /** Independent Ear Morphology that stacks with Devil Horns/headgear (0=Human, 1=Pointed Elf, 2=Long Succubus). */
     val earStyle: Int = 0,
     /** Oral aperture, sculpted upper canine fangs & tongue (0=Closed, 1=Parted + Little Fangs, 2=Open + Teeth & Tongue, 3=Open + Fangs & Tongue). */
     val mouthMode: Int = 0,
-    /** 3D Sculpted Tails & Wings (0=None, 1=Devil Spade Tail, 2=Bunny Tail, 3=Demon Bat Wings, 4=Wings + Devil Tail). */
+    /** 3D Sculpted Tails & Wings (0=None, 1=Devil Spade Tail, 2=Bunny Tail, 3=Demon Bat Wings, 4=Wings + Devil Tail, 5=Feathered Angel/Valkyrie Wings). */
     val tailStyle: Int = 0,
     /** Hair Dip-Dye / Split-Dye mode (0=Solid, 1=Ombre Tips, 2=Two-Tone Split) + secondary dye hex. */
     val hairDipMode: Int = 0,
@@ -317,10 +317,10 @@ data class AppearanceSelection(
             val hcPart = customHosieryHex?.let { ":hc${StudioHexColour.cleanHex(it, "121016")}" } ?: ""
             ":hs${hosieryStyle.coerceIn(0, 6)}$hcPart"
         } else ""
-        val hgPart = if (headgear > 0) ":hg${headgear.coerceIn(0, 8)}" else ""
+        val hgPart = if (headgear > 0) ":hg${headgear.coerceIn(0, 9)}" else ""
         val erPart = if (earStyle > 0) ":er${earStyle.coerceIn(0, 2)}" else ""
         val mtPart = if (mouthMode > 0) ":mt${mouthMode.coerceIn(0, 3)}" else ""
-        val tlPart = if (tailStyle > 0) ":tl${tailStyle.coerceIn(0, 4)}" else ""
+        val tlPart = if (tailStyle > 0) ":tl${tailStyle.coerceIn(0, 5)}" else ""
         val hmPart = if (hairDipMode > 0) {
             val cleanDip = StudioHexColour.cleanHex(customHairDipHex ?: accentHex, "DC2626")
             ":hm${hairDipMode.coerceIn(0, 2)}:hd$cleanDip"
@@ -487,10 +487,10 @@ data class AppearanceSelection(
                 eyebrowStyle = obj.optInt("eyebrowStyle", 0).coerceIn(0, 3),
                 hosieryStyle = obj.optInt("hosieryStyle", 0).coerceIn(0, 6),
                 customHosieryHex = obj.optString("customHosieryHex", "").takeIf { it.length == 6 },
-                headgear = obj.optInt("headgear", 0).coerceIn(0, 8),
+                headgear = obj.optInt("headgear", 0).coerceIn(0, 9),
                 earStyle = obj.optInt("earStyle", 0).coerceIn(0, 2),
                 mouthMode = obj.optInt("mouthMode", 0).coerceIn(0, 3),
-                tailStyle = obj.optInt("tailStyle", 0).coerceIn(0, 4),
+                tailStyle = obj.optInt("tailStyle", 0).coerceIn(0, 5),
                 hairDipMode = obj.optInt("hairDipMode", 0).coerceIn(0, 2),
                 customHairDipHex = obj.optString("customHairDipHex", "").takeIf { it.length == 6 },
                 accentHex = StudioHexColour.cleanHex(obj.optString("accentHex", "9D4EDD")),
@@ -606,6 +606,65 @@ object StudioPresets {
                 hosieryStyle = 3,
                 makeup = 5,
                 accentHex = "DC2626"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "arch_succubus",
+            title = "Arch_Succubus",
+            subtitle = "Ram Horns · Raven Wings",
+            badgeHex = "A855F7",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.BIG,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.DARK_VALKYRIE,
+                footwear = Footwear.HEEL,
+                heightM = 1.75f,
+                skinMelanin = 0.14f,
+                ageYears = 25f,
+                headShapeIndex = 7,
+                face = AppearanceCatalogue.headShapes[7],
+                customHairHex = "2E1065",
+                hairDipMode = 1,
+                customHairDipHex = "A855F7",
+                customEyeHex = "A855F7",
+                headgear = 9,
+                earStyle = 2,
+                mouthMode = 3,
+                tailStyle = 5,
+                hosieryStyle = 3,
+                makeup = 5,
+                accentHex = "A855F7"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "seraph_valkyrie",
+            title = "Seraph_Valkyrie",
+            subtitle = "Angel Wings · Silk · Gold",
+            badgeHex = "F59E0B",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.SILK_GODDESS,
+                footwear = Footwear.HEEL,
+                heightM = 1.74f,
+                skinMelanin = 0.18f,
+                ageYears = 24f,
+                headShapeIndex = 0,
+                face = AppearanceCatalogue.headShapes[0],
+                customHairHex = "E2E8F0",
+                customEyeHex = "F59E0B",
+                headgear = 6,
+                earStyle = 1,
+                mouthMode = 0,
+                tailStyle = 5,
+                makeup = 3,
+                accentHex = "D97706"
             )
         ),
         StudioIdentityPreset(

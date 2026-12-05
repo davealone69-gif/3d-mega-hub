@@ -2502,7 +2502,7 @@ enum GearPiece {
     GEAR_CUISSE, GEAR_POLEYN, GEAR_GREAVE, GEAR_BELT, GEAR_SKIRT, GEAR_BRACER, GEAR_NECKRING,
     GEAR_CHESTBOX, GEAR_PACK, GEAR_GLOVE,
     GEAR_HORNS, GEAR_HELM, GEAR_CREST, GEAR_VISOR, GEAR_BUNNY_EARS, GEAR_NURSE_CAP, GEAR_CROWN,
-    GEAR_DEVIL_TAIL, GEAR_BUNNY_TAIL, GEAR_DEMON_WINGS, GEAR_HARNESS
+    GEAR_DEVIL_TAIL, GEAR_BUNNY_TAIL, GEAR_DEMON_WINGS, GEAR_FEATHER_WINGS, GEAR_RAM_HORNS, GEAR_HARNESS
 };
 
 bool BodyField::hasGear() const {
@@ -2511,8 +2511,8 @@ bool BodyField::hasGear() const {
         o == 17 || o == 18 || o == 19 || o == 20 || o == 22 || o == 24 || o == 26 || o == 27) {
         return true;
     }
-    if (apparel_.headgear >= 1 && apparel_.headgear <= 7) return true;
-    if (apparel_.tailWings >= 1 && apparel_.tailWings <= 4) return true;
+    if ((apparel_.headgear >= 1 && apparel_.headgear <= 7) || apparel_.headgear == 9) return true;
+    if (apparel_.tailWings >= 1 && apparel_.tailWings <= 5) return true;
     return false;
 }
 
@@ -2932,9 +2932,9 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
     }
 
     /* =====================================================================================
-     * Standalone 3D Headgear / Horns / Ears / Helmets (apparel_.headgear = 1..7)
+     * Standalone 3D Headgear / Horns / Ears / Helmets (apparel_.headgear = 1..7, 9)
      * ===================================================================================== */
-    if (apparel_.headgear >= 1 && apparel_.headgear <= 7) {
+    if ((apparel_.headgear >= 1 && apparel_.headgear <= 7) || apparel_.headgear == 9) {
         const float headH = m_.y.crownY - m_.y.chinY;
         const float crown = m_.y.crownY;
         const float zc = m_.head.centreZ;
@@ -3055,13 +3055,35 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
                     take(visor, GEAR_VISOR);
                     break;
                 }
+                case 9: { /* Swept Royal Ram / Arch-Succubus Spiral Horns with Ornamental Rings */
+                    for (int s = 0; s < 2; ++s) {
+                        const float sx = (s == 0) ? 1.0f : -1.0f;
+                        const Vec3 p0(sx * m_.head.rx * 0.62f, crown - headH * 0.16f, zc - m_.head.rz * 0.26f);
+                        const Vec3 p1(sx * (m_.head.rx * 1.18f + 0.018f), crown + 0.025f, zc + m_.head.rz * 0.10f);
+                        const Vec3 p2(sx * (m_.head.rx * 1.48f + 0.030f), m_.y.eyeY + 0.015f, zc + m_.head.rz * 0.44f);
+                        const Vec3 p3(sx * (m_.head.rx * 1.44f + 0.028f), m_.y.chinY + headH * 0.16f, zc - m_.head.rz * 0.02f);
+                        const Vec3 p4(sx * (m_.head.rx * 1.66f + 0.038f), m_.y.chinY + headH * 0.28f, zc - m_.head.rz * 0.50f);
+                        float horn = smin(sdTaperedCapsule(p, p0, p1, 0.024f, 0.020f),
+                                          sdTaperedCapsule(p, p1, p2, 0.020f, 0.016f), 0.010f);
+                        horn = smin(horn, sdTaperedCapsule(p, p2, p3, 0.016f, 0.012f), 0.010f);
+                        horn = smin(horn, sdTaperedCapsule(p, p3, p4, 0.012f, 0.0055f), 0.008f);
+                        horn -= 0.0016f * std::cos(((p.y - p0.y) * 165.0f) + ((p.z - p0.z) * 120.0f));
+                        /* Sculpted royal metallic collar bands wrapping the upper horn spiral. */
+                        const Vec3 bandA = p0.lerp(p1, 0.58f);
+                        const Vec3 bandB = p1.lerp(p2, 0.46f);
+                        horn = smin(horn, sdEllipsoid(p - bandA, Vec3(0.025f, 0.025f, 0.025f)), 0.004f);
+                        horn = smin(horn, sdEllipsoid(p - bandB, Vec3(0.021f, 0.021f, 0.021f)), 0.004f);
+                        take(horn, GEAR_RAM_HORNS);
+                    }
+                    break;
+                }
                 default: break;
             }
         }
     }
 
     /* =====================================================================================
-     * Standalone 3D Tails & Demon Wings (apparel_.tailWings = 1..4; 4 = Wings + Spade Tail!)
+     * Standalone 3D Tails & Wings (1=Devil Tail, 2=Bunny Tail, 3=Bat Wings, 4=Bat+Tail, 5=Feathered Wings)
      * ===================================================================================== */
     if (apparel_.tailWings == 1 || apparel_.tailWings == 4) {
         /* Devil Spade Whip Tail curving gracefully from sacrum out & up to the +X side! */
@@ -3125,6 +3147,61 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
                 membrane = smax(membrane, -sdEllipsoid(p - scallopInner, Vec3(0.044f, 0.052f, 0.060f)), 0.010f);
                 const float wing = smin(bones, membrane, 0.008f);
                 take(wing, GEAR_DEMON_WINGS);
+            }
+        }
+    }
+    if (apparel_.tailWings == 5) {
+        /* Sculpted Feathered Angel / Valkyrie Wings: arched upper covert mantle + 7 layered
+           cascading primary & secondary flight plumes, solidly rooted at the scapulae! */
+        if (p.z > m_.chest.centreZ - 0.02f && p.y > m_.y.hipY - 0.14f && p.y < m_.y.crownY + 0.22f) {
+            for (int side = -1; side <= 1; side += 2) {
+                const float sx = static_cast<float>(side);
+                const float rootZ = m_.chest.centreZ + m_.chest.rz * 0.90f;
+                const Vec3 root(sx * 0.048f, m_.y.bustY + 0.045f * H, rootZ);
+                const Vec3 wrist(sx * (m_.biacromialHalf + 0.115f), m_.y.shoulderY + 0.145f, rootZ + 0.085f);
+                const Vec3 outerArch(sx * (m_.biacromialHalf + 0.235f), m_.y.shoulderY + 0.065f, rootZ + 0.135f);
+                const Vec3 lowerAnchor(sx * 0.072f, m_.y.waistY - 0.015f * H, rootZ + 0.095f);
+
+                /* Plush upper covert wing arch & sculpted covert body slab. */
+                float wing = smin(sdTaperedCapsule(p, root, wrist, 0.024f, 0.022f),
+                                  sdTaperedCapsule(p, wrist, outerArch, 0.022f, 0.014f), 0.012f);
+                auto triSlab = [&](const Vec3& a, const Vec3& b, const Vec3& c3, float thick) {
+                    const Vec3 ab = b - a, ac = c3 - a, ap = p - a;
+                    const Vec3 n = ab.cross(ac);
+                    const float area2 = n.lengthSq();
+                    if (area2 < 1e-8f) return 1e9f;
+                    const Vec3 u = ab.cross(ap), v = ap.cross(ac);
+                    float s1 = clampf(v.dot(n) / area2, 0.0f, 1.0f);
+                    float s2 = clampf(u.dot(n) / area2, 0.0f, 1.0f);
+                    if (s1 + s2 > 1.0f) { const float inv = 1.0f / (s1 + s2); s1 *= inv; s2 *= inv; }
+                    return (p - (a + ab * s1 + ac * s2)).length() - thick;
+                };
+                const Vec3 midFan(sx * (m_.biacromialHalf + 0.155f), m_.y.waistY + 0.040f * H, rootZ + 0.125f);
+                const float slabT = maxf(0.0085f, layer * 0.95f);
+                wing = smin(wing, triSlab(root, wrist, lowerAnchor, slabT), 0.012f);
+                wing = smin(wing, triSlab(wrist, outerArch, midFan, slabT), 0.012f);
+                wing = smin(wing, triSlab(root, wrist, midFan, slabT), 0.012f);
+
+                /* 7 overlapping primary & secondary flight feather plumes fanning downward! */
+                static const float kPlumeT[7]   = {0.18f, 0.32f, 0.46f, 0.60f, 0.74f, 0.87f, 0.98f};
+                static const float kPlumeLen[7] = {0.20f, 0.25f, 0.30f, 0.34f, 0.37f, 0.36f, 0.31f};
+                static const float kPlumeFan[7] = {0.02f, 0.04f, 0.07f, 0.10f, 0.13f, 0.16f, 0.19f};
+                for (int k = 0; k < 7; ++k) {
+                    const float t = kPlumeT[k];
+                    const Vec3 start = (t < 0.50f)
+                        ? root.lerp(wrist, t * 2.0f)
+                        : wrist.lerp(outerArch, (t - 0.50f) * 2.0f);
+                    const Vec3 tip(start.x + sx * kPlumeFan[k] * 0.42f,
+                                   start.y - kPlumeLen[k],
+                                   start.z + 0.024f + 0.008f * static_cast<float>(k % 2));
+                    const float r0 = 0.0165f - 0.0020f * t;
+                    const float r1 = 0.0090f;
+                    const float plume = sdTaperedCapsule(p, start, tip, r0, r1);
+                    wing = smin(wing, plume, 0.007f);
+                }
+                /* Subtle diagonal feather barb micro-undulation. */
+                wing += 0.0011f * std::sin((std::fabs(p.x) * 190.0f) - (p.y * 140.0f));
+                take(wing, GEAR_FEATHER_WINGS);
             }
         }
     }
@@ -3592,9 +3669,11 @@ bool BodyField::boundsApparel(Vec3* lo, Vec3* hi) const {
         boundsFoot(side, &tlo, &thi);
         blo = blo.minv(tlo); bhi = bhi.maxv(thi);
     }
-    const float padXZ = (apparel_.tailWings == 3 || apparel_.tailWings == 4) ? 0.36f
-                      : ((apparel_.tailWings != 0 || apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.hair == 15) ? 0.26f : 0.16f);
-    const float padY = (apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.tailWings == 3 || apparel_.tailWings == 4) ? 0.24f : 0.10f;
+    const float padXZ = (apparel_.tailWings == 5) ? 0.42f
+                      : ((apparel_.tailWings == 3 || apparel_.tailWings == 4) ? 0.36f
+                      : ((apparel_.tailWings != 0 || apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.hair == 15) ? 0.26f : 0.16f));
+    const float padY = (apparel_.tailWings == 5) ? 0.28f
+                     : ((apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.tailWings == 3 || apparel_.tailWings == 4) ? 0.24f : 0.10f);
     *lo = Vec3(blo.x - padXZ, blo.y - padY, blo.z - padXZ);
     *hi = Vec3(bhi.x + padXZ, bhi.y + padY, bhi.z + padXZ);
     return true;
@@ -4027,12 +4106,30 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
         }
         /* --- Standalone 3D Headgear / Horns / Ears / Tails / Wings part classification --- */
         if (piece == GEAR_HORNS) return PART_SHIRT;     /* obsidian-to-crimson keratin horn gradient */
+        if (piece == GEAR_RAM_HORNS) {
+            /* Royal swept ram horns: metallic gold/obsidian ornamental bands + ridged keratin! */
+            const float headH = m_.y.crownY - m_.y.chinY;
+            const float zc = m_.head.centreZ;
+            const float sx = (p.x >= 0.0f) ? 1.0f : -1.0f;
+            const Vec3 p0(sx * m_.head.rx * 0.62f, m_.y.crownY - headH * 0.16f, zc - m_.head.rz * 0.26f);
+            const Vec3 p1(sx * (m_.head.rx * 1.18f + 0.018f), m_.y.crownY + 0.025f, zc + m_.head.rz * 0.10f);
+            const Vec3 p2(sx * (m_.head.rx * 1.48f + 0.030f), m_.y.eyeY + 0.015f, zc + m_.head.rz * 0.44f);
+            if ((p - p0.lerp(p1, 0.58f)).length() < 0.029f || (p - p1.lerp(p2, 0.46f)).length() < 0.025f) {
+                return PART_METAL;
+            }
+            return PART_SHIRT;
+        }
         if (piece == GEAR_DEVIL_TAIL) return PART_SHIRT;
         if (piece == GEAR_BUNNY_TAIL) return PART_LACE; /* fluffy snow-white cottontail */
         if (piece == GEAR_DEMON_WINGS) {
             /* Dark obsidian wing bones along top crest + crimson-veined leathery bat membrane! */
             const float crestY = m_.y.shoulderY + 0.08f;
             return (p.y > crestY) ? PART_TRIM : PART_ACCENT;
+        }
+        if (piece == GEAR_FEATHER_WINGS) {
+            /* Upper plush covert wing arch vs cascading flight feather plumes! */
+            const float covertY = m_.y.shoulderY + 0.02f;
+            return (p.y > covertY) ? PART_TRIM : PART_LACE;
         }
         if (piece == GEAR_CREST) return PART_ACCENT;    /* Imperial crimson Roman horsehair crista */
         if (piece == GEAR_HELM) {

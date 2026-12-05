@@ -361,6 +361,43 @@ int main() {
               static_cast<double>(valkGear), 100.0, 200000.0);
         check(valkCloth > 100, "Dark Valkyrie extracted mesh has corset REGION_CLOTH vertices",
               static_cast<double>(valkCloth), 100.0, 200000.0);
+
+        /* Swept Royal Ram Horns (headgear = 9) + Feathered Angel/Valkyrie Wings (tailWings = 5). */
+        af::BodyField seraphField(vm);
+        af::ApparelOptions seraphApp{};
+        seraphApp.outfit = AF_OUTFIT_DARK_VALKYRIE;
+        seraphApp.footwear = AF_FOOTWEAR_HEEL;
+        seraphApp.headgear = 9;
+        seraphApp.tailWings = 5;
+        seraphApp.earStyle = 2;
+        seraphField.setApparel(seraphApp);
+
+        /* Verify both Ram Horns and Feathered Wings SDFs carve real negative interior volume. */
+        const float ramD = seraphField.gearPublic(af::Vec3(
+            vm.head.rx * 1.48f + 0.030f, vm.y.eyeY + 0.015f, vm.head.centreZ + vm.head.rz * 0.44f));
+        check(ramD < 0.0f, "Royal Ram Horns (headgear=9) carve solid interior volume behind temple",
+              static_cast<double>(ramD), -0.06, -0.001);
+        const float featherD = seraphField.gearPublic(af::Vec3(
+            vm.biacromialHalf + 0.115f, vm.y.shoulderY + 0.145f,
+            vm.chest.centreZ + vm.chest.rz * 0.90f + 0.085f));
+        check(featherD < 0.0f, "Feathered Wings (tailWings=5) carve solid upper covert arch volume",
+              static_cast<double>(featherD), -0.06, -0.001);
+
+        af::Mesh seraphMesh;
+        af::BodyBuildReport seraphRep{};
+        const bool seraphOk = af::buildBodyMesh(seraphField, opts, &seraphMesh, &seraphRep);
+        check(seraphOk, "buildBodyMesh succeeds for Royal Ram Horns (hg9) + Feathered Wings (tl5)");
+        check(seraphRep.openEdgesAfterRepair == 0, "Ram Horns + Feathered Wings mesh has 0 open edges",
+              static_cast<double>(seraphRep.openEdgesAfterRepair), 0.0, 0.0);
+        check(seraphRep.nonManifoldEdges == 0, "Ram Horns + Feathered Wings mesh has 0 non-manifold edges",
+              static_cast<double>(seraphRep.nonManifoldEdges), 0.0, 0.0);
+        size_t seraphGear = 0;
+        for (size_t i = 0; i < seraphMesh.regions.size(); ++i) {
+            if (seraphMesh.regions[i] == af::REGION_GEAR) ++seraphGear;
+        }
+        check(seraphGear > valkGear + 150,
+              "Ram Horns + Feathered Wings add substantial sculpted REGION_GEAR geometry",
+              static_cast<double>(seraphGear), static_cast<double>(valkGear + 150), 300000.0);
     }
 
     if (gFailures > 0) {

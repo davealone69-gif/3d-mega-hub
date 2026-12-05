@@ -330,7 +330,8 @@ object CreatorLabels {
         "Nurse Cap",
         "Rose Crown",
         "Cyber Visor",
-        "Pointed Elf Ears (Legacy)"
+        "Pointed Elf Ears (Legacy)",
+        "Royal Ram Horns"
     )
 
     val earStyleOptions: List<String> = listOf(
@@ -351,7 +352,8 @@ object CreatorLabels {
         "Devil Spade Tail",
         "Bunny Tail",
         "Demon Bat Wings",
-        "Wings + Devil Tail"
+        "Wings + Devil Tail",
+        "Feathered Wings"
     )
 
     val hairDipOptions: List<String> = listOf(
