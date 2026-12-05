@@ -404,6 +404,37 @@ int main() {
         check(seraphGear > valkGear + 150,
               "Ram Horns + Feathered Wings add substantial sculpted REGION_GEAR geometry",
               static_cast<double>(seraphGear), static_cast<double>(valkGear + 150), 300000.0);
+
+        /* Victorian Gothic Doll (o == 21): sculpted velvet choker, Blood-Ruby teardrop pendant & wrist cuffs. */
+        af::BodyField vampField(vm);
+        af::ApparelOptions vampApp{};
+        vampApp.outfit = AF_OUTFIT_GOTHIC_DOLL;
+        vampApp.footwear = AF_FOOTWEAR_HEEL;
+        vampApp.mouthMode = 3;
+        vampApp.openMouth = true;
+        vampApp.fangs = true;
+        vampField.setApparel(vampApp);
+
+        const float collarY = vm.y.neckBaseY + 0.024f * vm.height;
+        const float rubyZ = vm.neck.centreZ - vm.neck.rz - 0.008f - 0.006f;
+        const float rubyD = vampField.gearPublic(af::Vec3(0.0f, collarY - 0.015f, rubyZ));
+        check(rubyD < 0.0f, "Gothic Doll Blood-Ruby throat pendant is solid (gearSDF < 0)",
+              static_cast<double>(rubyD), -0.02, -0.0005);
+
+        af::Mesh vampMesh;
+        af::BodyBuildReport vampRep{};
+        const bool vampOk = af::buildBodyMesh(vampField, opts, &vampMesh, &vampRep);
+        check(vampOk, "buildBodyMesh succeeds for Vampire_Elenith (Gothic Doll + Choker + Blood-Ruby + Fangs)");
+        check(vampRep.openEdgesAfterRepair == 0, "Vampire_Elenith mesh has 0 open edges",
+              static_cast<double>(vampRep.openEdgesAfterRepair), 0.0, 0.0);
+        check(vampRep.nonManifoldEdges == 0, "Vampire_Elenith mesh has 0 non-manifold edges",
+              static_cast<double>(vampRep.nonManifoldEdges), 0.0, 0.0);
+        size_t vampGear = 0;
+        for (size_t i = 0; i < vampMesh.regions.size(); ++i) {
+            if (vampMesh.regions[i] == af::REGION_GEAR) ++vampGear;
+        }
+        check(vampGear > 20, "Vampire_Elenith mesh extracts REGION_GEAR choker, Blood-Ruby pendant & cuffs",
+              static_cast<double>(vampGear), 20.0, 100000.0);
     }
 
     if (gFailures > 0) {

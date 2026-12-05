@@ -2265,10 +2265,41 @@ void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
         out->occlusion = saturate(0.55f + 0.45f * s.curvature);
         return;
     }
+    if (ctx.outfit == AF_OUTFIT_GOTHIC_DOLL) {
+        /* Victorian gothic choker: faceted Blood-Ruby teardrop pendant, antique silver filigree & dark velvet! */
+        if (part == PART_BUTTON) {
+            const float facet = 0.85f + 0.25f * std::fabs(std::sin((s.position.x * 420.0f) + (s.position.y * 360.0f)));
+            out->albedo = (Vec3(0.68f, 0.012f, 0.024f) * facet).minv(Vec3(0.95f, 0.04f, 0.06f));
+            out->roughness = 0.05f;
+            out->metallic = 0.12f;
+            out->occlusion = saturate(0.75f + 0.25f * s.curvature);
+            return;
+        }
+        if (part == PART_METAL) {
+            out->albedo = Vec3(0.74f, 0.75f, 0.80f);
+            out->roughness = 0.16f;
+            out->metallic = 0.90f;
+            out->occlusion = saturate(0.65f + 0.35f * s.curvature);
+            return;
+        }
+        const float nap = fbm(ctx.noise, s.position * 220.0f, 2);
+        out->albedo = Vec3(0.018f, 0.010f, 0.022f) * (0.88f + 0.24f * nap);
+        out->roughness = 0.56f;
+        out->metallic = 0.0f;
+        out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+        return;
+    }
     if (ctx.outfit == AF_OUTFIT_DARK_VALKYRIE) {
-        /* Hammered blackened gothic obsidian-steel plate with ornate crimson-silver filigree trim! */
+        /* Hammered blackened gothic obsidian-steel plate with Blood-Ruby pendant & ornate crimson-silver filigree! */
         const float hammer = fbm(ctx.noise, s.position * 30.0f, 3, 2.0f, 0.5f);
         const float filigree = 0.5f + 0.5f * std::sin((s.position.x + s.position.y) * 240.0f);
+        if (part == PART_BUTTON) {
+            out->albedo = Vec3(0.68f, 0.012f, 0.024f);
+            out->roughness = 0.05f;
+            out->metallic = 0.12f;
+            out->occlusion = saturate(0.75f + 0.25f * s.curvature);
+            return;
+        }
         if (part == PART_TRIM) {
             out->albedo = Vec3(0.56f, 0.045f, 0.068f).lerp(Vec3(0.74f, 0.72f, 0.78f), filigree * 0.55f);
             out->roughness = 0.16f;

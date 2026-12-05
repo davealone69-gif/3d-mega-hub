@@ -2522,7 +2522,7 @@ enum GearPiece {
 bool BodyField::hasGear() const {
     const int o = apparel_.outfit;
     if (o == 5 || o == 6 || o == 7 || o == 13 || o == 14 ||
-        o == 17 || o == 18 || o == 19 || o == 20 || o == 22 || o == 24 || o == 26 || o == 27) {
+        o == 17 || o == 18 || o == 19 || o == 20 || o == 21 || o == 22 || o == 24 || o == 26 || o == 27) {
         return true;
     }
     if ((apparel_.headgear >= 1 && apparel_.headgear <= 7) || apparel_.headgear == 9) return true;
@@ -2901,6 +2901,37 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
             const float garterDrop = maxf(std::fabs(std::fabs(p.x) - m_.legSeparation * 1.02f) - 0.010f,
                                           maxf(garterY - p.y, p.y - (m_.y.waistY + 0.006f * H)));
             take(trunkAndLegs(p) - layerOffset(minf(garterRing, garterDrop), harT, 0.008f), GEAR_HARNESS);
+        }
+    }
+
+    /* --- Victorian Gothic Doll (21) & Dark Valkyrie (27): Velvet/Silver Choker & Blood-Ruby Pendant --- */
+    if (o == 21 || o == 27) {
+        const float collarT = maxf(0.0068f, layer + 0.0018f);
+        const float collarY = m_.y.neckBaseY + 0.024f * H;
+        if (std::fabs(p.y - (collarY - 0.010f)) < 0.048f) {
+            const float neckRing = smax(head(p) - collarT, std::fabs(p.y - collarY) - 0.0110f, 0.0025f);
+            take(neckRing, GEAR_NECKRING);
+            /* Faceted Blood-Ruby teardrop pendant nestled at the front hollow of the throat! */
+            if (p.z < m_.neck.centreZ && std::fabs(p.x) < 0.024f) {
+                const float frontZ = m_.neck.centreZ - m_.neck.rz - collarT;
+                const Vec3 rubyTop(0.0f, collarY - 0.004f, frontZ - 0.004f);
+                const Vec3 rubyBot(0.0f, collarY - 0.023f, frontZ - 0.008f);
+                const float rubyDrop = sdTaperedCapsule(p, rubyTop, rubyBot, 0.0065f, 0.0095f);
+                take(rubyDrop, GEAR_CHESTBOX);
+            }
+        }
+        if (o == 21) {
+            /* Delicate Victorian laced gothic wrist cuffs! */
+            for (int side = -1; side <= 1; side += 2) {
+                const Chain& c = chain(side);
+                if (p.y < c.elbow.y + 0.02f && p.y > c.wrist.y - 0.03f && static_cast<float>(side) * p.x > 0.0f) {
+                    const Vec3 axisF = (c.wrist - c.elbow).normalizedOr({0.0f, -1.0f, 0.0f});
+                    const float f = (p - c.elbow).dot(axisF);
+                    const float F = m_.forearmLen;
+                    const float cuffT = maxf(0.0076f, layer + 0.0020f);
+                    take(smax(armChain(p, c) - cuffT, maxf(F * 0.72f - f, f - F * 0.96f), 0.0032f), GEAR_BRACER);
+                }
+            }
         }
     }
 
@@ -4298,8 +4329,17 @@ int BodyField::apparelPart(const Vec3& p, int region) const {
             }
             return PART_PANEL; /* rich matte obsidian harness leather! */
         }
+        if (o == 21) {
+            /* Victorian Gothic Doll: faceted Blood-Ruby pendant, antique silver filigree choker rim & dark velvet cuffs! */
+            const float collarY = m_.y.neckBaseY + 0.024f * H;
+            if (piece == GEAR_CHESTBOX) return PART_BUTTON;
+            if (piece == GEAR_NECKRING && std::fabs(p.y - collarY) > 0.0072f) return PART_METAL;
+            return PART_PANEL;
+        }
         if (o == 27) {
-            /* Dark Valkyrie blackened obsidian plate with crimson/silver embossed gothic trim ridges! */
+            /* Dark Valkyrie blackened obsidian plate with Blood-Ruby throat gem & crimson-silver embossed trim! */
+            if (piece == GEAR_CHESTBOX) return PART_BUTTON;
+            if (piece == GEAR_NECKRING) return PART_TRIM;
             if (piece == GEAR_PAULDRON && p.y > m_.y.shoulderY + m_.deltoidR * 0.40f) return PART_TRIM;
             if (piece == GEAR_CUIRASS && std::fabs(p.x) < 0.022f && p.z < m_.chest.centreZ) return PART_TRIM;
             if (piece == GEAR_POLEYN && p.y > m_.y.kneeY + m_.kneeR * 0.65f) return PART_TRIM;
