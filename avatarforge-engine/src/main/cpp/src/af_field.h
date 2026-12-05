@@ -75,6 +75,8 @@ struct ApparelOptions {
     int hosiery = 0;     /* 0=auto/none, 1=fine net, 2=wide rebel net, 3=thigh-high garters, 4=bodystocking, 5=sheer lace, 6=striped goth */
     int headgear = 0;    /* 0=none, 1=devil horns, 2=roman galea, 3=knight visor, 4=bunny ears, 5=nurse cap, 6=gothic crown, 7=cyber visor, 8=elf ears */
     int tailWings = 0;   /* 0=none, 1=devil spade tail, 2=bunny puff tail, 3=demon bat wings */
+    int earStyle = 0;    /* 0=human (or legacy headgear==8), 1=pointed elf, 2=long swept succubus */
+    int mouthMode = 0;   /* 0=closed, 1=parted + little fangs, 2=open + teeth & tongue, 3=open + fangs & tongue */
     /*
      * Extraction lattice the garment will be sampled on. A garment is a SOLID whose thickness is
      * the gap between the skin and the cloth, so a 4 mm layer sampled on an 11.5 mm lattice is a
@@ -88,6 +90,8 @@ struct ApparelOptions {
      * see BodyField::applyOralShapes for why the rest pose is a closed mouth.
      */
     bool openMouth = false;
+    /* Sculpt bilateral upper canine fangs on the upper dental arch when mouth is parted/open. */
+    bool fangs = false;
     /*
      * Sculpt explicit unclothed adult anatomical surface landmarks (nipple/areola papilla,
      * umbilical hollow, mons/groin contour) only when generating an adult AF_OUTFIT_NONE avatar,
@@ -258,6 +262,7 @@ public:
     float teethPublic(const Vec3& p) const { return teethShape(p); }
     float tonguePublic(const Vec3& p) const { return tongueShape(p); }
     float cavityPublic(const Vec3& p) const { return oralCavity(p); }
+    float elfEarPublic(const Vec3& p) const { return elfEarShape(p); }
 
     BodyMetrics m_;
     Noise noise_{0u};

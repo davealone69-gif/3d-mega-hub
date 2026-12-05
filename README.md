@@ -1497,19 +1497,19 @@ This monitor update is documentation-only. No application source was changed, no
 
 ### Honest status of key anatomy & character subsystems
 
-- **Tongue & open-mouth interior**: **IMPLEMENTED IN SOURCE (disabled by default in rest pose)**. `BodyField::tongueShape`, `REGION_TONGUE = 4`, `evaluateTongue`, and the `tongueOut` ARKit blendshape already exist in `af_field.cpp`, `af_rig.cpp`, `af_texture.cpp`, and `FaceAnimation.kt`. However, `apparel_.openMouth` in `af_field.h` defaults to `false` because the 3 mm mouth aperture is finer than the default 8 mm extraction lattice and half-resolved lips tear. No UI toggle currently switches `openMouth = true`.
+- **Little Fangs, Open-Mouth Interior (Teeth & Tongue) & Stacked Pointed Ears**: **IMPLEMENTED IN SOURCE + VERIFIED ON HOST (`anthropometry_audit_test`)**.
+  - Added sculpted bilateral upper canine **little fangs** to `BodyField::teethShape()` (`af_field.cpp`), wired to Face Studio's new **Mouth, Fangs & Tongue** selector (`Closed`, `Little Fangs`, `Open + Tongue`, `Fangs + Tongue`, `[afx:...:mtN]`). Closed (`mt0`) remains the default; parted/open modes (`mt1..mt3`) widen `mouthAperture` cleanly for the 8 mm base lattice + 1 mm micro-refinement pass so lips, enamel fangs (`REGION_TEETH`), and sculpted tongue (`REGION_TONGUE`) extract watertight (`0 open edges`, `0 non-manifold edges`).
+  - Decoupled **Ear Shape** (`Human`, `Pointed Elf`, `Long Succubus`, `[afx:...:erN]`) from `headgear` (preserving legacy `hg8` compatibility) so characters can wear **Devil Horns + Long Succubus / Pointed Elf Ears + Little Fangs + Demon Bat Wings** simultaneously (`Succubus_Queen` and `Elf_Goddess` updated in `AppearanceControls.kt`).
 - **18+ Adult Base Anatomy & Bust controls**: **IMPLEMENTED IN SOURCE** (CI builds & native tests verified; phone verification on latest branch **Not run**). Unlocked via explicit 18+ confirmation (`AdultNudeModeSection` in `AvatarCreatorPanels.kt` → `Outfit.NONE` + `adultModeConfirmed = true`), with 5 procedural `BustSize` presets (`Flat`–`Huge`) and procedural unclothed surface landmarks (`adultNudeAnatomy` in `af_field.cpp`). There is **no separate `.zip` bust asset** inside the Adult section — bust and unclothed landmarks are generated procedurally by the SDF engine, while authored MPFB2/Blender corrective anatomy meshes remain on the roadmap (`docs/ADULT_MODEL_RENDER_VIDEO_INTEGRATION.md`).
-- **Character presets (Elenith & Succubus)**: `Succubus_Queen` is already present in `AppearanceControls.kt` (`Outfit.DEVIL_SUCCUBUS`, `headgear = 1` devil horns, `tailStyle = 3` demon bat wings, crimson eyes, fishnets). Currently `headgear` is a single slot (`1 = devil horns` OR `8 = pointed elf ears`), so horns and elf ears cannot yet be equipped at the same time.
 
 ### Future work & goals (updated 2026-12-04)
 
 1. **Elenith facial likeness & higher-precision face fitting**:
    - Upgrade `HeadLikenessAnalyzer` beyond coarse bounding-box ratios with optional on-device facial landmark fitting (eye-corner geometry, nasal bridge/tip curvature, cupid's bow & lip fullness, cheek/jawline contour) so Elenith's face matches the reference turnaround as closely as her body silhouette already does.
 2. **Succubus / Dark-Fantasy character design support**:
-   - Split **ear morphology** (human / pointed elf / demonic) out of `headgear` so characters can wear **Devil Horns + Pointed Elf Ears** simultaneously.
    - Add multi-tone/torn crimson-and-black bat wing membrane shading, ornate gothic armoured corset & heeled greaves outfit variant, and optional emissive crimson iris intensity.
-3. **Opt-in Open-Mouth / Tongue & Teeth generation + live speech lip-sync**:
-   - Add an opt-in `openMouth` toggle (with localized <= 3 mm oral-aperture refinement in `af_body.cpp`) so teeth and tongue extract cleanly without torn lip triangles, then connect `ChatTranscript` + Android TTS to the 52 ARKit GPU blendshapes (`jawOpen`, mouth visemes, `tongueOut`).
+3. **Speech-driven lip-sync**:
+   - Connect `ChatTranscript` + Android TTS to the 52 ARKit GPU blendshapes (`jawOpen`, mouth visemes, `tongueOut`) for real-time speaking animations.
 4. **Authored MPFB2/Blender base mesh, adult corrective anatomy & external 3D model pipeline**:
    - Follow `docs/ADULT_MODEL_RENDER_VIDEO_INTEGRATION.md` and `docs/PHOTOREAL_UPGRADE_PLAN.md` for authored GLB base bodies, corrective shape keys, and multi-layer strand hair/lash cards.
    - Support importing high-quality external `.glb` models (T-pose/A-pose, Mixamo/Humanoid skeleton, 52 ARKit blendshapes, <= 2K–4K PBR textures, modular accessories/head meshes) with UI-driven clip retargeting.

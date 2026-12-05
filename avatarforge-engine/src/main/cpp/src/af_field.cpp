@@ -1175,7 +1175,12 @@ float BodyField::mouthAperture(const Vec3& p) const {
      * it is then the upper and lower lip by construction.
      */
     const Vec3 c(m.x, m.y, m.z + 0.004f);
-    return sdRoundBox(p - c, Vec3(m_.mouthWidth * 0.40f, lw * 0.012f, m_.head.rz * 0.25f), 0.0012f);
+    const float halfH = (apparel_.mouthMode >= 2) ? maxf(0.0072f, lw * 0.155f)
+                      : (apparel_.mouthMode == 1) ? maxf(0.0052f, lw * 0.110f)
+                                                  : lw * 0.012f;
+    const float halfW = (apparel_.mouthMode >= 2) ? (m_.mouthWidth * 0.44f)
+                                                  : (m_.mouthWidth * 0.41f);
+    return sdRoundBox(p - c, Vec3(halfW, halfH, m_.head.rz * 0.28f), 0.0012f);
 }
 
 float BodyField::oralCavity(const Vec3& p) const {
@@ -1231,9 +1236,23 @@ float BodyField::teethShape(const Vec3& p) const {
     /* At rest the teeth do not touch: there is a gap of a few millimetres behind the closed
        lips. Without it the incisal edges met exactly on the lip line and showed through the
        mouth opening as a white stripe. */
-    const float restGap = crownH * 0.34f;
+    const float restGap = (apparel_.mouthMode >= 2) ? (crownH * 0.85f) : (crownH * 0.45f);
     float upper = smax(arch, (c.y + restGap) - p.y, 0.0015f);
     upper = smax(upper, p.y - (c.y + crownH + gumH), 0.0025f);
+    /* Optional sculpted bilateral upper canine fangs (delicate vampire / succubus canines). */
+    if (apparel_.fangs || apparel_.mouthMode == 1 || apparel_.mouthMode == 3) {
+        const float fangX = archRx * 0.56f;
+        const float fangZ = c.z - archRz * 0.83f;
+        const float fangBaseY = c.y + restGap + crownH * 0.45f;
+        const float fangTipY = c.y - crownH * 0.65f;
+        const float rBase = maxf(0.0032f, crownH * 0.52f);
+        const float rTip = maxf(0.0011f, crownH * 0.18f);
+        for (int side = -1; side <= 1; side += 2) {
+            const Vec3 basePt(c.x + static_cast<float>(side) * fangX, fangBaseY, fangZ);
+            const Vec3 tipPt(c.x + static_cast<float>(side) * (fangX * 1.02f), fangTipY, fangZ - 0.0010f);
+            upper = smin(upper, sdTaperedCapsule(p, basePt, tipPt, rBase, rTip), 0.0012f);
+        }
+    }
     float lower = smax(arch, p.y - (c.y - restGap), 0.0015f);
     lower = smax(lower, (c.y - crownH - gumH) - p.y, 0.0025f);
     return minf(upper, lower);
@@ -1242,10 +1261,12 @@ float BodyField::teethShape(const Vec3& p) const {
 float BodyField::tongueShape(const Vec3& p) const {
     const Vec3 m = mouthCentre_;
     const float h = m_.y.eyeY - m_.y.chinY;
-    const Vec3 c(m.x, m.y - h * 0.045f, m.z + m_.head.rz * 0.30f);
+    const float openLift = (apparel_.mouthMode >= 2) ? 0.0022f : 0.0f;
+    const float openFwd = (apparel_.mouthMode >= 2) ? -0.0045f : 0.0f;
+    const Vec3 c(m.x, m.y - h * 0.045f + openLift, m.z + m_.head.rz * 0.30f + openFwd);
     float t = sdEllipsoid(p - c, Vec3(m_.mouthWidth * 0.33f, h * 0.030f, m_.head.rz * 0.30f));
     /* Tip, angled up towards the back of the upper incisors. */
-    t = smin(t, blob(p, c + Vec3(0.0f, h * 0.012f, -m_.head.rz * 0.28f),
+    t = smin(t, blob(p, c + Vec3(0.0f, h * 0.012f + openLift * 0.5f, -m_.head.rz * 0.28f + openFwd * 0.5f),
                      Vec3(m_.mouthWidth * 0.20f, h * 0.016f, m_.head.rz * 0.12f)), 0.004f);
     return t;
 }
@@ -1567,18 +1588,26 @@ float BodyField::trunkAndLegs(const Vec3& p) const {
 }
 
 float BodyField::elfEarShape(const Vec3& p) const {
-    if (apparel_.headgear != 8) return 1e9f;
+    const int earMode = (apparel_.earStyle > 0) ? apparel_.earStyle
+                      : ((apparel_.headgear == 8) ? 1 : 0);
+    if (earMode == 0) return 1e9f;
     const float headH = m_.y.crownY - m_.y.chinY;
-    if (p.y < m_.y.eyeY - headH * 0.25f || p.y > m_.y.crownY + 0.04f) return 0.12f;
+    if (p.y < m_.y.eyeY - headH * 0.25f || p.y > m_.y.crownY + 0.06f) return 0.12f;
+    const float stretch = (earMode >= 2) ? 1.32f : 1.0f;
+    const float lift = (earMode >= 2) ? 0.015f : 0.0f;
     float best = 1e9f;
     for (int s = 0; s < 2; ++s) {
         const float sx = (s == 0) ? 1.0f : -1.0f;
         const Vec3 e = earCentre_[s];
-        /* Swept High-Elf / Dark-Elf tapered helix emerging from the upper pinna and sweeping
+        /* Swept High-Elf / Succubus tapered helix emerging from the upper pinna and sweeping
            gracefully outward (+-X), upward (+Y), and backward (+Z). */
         const Vec3 root(e.x + sx * m_.head.rx * 0.02f, e.y + m_.earLength * 0.18f, e.z + m_.head.rz * 0.04f);
-        const Vec3 mid(e.x + sx * (m_.head.rx * 0.34f + 0.016f), e.y + m_.earLength * 0.44f, e.z + m_.head.rz * 0.24f);
-        const Vec3 tip(e.x + sx * (m_.head.rx * 0.68f + 0.032f), e.y + m_.earLength * 0.68f, e.z + m_.head.rz * 0.46f);
+        const Vec3 mid(e.x + sx * ((m_.head.rx * 0.34f + 0.016f) * stretch),
+                       e.y + m_.earLength * 0.44f + lift * 0.45f,
+                       e.z + m_.head.rz * 0.24f * stretch);
+        const Vec3 tip(e.x + sx * ((m_.head.rx * 0.68f + 0.032f) * stretch),
+                       e.y + m_.earLength * 0.68f + lift,
+                       e.z + m_.head.rz * 0.46f * stretch);
         float tipBlade = smin(sdTaperedCapsule(p, root, mid, 0.0115f, 0.0085f),
                               sdTaperedCapsule(p, mid, tip, 0.0085f, 0.0046f), 0.006f);
         /* Subtle forward concha hollow along the anterior face of the elf ear. */
@@ -1597,7 +1626,7 @@ float BodyField::skinUnion(const Vec3& p) const {
     const float dLeft = smin(smin(dBody, hand(p, 1), 0.006f), foot(p, 1), 0.006f);
     const float dRight = smin(smin(dBody, hand(p, -1), 0.006f), foot(p, -1), 0.006f);
     float d = smin(minf(dLeft, dRight), head(p), 0.012f);   /* neck blend */
-    if (apparel_.headgear == 8) {
+    if (apparel_.headgear == 8 || apparel_.earStyle > 0) {
         d = smin(d, elfEarShape(p), 0.006f);
     }
     return d;
@@ -3499,8 +3528,8 @@ bool BodyField::boundsApparel(Vec3* lo, Vec3* hi) const {
         blo = blo.minv(tlo); bhi = bhi.maxv(thi);
     }
     const float padXZ = (apparel_.tailWings == 3) ? 0.36f
-                      : ((apparel_.tailWings != 0 || apparel_.headgear != 0 || apparel_.hair == 15) ? 0.26f : 0.16f);
-    const float padY = (apparel_.headgear != 0 || apparel_.tailWings == 3) ? 0.24f : 0.10f;
+                      : ((apparel_.tailWings != 0 || apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.hair == 15) ? 0.26f : 0.16f);
+    const float padY = (apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.tailWings == 3) ? 0.24f : 0.10f;
     *lo = Vec3(blo.x - padXZ, blo.y - padY, blo.z - padXZ);
     *hi = Vec3(bhi.x + padXZ, bhi.y + padY, bhi.z + padXZ);
     return true;

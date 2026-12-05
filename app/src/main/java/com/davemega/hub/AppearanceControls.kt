@@ -278,8 +278,12 @@ data class AppearanceSelection(
     /** Standalone Mix-and-Match Hosiery / Fishnets layer (0=Off, 1=Fine Diamond, 2=Wide Rebel, 3=Thigh-High Garter, 4=Full Bodystocking, 5=Sheer Lace-Top, 6=Striped Goth). */
     val hosieryStyle: Int = 0,
     val customHosieryHex: String? = null,
-    /** 3D Sculpted Headgear & Pointed Elf Ears (0=None, 1=Devil Horns, 2=Roman Galea, 3=Knight Visor, 4=Bunny Ears, 5=Nurse Cap, 6=Rose Crown, 7=Cyber Visor, 8=Elf Ears). */
+    /** 3D Sculpted Headgear (0=None, 1=Devil Horns, 2=Roman Galea, 3=Knight Visor, 4=Bunny Ears, 5=Nurse Cap, 6=Rose Crown, 7=Cyber Visor, 8=Legacy Elf Ears). */
     val headgear: Int = 0,
+    /** Independent Ear Morphology that stacks with Devil Horns/headgear (0=Human, 1=Pointed Elf, 2=Long Succubus). */
+    val earStyle: Int = 0,
+    /** Oral aperture, sculpted upper canine fangs & tongue (0=Closed, 1=Parted + Little Fangs, 2=Open + Teeth & Tongue, 3=Open + Fangs & Tongue). */
+    val mouthMode: Int = 0,
     /** 3D Sculpted Tails & Wings (0=None, 1=Devil Spade Tail, 2=Bunny Tail, 3=Demon Bat Wings). */
     val tailStyle: Int = 0,
     /** Hair Dip-Dye / Split-Dye mode (0=Solid, 1=Ombre Tips, 2=Two-Tone Split) + secondary dye hex. */
@@ -296,7 +300,8 @@ data class AppearanceSelection(
 
     fun hasCosmeticFx(): Boolean =
         (skinDetail or piercings or scars or makeup or cyberware or facePaint or tattoos or
-            facialHair or eyebrowStyle or hosieryStyle or headgear or tailStyle or hairDipMode) != 0
+            facialHair or eyebrowStyle or hosieryStyle or headgear or earStyle or mouthMode or
+            tailStyle or hairDipMode) != 0
 
     private fun buildEffectivePrompt(): String {
         if (!hasCosmeticFx()) return AppearanceCatalogue.PRESET_PROMPT
@@ -306,6 +311,8 @@ data class AppearanceSelection(
             ":hs${hosieryStyle.coerceIn(0, 6)}$hcPart"
         } else ""
         val hgPart = if (headgear > 0) ":hg${headgear.coerceIn(0, 8)}" else ""
+        val erPart = if (earStyle > 0) ":er${earStyle.coerceIn(0, 2)}" else ""
+        val mtPart = if (mouthMode > 0) ":mt${mouthMode.coerceIn(0, 3)}" else ""
         val tlPart = if (tailStyle > 0) ":tl${tailStyle.coerceIn(0, 3)}" else ""
         val hmPart = if (hairDipMode > 0) {
             val cleanDip = StudioHexColour.cleanHex(customHairDipHex ?: accentHex, "DC2626")
@@ -321,7 +328,7 @@ data class AppearanceSelection(
             ":sd${skinDetail.coerceIn(0, 3)}" +
             ":fh${facialHair.coerceIn(0, 4)}" +
             ":bw${eyebrowStyle.coerceIn(0, 3)}" +
-            "$hsPart$hgPart$tlPart$hmPart" +
+            "$hsPart$hgPart$erPart$mtPart$tlPart$hmPart" +
             ":ac$cleanAc]"
     }
 
@@ -411,6 +418,8 @@ data class AppearanceSelection(
         put("hosieryStyle", hosieryStyle)
         if (customHosieryHex != null) put("customHosieryHex", customHosieryHex)
         put("headgear", headgear)
+        put("earStyle", earStyle)
+        put("mouthMode", mouthMode)
         put("tailStyle", tailStyle)
         put("hairDipMode", hairDipMode)
         if (customHairDipHex != null) put("customHairDipHex", customHairDipHex)
@@ -472,6 +481,8 @@ data class AppearanceSelection(
                 hosieryStyle = obj.optInt("hosieryStyle", 0).coerceIn(0, 6),
                 customHosieryHex = obj.optString("customHosieryHex", "").takeIf { it.length == 6 },
                 headgear = obj.optInt("headgear", 0).coerceIn(0, 8),
+                earStyle = obj.optInt("earStyle", 0).coerceIn(0, 2),
+                mouthMode = obj.optInt("mouthMode", 0).coerceIn(0, 3),
                 tailStyle = obj.optInt("tailStyle", 0).coerceIn(0, 3),
                 hairDipMode = obj.optInt("hairDipMode", 0).coerceIn(0, 2),
                 customHairDipHex = obj.optString("customHairDipHex", "").takeIf { it.length == 6 },
@@ -867,7 +878,7 @@ object StudioPresets {
         StudioIdentityPreset(
             id = "succubus_queen",
             title = "Succubus_Queen",
-            subtitle = "Horns · Wings · Fishnets",
+            subtitle = "Horns · Ears · Fangs · Wings",
             badgeHex = "DC2626",
             selection = AppearanceSelection(
                 sex = Sex.FEMALE,
@@ -887,6 +898,8 @@ object StudioPresets {
                 customHairDipHex = "DC2626",
                 customEyeHex = "EF4444",
                 headgear = 1,
+                earStyle = 2,
+                mouthMode = 1,
                 tailStyle = 3,
                 hosieryStyle = 3,
                 makeup = 5,
@@ -969,7 +982,7 @@ object StudioPresets {
                 face = AppearanceCatalogue.headShapes[1],
                 customHairHex = "FDE68A",
                 customEyeHex = "34D399",
-                headgear = 8,
+                earStyle = 1,
                 makeup = 2,
                 accentHex = "FBBF24"
             )

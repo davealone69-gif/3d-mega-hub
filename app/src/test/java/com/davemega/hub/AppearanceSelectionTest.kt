@@ -259,4 +259,38 @@ class AppearanceSelectionTest {
         assertEquals(17, Outfit.HARLEY_JESTER.value)
         assertEquals(26, Outfit.BODY_HARNESS.value)
     }
+
+    @Test
+    fun mouthFangsAndStackedEarsEncodeIntoAfxPromptAndRoundTripJson() {
+        val plain = AppearanceSelection()
+        assertEquals(0, plain.earStyle)
+        assertEquals(0, plain.mouthMode)
+        assertEquals(AppearanceCatalogue.PRESET_PROMPT, plain.toSpec().prompt)
+
+        val succubus = AppearanceSelection(
+            headgear = 1,   // Devil Horns
+            earStyle = 2,   // Long Succubus Ears stacked with Horns
+            mouthMode = 3,  // Open + Fangs & Tongue
+            tailStyle = 3   // Demon Bat Wings
+        )
+        assertTrue(succubus.hasCosmeticFx())
+        val prompt = succubus.toSpec().prompt
+        assertTrue(prompt.contains(":hg1"), "Expected Devil Horns tag :hg1 in $prompt")
+        assertTrue(prompt.contains(":er2"), "Expected Long Succubus Ears tag :er2 in $prompt")
+        assertTrue(prompt.contains(":mt3"), "Expected Open + Fangs & Tongue tag :mt3 in $prompt")
+        assertTrue(prompt.contains(":tl3"), "Expected Demon Bat Wings tag :tl3 in $prompt")
+
+        val restored = AppearanceSelection.fromJsonString(succubus.toJsonString())
+        assertEquals(succubus, restored)
+
+        val succubusPreset = StudioPresets.builtIn.first { it.id == "succubus_queen" }.selection
+        assertEquals(1, succubusPreset.headgear)
+        assertEquals(2, succubusPreset.earStyle)
+        assertEquals(1, succubusPreset.mouthMode)
+        assertEquals(3, succubusPreset.tailStyle)
+
+        val elfPreset = StudioPresets.builtIn.first { it.id == "elf_goddess" }.selection
+        assertEquals(1, elfPreset.earStyle)
+        assertEquals(0, elfPreset.headgear)
+    }
 }

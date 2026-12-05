@@ -328,7 +328,20 @@ object CreatorLabels {
         "Nurse Cap",
         "Rose Crown",
         "Cyber Visor",
-        "Pointed Elf Ears"
+        "Pointed Elf Ears (Legacy)"
+    )
+
+    val earStyleOptions: List<String> = listOf(
+        "Human",
+        "Pointed Elf",
+        "Long Succubus"
+    )
+
+    val mouthModeOptions: List<String> = listOf(
+        "Closed",
+        "Little Fangs",
+        "Open + Tongue",
+        "Fangs + Tongue"
     )
 
     val tailOptions: List<String> = listOf(
@@ -909,11 +922,28 @@ fun BodyPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (Appea
     PanelCaption("The pictures show each choice on the default female body. Every avatar made here is an adult.")
 }
 
-/** Face: the eye colour, and one slider for each face proportion the engine can change. */
+/** Face: eye colour, mouth/fangs/tongue, pointed ears, and face proportion sliders. */
 @Composable
 fun FacePanel(selection: AppearanceSelection, enabled: Boolean, onChange: (AppearanceSelection) -> Unit) {
     PanelTitle("Eye color")
     ColourTileRow(AppearanceCatalogue.eyeColours, selection.eyeColour, enabled) { onChange(selection.copy(eyeColour = it)) }
+    PanelTitle("Mouth, Fangs & Tongue")
+    ScrollRow {
+        CreatorLabels.mouthModeOptions.forEachIndexed { idx, label ->
+            CreatorChip(label, selected = selection.mouthMode == idx, enabled = enabled) {
+                onChange(selection.copy(mouthMode = idx))
+            }
+        }
+    }
+    PanelCaption("Little Fangs sculpts bilateral upper canine fangs in a parted smile; Open modes expose teeth and sculpted tongue.")
+    PanelTitle("Ear Shape (Stacks with Horns)")
+    ScrollRow {
+        CreatorLabels.earStyleOptions.forEachIndexed { idx, label ->
+            CreatorChip(label, selected = selection.earStyle == idx, enabled = enabled) {
+                onChange(selection.copy(earStyle = idx))
+            }
+        }
+    }
     PanelTitle("Face")
     FaceParam.entries.forEach { param ->
         val value = selection.face.getOrElse(param.index) { 0f }
@@ -1026,7 +1056,15 @@ fun ShoesPanel(selection: AppearanceSelection, enabled: Boolean, onChange: (Appe
             ) { onChange(selection.copy(footwear = footwear)) }
         }
     }
-    PanelTitle("3D Headgear & Elf Ears")
+    PanelTitle("Ear Shape (Stacks with Horns)")
+    ScrollRow {
+        CreatorLabels.earStyleOptions.forEachIndexed { idx, label ->
+            CreatorChip(label, selected = selection.earStyle == idx, enabled = enabled) {
+                onChange(selection.copy(earStyle = idx))
+            }
+        }
+    }
+    PanelTitle("3D Headgear & Horns")
     ScrollRow {
         CreatorLabels.headgearOptions.forEachIndexed { idx, label ->
             CreatorChip(label, selected = selection.headgear == idx, enabled = enabled) {

@@ -220,6 +220,94 @@ int main() {
                    "adult AF_OUTFIT_NONE bilateral X-symmetry error (mm)");
     }
 
+    /* Sculpted little upper-canine fangs, open-mouth teeth+tongue, and stacked Horns + Succubus Ears. */
+    {
+        std::printf("\n=== Oral Fangs, Tongue & Stacked Horns + Succubus Ears Audit ===\n");
+        af_spec spec{};
+        af_spec_init(&spec);
+        spec.sex = AF_SEX_FEMALE;
+        spec.age_years = 26.0f;
+        spec.height_m = 1.70f;
+        spec.build = AF_BUILD_CURVY;
+        spec.outfit = AF_OUTFIT_NONE;
+        spec.footwear = AF_FOOTWEAR_NONE;
+        spec.hair_style = AF_HAIR_NONE;
+
+        const af::BodyMetrics m = af::Anatomy::solve(spec);
+        af::BodyField noFangField(m);
+        af::ApparelOptions noFangApp{};
+        noFangApp.mouthMode = 2;
+        noFangApp.openMouth = true;
+        noFangApp.fangs = false;
+        noFangField.setApparel(noFangApp);
+
+        af::BodyField succubusField(m);
+        af::ApparelOptions sucApp{};
+        sucApp.headgear = 1;    /* Devil Horns */
+        sucApp.earStyle = 2;    /* Long Swept Succubus Pointed Ears (stacked with Horns!) */
+        sucApp.mouthMode = 3;   /* Open + Fangs & Tongue */
+        sucApp.openMouth = true;
+        sucApp.fangs = true;
+        succubusField.setApparel(sucApp);
+
+        const af::Vec3 archC = succubusField.archCentrePublic();
+        const float archRx = m.mouthWidth * 0.46f;
+        const float archRz = m.head.rz * 0.30f;
+        const float crownH = (m.y.eyeY - m.y.chinY) * 0.052f;
+        const float fangX = archRx * 0.56f;
+        const float fangZ = archC.z - archRz * 0.83f - 0.0005f;
+        const float fangProbeY = archC.y - crownH * 0.25f;
+
+        for (int side : {-1, 1}) {
+            const af::Vec3 fangPt(archC.x + static_cast<float>(side) * fangX, fangProbeY, fangZ);
+            const float dFang = succubusField.teethPublic(fangPt);
+            const float dNoFang = noFangField.teethPublic(fangPt);
+            check(dFang < 0.0f, side > 0 ? "left upper canine fang is solid (teethSDF < 0)"
+                                         : "right upper canine fang is solid (teethSDF < 0)",
+                  dFang * 1000.0, -5.0, 0.0);
+            check(dNoFang > 0.0f, side > 0 ? "left fang absent when fangs=false"
+                                           : "right fang absent when fangs=false",
+                  dNoFang * 1000.0, 0.0, 10.0);
+            check(succubusField.classifyRegion(fangPt) == af::REGION_TEETH,
+                  side > 0 ? "left fang classifies as REGION_TEETH"
+                           : "right fang classifies as REGION_TEETH");
+        }
+
+        /* Verify Long Succubus pointed ear blade is solid simultaneously with Devil Horns headgear. */
+        const af::Vec3 earProbe(m.head.rx * 1.48f, m.y.eyeY + m.earLength * 0.30f, m.head.centreZ + m.head.rz * 0.28f);
+        check(succubusField.elfEarPublic(earProbe) < 0.020f,
+              "long succubus ear blade exists near outer pinna while headgear==1 (Devil Horns)",
+              succubusField.elfEarPublic(earProbe) * 1000.0, -20.0, 20.0);
+
+        af::BodyBuildOptions opts{};
+        opts.bodyCell = 0.008f;
+        opts.detailRounds = 1;
+        opts.smoothPasses = 1;
+        opts.threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+
+        af::Mesh mesh;
+        af::BodyBuildReport rep{};
+        const bool ok = af::buildBodyMesh(succubusField, opts, &mesh, &rep);
+        check(ok, "buildBodyMesh succeeds for Succubus (Horns + Long Ears + Open Fangs & Tongue)");
+        check(rep.openEdgesAfterRepair == 0, "Succubus open-fangs mesh has 0 open edges",
+              static_cast<double>(rep.openEdgesAfterRepair), 0.0, 0.0);
+        check(rep.nonManifoldEdges == 0, "Succubus open-fangs mesh has 0 non-manifold edges",
+              static_cast<double>(rep.nonManifoldEdges), 0.0, 0.0);
+
+        size_t teethVerts = 0, tongueVerts = 0, gearVerts = 0;
+        for (size_t i = 0; i < mesh.regions.size(); ++i) {
+            if (mesh.regions[i] == af::REGION_TEETH) ++teethVerts;
+            else if (mesh.regions[i] == af::REGION_TONGUE) ++tongueVerts;
+            else if (mesh.regions[i] == af::REGION_GEAR) ++gearVerts;
+        }
+        check(teethVerts > 0, "Succubus extracted mesh contains REGION_TEETH vertices (dental arch + fangs)",
+              static_cast<double>(teethVerts), 1.0, 100000.0);
+        check(tongueVerts > 0, "Succubus extracted mesh contains REGION_TONGUE vertices (open mouth tongue)",
+              static_cast<double>(tongueVerts), 1.0, 100000.0);
+        check(gearVerts > 0, "Succubus extracted mesh contains REGION_GEAR vertices (Devil Horns stacked with Ears)",
+              static_cast<double>(gearVerts), 1.0, 100000.0);
+    }
+
     if (gFailures > 0) {
         std::fprintf(stderr, "\nAnthropometry audit FAILED with %d error(s).\n", gFailures);
         return EXIT_FAILURE;

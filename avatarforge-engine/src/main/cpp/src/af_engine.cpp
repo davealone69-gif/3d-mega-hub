@@ -730,7 +730,9 @@ int32_t af_engine_fit_anatomy(af_engine* engine) {
         ap.footwear = engine->spec.footwear;
         ap.hair = engine->spec.hair_style;
         /* Parse optional deterministic mix-and-match layers from [afx:...] prompt tag
-           (hs=hosiery, hg=3D headgear/horns/ears/helmets, tl=tail/wings). */
+           (hs=hosiery, hg=3D headgear/horns/ears/helmets, tl=tail/wings,
+            er=pointed elf/succubus ears stacked independently of headgear,
+            mt=mouth mode 0:closed 1:parted+little fangs 2:open+teeth&tongue 3:open+fangs&tongue). */
         {
             const std::string pr(engine->spec.prompt);
             const size_t open = pr.find("[afx:");
@@ -747,6 +749,12 @@ int32_t af_engine_fit_anatomy(af_engine* engine) {
                             if (tok.compare(0, 2, "hs") == 0) ap.hosiery = std::min(val, 6);
                             else if (tok.compare(0, 2, "hg") == 0) ap.headgear = std::min(val, 8);
                             else if (tok.compare(0, 2, "tl") == 0) ap.tailWings = std::min(val, 3);
+                            else if (tok.compare(0, 2, "er") == 0) ap.earStyle = std::min(val, 2);
+                            else if (tok.compare(0, 2, "mt") == 0) {
+                                ap.mouthMode = std::min(val, 3);
+                                ap.openMouth = (ap.mouthMode > 0);
+                                ap.fangs = (ap.mouthMode == 1 || ap.mouthMode == 3);
+                            }
                         }
                         if (next == std::string::npos) break;
                         pos = next + 1;
