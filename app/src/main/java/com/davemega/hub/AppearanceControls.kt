@@ -330,7 +330,7 @@ data class AppearanceSelection(
             "[afx:cy${cyberware.coerceIn(0, 8)}" +
             ":sc${scars.coerceIn(0, 6)}" +
             ":mk${makeup.coerceIn(0, 6)}" +
-            ":fp${facePaint.coerceIn(0, 6)}" +
+            ":fp${facePaint.coerceIn(0, 7)}" +
             ":tt${tattoos.coerceIn(0, 7)}" +
             ":pr${piercings.coerceIn(0, 4)}" +
             ":sd${skinDetail.coerceIn(0, 3)}" +
@@ -482,7 +482,7 @@ data class AppearanceSelection(
                 scars = obj.optInt("scars", 0).coerceIn(0, 6),
                 makeup = obj.optInt("makeup", 0).coerceIn(0, 6),
                 cyberware = obj.optInt("cyberware", 0).coerceIn(0, 8),
-                facePaint = obj.optInt("facePaint", 0).coerceIn(0, 6),
+                facePaint = obj.optInt("facePaint", 0).coerceIn(0, 7),
                 tattoos = obj.optInt("tattoos", 0).coerceIn(0, 7),
                 facialHair = obj.optInt("facialHair", 0).coerceIn(0, 4),
                 eyebrowStyle = obj.optInt("eyebrowStyle", 0).coerceIn(0, 3),
@@ -576,6 +576,35 @@ object StudioPresets {
                 hosieryStyle = 1,
                 makeup = 4,
                 accentHex = "991B1B"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "vampire_elenith",
+            title = "Vampire_Elenith",
+            subtitle = "Blood Tears · Red Glow · Fangs",
+            badgeHex = "DC2626",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.GOTHIC_DOLL,
+                footwear = Footwear.HEEL,
+                heightM = 1.71f,
+                skinMelanin = 0.12f,
+                ageYears = 25f,
+                headShapeIndex = 0,
+                face = listOf(-0.18f, 0.24f, 0.22f, 0.16f, 0.12f, 0.28f, -0.26f),
+                customHairHex = "4A0E16",
+                hairDipMode = 1,
+                customHairDipHex = "8B1520",
+                customEyeHex = "FF1E24",
+                mouthMode = 3,
+                facePaint = 7,
+                makeup = 5,
+                hosieryStyle = 5,
+                accentHex = "DC2626"
             )
         ),
         StudioIdentityPreset(

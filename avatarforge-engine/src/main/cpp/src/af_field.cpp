@@ -1255,6 +1255,20 @@ float BodyField::teethShape(const Vec3& p) const {
     }
     float lower = smax(arch, p.y - (c.y - restGap), 0.0015f);
     lower = smax(lower, (c.y - crownH - gumH) - p.y, 0.0025f);
+    /* Matching sculpted bilateral lower canine fangs so wide feral snarls flash all 4 fangs! */
+    if (apparel_.fangs || apparel_.mouthMode == 1 || apparel_.mouthMode == 3) {
+        const float lFangX = archRx * 0.49f;
+        const float lFangZ = c.z - archRz * 0.80f;
+        const float lFangBaseY = c.y - restGap - crownH * 0.40f;
+        const float lFangTipY = c.y + crownH * 0.36f;
+        const float rBase = maxf(0.0028f, crownH * 0.44f);
+        const float rTip = maxf(0.0010f, crownH * 0.16f);
+        for (int side = -1; side <= 1; side += 2) {
+            const Vec3 basePt(c.x + static_cast<float>(side) * lFangX, lFangBaseY, lFangZ);
+            const Vec3 tipPt(c.x + static_cast<float>(side) * (lFangX * 1.02f), lFangTipY, lFangZ - 0.0008f);
+            lower = smin(lower, sdTaperedCapsule(p, basePt, tipPt, rBase, rTip), 0.0012f);
+        }
+    }
     return minf(upper, lower);
 }
 

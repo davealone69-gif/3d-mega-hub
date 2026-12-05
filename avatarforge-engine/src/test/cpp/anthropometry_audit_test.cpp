@@ -272,6 +272,12 @@ int main() {
             check(succubusField.classifyRegion(fangPt) == af::REGION_TEETH,
                   side > 0 ? "left fang classifies as REGION_TEETH"
                            : "right fang classifies as REGION_TEETH");
+            const af::Vec3 lowerFangPt(archC.x + static_cast<float>(side) * (archRx * 0.49f),
+                                       archC.y - crownH * 0.20f, archC.z - archRz * 0.80f);
+            const float dLower = succubusField.teethPublic(lowerFangPt);
+            check(dLower < 0.0f, side > 0 ? "left lower canine fang is solid (teethSDF < 0)"
+                                          : "right lower canine fang is solid (teethSDF < 0)",
+                  dLower * 1000.0, -5.0, 0.0);
         }
 
         /* Verify Long Succubus pointed ear blade is solid simultaneously with Devil Horns headgear. */

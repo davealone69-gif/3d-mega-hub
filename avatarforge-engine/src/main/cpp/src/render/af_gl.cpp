@@ -320,6 +320,7 @@ private:
     bool faceDirty_ = false;           /* the weights changed since the block was uploaded       */
     int faceKernels_ = 0;
     float faceWeights_[kFaceChannels] = {};
+    float faceRage_ = 0.0f;
     std::vector<float> faceBlock_;
     int32_t vertexCount_ = 0;
     int32_t indexCount_ = 0;
@@ -1504,6 +1505,10 @@ void GlRenderer::updateScene(float deltaSeconds) {
     scene_.camera.uiParams[2] = float(options_.shadowSoftness) /
                                 float(options_.shadowMapSize ? options_.shadowMapSize : 2048);
     scene_.camera.uiParams[3] = 1.0f / float(surfaceHeight_ ? surfaceHeight_ : 1);
+    scene_.camera.ground[3] = faceRage_;
+    scene_.camera.sunColor[3] = (scene_.hasModel && std::isfinite(scene_.modelMin[1]) && std::isfinite(scene_.modelMax[1]))
+        ? (scene_.modelMin[1] + (scene_.modelMax[1] - scene_.modelMin[1]) * 0.92f)
+        : 1.58f;
 
     glBindBuffer(GL_UNIFORM_BUFFER, cameraUbo_);
     const int frame = int(stats_.frames % 2);
@@ -1673,6 +1678,21 @@ bool GlRenderer::setFaceWeights(const float* weights, int count) {
         if (w != faceWeights_[i]) { faceWeights_[i] = w; changed = true; }
     }
     if (changed) faceDirty_ = true;
+    /* Live Vampire Rage shader scalar (0..1) driven automatically from feral snarl ARKit weights
+       (browDown[0,1] + noseSneer[49,50] + lip snarl[33,34,47,48] + jawOpen[24]). Normal human
+       expressions stay at 0.0 while Vampire Rage smoothly ramps 0.0 -> 1.0 at 60 FPS! */
+    auto smooth01 = [](float e0, float e1, float x) {
+        const float t = std::max(0.0f, std::min(1.0f, (x - e0) / (e1 - e0)));
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float browDown = 0.5f * (faceWeights_[0] + faceWeights_[1]);
+    const float jawOpen  = faceWeights_[24];
+    const float lowerLip = 0.5f * (faceWeights_[33] + faceWeights_[34]);
+    const float upperLip = 0.5f * (faceWeights_[47] + faceWeights_[48]);
+    const float sneer    = 0.5f * (faceWeights_[49] + faceWeights_[50]);
+    faceRage_ = smooth01(0.45f, 0.90f, sneer)
+              * smooth01(0.45f, 0.90f, browDown)
+              * smooth01(0.30f, 0.78f, 0.45f * upperLip + 0.30f * lowerLip + 0.25f * jawOpen);
     return true;
 }
 

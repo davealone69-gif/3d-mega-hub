@@ -257,7 +257,7 @@ inline CosmeticFx parseCosmeticFx(const char* prompt) {
             if      (k0 == 'c' && k1 == 'y') fx.cyber = mini(8, val);
             else if (k0 == 's' && k1 == 'c') fx.scars = mini(6, val);
             else if (k0 == 'm' && k1 == 'k') fx.makeup = mini(6, val);
-            else if (k0 == 'f' && k1 == 'p') fx.facePaint = mini(6, val);
+            else if (k0 == 'f' && k1 == 'p') fx.facePaint = mini(7, val);
             else if (k0 == 't' && k1 == 't') fx.tattoo = mini(7, val);
             else if (k0 == 'p' && k1 == 'r') fx.pierce = mini(4, val);
             else if (k0 == 's' && k1 == 'd') fx.skinDetail = mini(3, val);
@@ -900,8 +900,56 @@ void evaluateSkin(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
                 }
             }
 
-            /* 4) Face Paint: sharp tactical / cyber stripes across cheeks & nose bridge */
-            if (fx.facePaint > 0 && face) {
+            /* 4) Face Paint: tactical/cyber stripes (1..6) OR Gothic Vampire Blood Tears (7)! */
+            if (fx.facePaint == 7 && face) {
+                /* Deep smoky crimson-charcoal orbital shadow ringing both eyes. */
+                float eyeRing = 0.0f;
+                for (int s = 0; s < 2; ++s) {
+                    const Vec3 ec = ctx.eyeCentre[s];
+                    const float dx = (p.x - ec.x) / (m.eyeRadius * 2.15f);
+                    const float dy = (p.y - (ec.y - m.eyeRadius * 0.12f)) / (m.eyeRadius * 1.45f);
+                    const float r2 = dx * dx + dy * dy;
+                    eyeRing = maxf(eyeRing, 1.0f - smoothstepf(0.42f, 1.15f, r2));
+                }
+                const Vec3 smokyRim(0.055f, 0.008f, 0.012f);
+                out->albedo = out->albedo.lerp(smokyRim, eyeRing * 0.72f);
+
+                /* Multi-rivulet glossy crimson blood tears streaming down from the lower eyelids
+                   across both cheeks and from the outer mouth corners toward the chin! */
+                float tearMask = 0.0f;
+                for (int s = 0; s < 2; ++s) {
+                    const float sx = (s == 0) ? 1.0f : -1.0f;
+                    const Vec3 ec = ctx.eyeCentre[s];
+                    if (p.y < ec.y - m.eyeRadius * 0.35f && p.y > m.y.chinY + headH * 0.06f) {
+                        const float dropFrac = saturate((ec.y - p.y) / (headH * 0.34f));
+                        const float wobble = (fbm(n, Vec3(p.x * 85.0f, p.y * 55.0f, p.z * 60.0f), 2) - 0.5f) * 0.0038f;
+                        static const float kStreamOff[4] = {-0.62f, -0.15f, 0.32f, 0.78f};
+                        static const float kStreamLen[4] = {0.72f, 0.98f, 0.88f, 0.62f};
+                        for (int k = 0; k < 4; ++k) {
+                            const float trackX = ec.x + sx * (m.eyeRadius * kStreamOff[k] + dropFrac * 0.004f) + wobble;
+                            const float width = lerpf(0.0022f, 0.0010f, dropFrac);
+                            const float rib = 1.0f - smoothstepf(width * 0.45f, width * 1.35f, std::fabs(p.x - trackX));
+                            const float lenFade = 1.0f - smoothstepf(kStreamLen[k] * 0.75f, kStreamLen[k], dropFrac);
+                            tearMask = maxf(tearMask, rib * lenFade);
+                        }
+                    }
+                    /* Mouth-corner blood trails down to the jawline. */
+                    if (p.y < m.mouthY + 0.003f && p.y > m.y.chinY + headH * 0.02f) {
+                        const float mDrop = saturate((m.mouthY - p.y) / (headH * 0.16f));
+                        const float mWobble = (fbm(n, Vec3(p.x * 110.0f, p.y * 70.0f, 1.3f), 2) - 0.5f) * 0.0024f;
+                        const float cornerX = sx * m.mouthWidth * 0.40f + mWobble;
+                        const float mRib = 1.0f - smoothstepf(0.0012f, 0.0030f, std::fabs(p.x - cornerX));
+                        const float mLen = 1.0f - smoothstepf(0.70f, 1.0f, mDrop);
+                        tearMask = maxf(tearMask, mRib * mLen * 0.92f);
+                    }
+                }
+                const float frontFace = smoothstepf(0.15f, 0.48f, -s.normal.z);
+                const float blood = saturate(tearMask * frontFace);
+                const Vec3 bloodCol = Vec3(0.24f, 0.008f, 0.012f).lerp(Vec3(0.08f, 0.004f, 0.006f), fbm(n, p * 180.0f, 2));
+                out->albedo = out->albedo.lerp(bloodCol, blood * 0.92f);
+                out->roughness = lerpf(out->roughness, 0.11f, blood * 0.90f);
+                out->reliefGradient += Vec3(0.0f, -blood * 0.22f, 0.0f);
+            } else if (fx.facePaint > 0 && face) {
                 const float stripeY = m.y.eyeY - headH * 0.115f;
                 const float band1 = 1.0f - smoothstepf(0.0035f, 0.0065f, std::fabs(p.y - stripeY - std::fabs(p.x) * 0.18f));
                 const float band2 = (fx.facePaint >= 2)
@@ -1460,7 +1508,11 @@ void evaluateLips(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
     const float stomionSigma = maxf(halfH * 0.13f, 0.00055f);
     const float partingLine = std::exp(-std::pow(t / stomionSigma, 2.0f));
     albedo = albedo * (1.0f - 0.48f * partingLine * (0.35f + 0.65f * cornerFade));
-    if (ctx.fx.makeup >= 2) {
+    if (ctx.fx.facePaint == 7) {
+        /* Vampire Blood-Tears mode: deep glossy oxblood-burgundy gothic velvet lips! */
+        const Vec3 oxblood(0.075f, 0.008f, 0.014f);
+        albedo = albedo.lerp(oxblood, borderBlend * 0.92f);
+    } else if (ctx.fx.makeup >= 2) {
         const float lipTintAmt = clampf(static_cast<float>(ctx.fx.makeup - 1) * 0.22f, 0.20f, 0.78f);
         const Vec3 cyberLip = ctx.fx.accent * 0.62f + Vec3(0.14f, 0.02f, 0.08f);
         albedo = albedo.lerp(cyberLip, lipTintAmt * borderBlend);
@@ -1480,6 +1532,17 @@ void evaluateLips(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
 }
 
 void evaluateNail(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut* out) {
+    /* Glossy obsidian-black gothic nails for Vampire Blood Tears & dark-fantasy outfits! */
+    if (ctx.fx.facePaint == 7 || ctx.outfit == AF_OUTFIT_DARK_VALKYRIE ||
+        ctx.outfit == AF_OUTFIT_DEVIL_SUCCUBUS || ctx.outfit == AF_OUTFIT_GOTHIC_DOLL) {
+        out->albedo = Vec3(0.012f, 0.010f, 0.016f);
+        out->roughness = 0.09f;
+        out->metallic = 0.14f;
+        out->thickness = 0.003f;
+        out->scatterRadius = 0.0f;
+        out->occlusion = saturate(0.68f + 0.32f * s.curvature);
+        return;
+    }
     /* Translucent keratin plate over a vascular nail bed: harmonises naturally with skinAlbedo
        across all melanin tones rather than glowing chalk-white on medium/deep skin. */
     const Vec3 nailBed = ctx.skinAlbedo * Vec3(1.16f, 1.04f, 1.06f) + Vec3(0.055f, 0.036f, 0.034f);

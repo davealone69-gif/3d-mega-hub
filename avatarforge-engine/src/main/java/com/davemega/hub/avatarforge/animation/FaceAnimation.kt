@@ -103,10 +103,18 @@ object ExpressionPresets {
         "eyeBlinkLeft" to 0.92f, "mouthSmileLeft" to 0.65f, "mouthSmileRight" to 0.45f,
         "cheekSquintLeft" to 0.50f
     )
+    val VAMPIRE_RAGE = preset(
+        "vampire_rage", "Vampire Rage",
+        both("browDown", 0.98f), both("noseSneer", 0.98f),
+        both("mouthUpperUp", 0.96f), both("mouthLowerDown", 0.92f),
+        "jawOpen" to 0.84f, both("eyeSquint", 0.68f),
+        both("mouthStretch", 0.72f), both("mouthFrown", 0.58f),
+        both("cheekSquint", 0.55f)
+    )
 
     val ALL: List<ExpressionPreset> = listOf(
         NEUTRAL, SMILE, JOY, SAD, ANGRY, SURPRISED, FEAR, DISGUST, WINK, KISS, SKEPTICAL,
-        SMIRK, SNARL, TEASE
+        SMIRK, SNARL, TEASE, VAMPIRE_RAGE
     )
 
     fun find(name: String): ExpressionPreset? = ALL.firstOrNull { it.name.equals(name, ignoreCase = true) || it.label.equals(name, ignoreCase = true) }

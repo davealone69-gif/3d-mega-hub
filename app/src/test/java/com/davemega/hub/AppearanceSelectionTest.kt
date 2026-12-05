@@ -337,5 +337,13 @@ class AppearanceSelectionTest {
         assertEquals("Feathered Wings", CreatorLabels.tailOptions[5])
         val glowRed = AppearanceCatalogue.eyeColours.first { it.label == "Glowing Red" }.rgb()
         assertTrue("Glowing Red iris must exceed HDR emissive chroma threshold", glowRed[0] - glowRed[1] > 0.62f)
+
+        val vamp = StudioPresets.builtIn.first { it.id == "vampire_elenith" }.selection
+        assertEquals(7, vamp.facePaint)
+        assertEquals(3, vamp.mouthMode)
+        assertEquals("FF1E24", vamp.customEyeHex)
+        val vampPrompt = vamp.toSpec().prompt
+        assertTrue("Expected :fp7 in Vampire_Elenith prompt: $vampPrompt", vampPrompt.contains(":fp7"))
+        assertEquals(7, AppearanceSelection.fromJson(vamp.toJson()).facePaint)
     }
 }

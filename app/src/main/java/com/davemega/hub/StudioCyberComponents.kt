@@ -608,7 +608,7 @@ fun DetailsAddOnsRow(
         AddOnItem("SCARS", selection.scars, 4, "\u27CB") { selection.copy(scars = it) },
         AddOnItem("MAKEUP", selection.makeup, 4, "\u2727") { selection.copy(makeup = it) },
         AddOnItem("CYBERWARE", selection.cyberware, 4, "\u2388") { selection.copy(cyberware = it) },
-        AddOnItem("FACE PAINT", selection.facePaint, 4, "\u25C8") { selection.copy(facePaint = it) },
+        AddOnItem("FACE PAINT", selection.facePaint, 7, "\u25C8") { selection.copy(facePaint = it) },
         AddOnItem("TATTOOS", selection.tattoos, 4, "\u2736") { selection.copy(tattoos = it) }
     )
     Row(
