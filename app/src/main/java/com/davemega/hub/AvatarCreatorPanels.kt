@@ -348,7 +348,8 @@ object CreatorLabels {
         "None",
         "Devil Spade Tail",
         "Bunny Tail",
-        "Demon Bat Wings"
+        "Demon Bat Wings",
+        "Wings + Devil Tail"
     )
 
     val hairDipOptions: List<String> = listOf(

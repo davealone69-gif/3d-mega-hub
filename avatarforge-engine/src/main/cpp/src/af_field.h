@@ -74,7 +74,7 @@ struct ApparelOptions {
     int hair = 0;        /* af_hair_style  */
     int hosiery = 0;     /* 0=auto/none, 1=fine net, 2=wide rebel net, 3=thigh-high garters, 4=bodystocking, 5=sheer lace, 6=striped goth */
     int headgear = 0;    /* 0=none, 1=devil horns, 2=roman galea, 3=knight visor, 4=bunny ears, 5=nurse cap, 6=gothic crown, 7=cyber visor, 8=elf ears */
-    int tailWings = 0;   /* 0=none, 1=devil spade tail, 2=bunny puff tail, 3=demon bat wings */
+    int tailWings = 0;   /* 0=none, 1=devil spade tail, 2=bunny puff tail, 3=demon bat wings, 4=demon wings + devil spade tail */
     int earStyle = 0;    /* 0=human (or legacy headgear==8), 1=pointed elf, 2=long swept succubus */
     int mouthMode = 0;   /* 0=closed, 1=parted + little fangs, 2=open + teeth & tongue, 3=open + fangs & tongue */
     /*

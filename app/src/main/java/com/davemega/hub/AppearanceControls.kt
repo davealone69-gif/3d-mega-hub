@@ -284,7 +284,7 @@ data class AppearanceSelection(
     val earStyle: Int = 0,
     /** Oral aperture, sculpted upper canine fangs & tongue (0=Closed, 1=Parted + Little Fangs, 2=Open + Teeth & Tongue, 3=Open + Fangs & Tongue). */
     val mouthMode: Int = 0,
-    /** 3D Sculpted Tails & Wings (0=None, 1=Devil Spade Tail, 2=Bunny Tail, 3=Demon Bat Wings). */
+    /** 3D Sculpted Tails & Wings (0=None, 1=Devil Spade Tail, 2=Bunny Tail, 3=Demon Bat Wings, 4=Wings + Devil Tail). */
     val tailStyle: Int = 0,
     /** Hair Dip-Dye / Split-Dye mode (0=Solid, 1=Ombre Tips, 2=Two-Tone Split) + secondary dye hex. */
     val hairDipMode: Int = 0,
@@ -313,7 +313,7 @@ data class AppearanceSelection(
         val hgPart = if (headgear > 0) ":hg${headgear.coerceIn(0, 8)}" else ""
         val erPart = if (earStyle > 0) ":er${earStyle.coerceIn(0, 2)}" else ""
         val mtPart = if (mouthMode > 0) ":mt${mouthMode.coerceIn(0, 3)}" else ""
-        val tlPart = if (tailStyle > 0) ":tl${tailStyle.coerceIn(0, 3)}" else ""
+        val tlPart = if (tailStyle > 0) ":tl${tailStyle.coerceIn(0, 4)}" else ""
         val hmPart = if (hairDipMode > 0) {
             val cleanDip = StudioHexColour.cleanHex(customHairDipHex ?: accentHex, "DC2626")
             ":hm${hairDipMode.coerceIn(0, 2)}:hd$cleanDip"
@@ -483,7 +483,7 @@ data class AppearanceSelection(
                 headgear = obj.optInt("headgear", 0).coerceIn(0, 8),
                 earStyle = obj.optInt("earStyle", 0).coerceIn(0, 2),
                 mouthMode = obj.optInt("mouthMode", 0).coerceIn(0, 3),
-                tailStyle = obj.optInt("tailStyle", 0).coerceIn(0, 3),
+                tailStyle = obj.optInt("tailStyle", 0).coerceIn(0, 4),
                 hairDipMode = obj.optInt("hairDipMode", 0).coerceIn(0, 2),
                 customHairDipHex = obj.optString("customHairDipHex", "").takeIf { it.length == 6 },
                 accentHex = StudioHexColour.cleanHex(obj.optString("accentHex", "9D4EDD")),
@@ -542,6 +542,32 @@ object StudioPresets {
                 piercings = 2,
                 tattoos = 1,
                 accentHex = "9D4EDD"
+            )
+        ),
+        StudioIdentityPreset(
+            id = "elenith_noir",
+            title = "Elenith_Noir",
+            subtitle = "Auburn · Corset · Fangs",
+            badgeHex = "713730",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.LONG,
+                outfit = Outfit.CORSET,
+                footwear = Footwear.HEEL,
+                heightM = 1.71f,
+                skinMelanin = 0.18f,
+                ageYears = 25f,
+                headShapeIndex = 0,
+                face = listOf(-0.18f, 0.24f, 0.22f, 0.16f, 0.12f, 0.28f, -0.26f),
+                customHairHex = "713730",
+                customEyeHex = "5C3A21",
+                mouthMode = 1,
+                hosieryStyle = 1,
+                makeup = 4,
+                accentHex = "991B1B"
             )
         ),
         StudioIdentityPreset(
@@ -878,7 +904,7 @@ object StudioPresets {
         StudioIdentityPreset(
             id = "succubus_queen",
             title = "Succubus_Queen",
-            subtitle = "Horns · Ears · Fangs · Wings",
+            subtitle = "Horns · Ears · Wings+Tail",
             badgeHex = "DC2626",
             selection = AppearanceSelection(
                 sex = Sex.FEMALE,
@@ -900,7 +926,7 @@ object StudioPresets {
                 headgear = 1,
                 earStyle = 2,
                 mouthMode = 1,
-                tailStyle = 3,
+                tailStyle = 4,
                 hosieryStyle = 3,
                 makeup = 5,
                 accentHex = "DC2626"

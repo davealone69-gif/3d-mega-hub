@@ -2496,7 +2496,7 @@ bool BodyField::hasGear() const {
         return true;
     }
     if (apparel_.headgear >= 1 && apparel_.headgear <= 7) return true;
-    if (apparel_.tailWings >= 1 && apparel_.tailWings <= 3) return true;
+    if (apparel_.tailWings >= 1 && apparel_.tailWings <= 4) return true;
     return false;
 }
 
@@ -3004,9 +3004,9 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
     }
 
     /* =====================================================================================
-     * Standalone 3D Tails & Demon Wings (apparel_.tailWings = 1..3)
+     * Standalone 3D Tails & Demon Wings (apparel_.tailWings = 1..4; 4 = Wings + Spade Tail!)
      * ===================================================================================== */
-    if (apparel_.tailWings == 1) {
+    if (apparel_.tailWings == 1 || apparel_.tailWings == 4) {
         /* Devil Spade Whip Tail curving gracefully from sacrum out & up to the +X side! */
         const Vec3 t0(0.0f, m_.y.hipY + 0.020f * H, m_.hip.centreZ + m_.hip.rz * 0.92f);
         const Vec3 t1(0.045f, m_.y.hipY - 0.055f * H, t0.z + 0.105f);
@@ -3021,14 +3021,16 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
         const float spadeR = sdTaperedCapsule(p, t3 + Vec3(0.022f, -0.006f, 0.0f), tipApex, 0.014f, 0.005f);
         tail = smin(tail, smin(spadeL, spadeR, 0.006f), 0.006f);
         take(tail, GEAR_DEVIL_TAIL);
-    } else if (apparel_.tailWings == 2) {
+    }
+    if (apparel_.tailWings == 2) {
         /* Plump Fluffy Bunny Cottontail Pom-Pom! */
         const Vec3 bc(0.0f, m_.y.hipY + 0.012f * H, m_.hip.centreZ + m_.hip.rz + 0.036f);
         float puff = sdEllipsoid(p - bc, Vec3(0.044f, 0.042f, 0.040f));
         puff += 0.0028f * std::sin(p.x * 130.0f) * std::sin(p.y * 130.0f) * std::sin(p.z * 130.0f);
         take(puff, GEAR_BUNNY_TAIL);
-    } else if (apparel_.tailWings == 3) {
-        /* Sculpted Succubus / Demon Bat Wings emerging from scapulae! */
+    }
+    if (apparel_.tailWings == 3 || apparel_.tailWings == 4) {
+        /* Sculpted Succubus / Demon Bat Wings emerging from scapulae with scalloped trailing arches! */
         if (p.z > m_.chest.centreZ - 0.02f && p.y > m_.y.hipY - 0.08f && p.y < m_.y.crownY + 0.14f) {
             for (int side = -1; side <= 1; side += 2) {
                 const float sx = static_cast<float>(side);
@@ -3038,11 +3040,11 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
                 const Vec3 midTip(sx * (m_.biacromialHalf + 0.125f), m_.y.hipY + 0.015f * H, root.z + 0.125f);
                 const Vec3 innerTip(sx * 0.068f, m_.y.waistY - 0.010f * H, root.z + 0.105f);
                 const Vec3 spurTip = apex + Vec3(sx * 0.018f, 0.036f, -0.012f);
-                float wing = smin(sdTaperedCapsule(p, root, apex, 0.017f, 0.013f),
-                                  sdTaperedCapsule(p, apex, spurTip, 0.011f, 0.005f), 0.006f);
-                wing = smin(wing, sdTaperedCapsule(p, apex, outerTip, 0.012f, 0.007f), 0.008f);
-                wing = smin(wing, sdTaperedCapsule(p, apex, midTip, 0.011f, 0.007f), 0.008f);
-                wing = smin(wing, sdTaperedCapsule(p, root.lerp(apex, 0.55f), innerTip, 0.010f, 0.007f), 0.008f);
+                float bones = smin(sdTaperedCapsule(p, root, apex, 0.017f, 0.013f),
+                                   sdTaperedCapsule(p, apex, spurTip, 0.011f, 0.005f), 0.006f);
+                bones = smin(bones, sdTaperedCapsule(p, apex, outerTip, 0.012f, 0.007f), 0.008f);
+                bones = smin(bones, sdTaperedCapsule(p, apex, midTip, 0.011f, 0.007f), 0.008f);
+                bones = smin(bones, sdTaperedCapsule(p, root.lerp(apex, 0.55f), innerTip, 0.010f, 0.007f), 0.008f);
                 /* Thick 10 mm leathery bat-wing membrane webbing spanning between the wing bones! */
                 auto triMembrane = [&](const Vec3& a, const Vec3& b, const Vec3& c3) {
                     const Vec3 ab = b - a, ac = c3 - a, ap = p - a;
@@ -3056,9 +3058,15 @@ float BodyField::gearField(const Vec3& p, int* pieceOut) const {
                     const Vec3 closest = a + ab * s1 + ac * s2;
                     return (p - closest).length() - maxf(0.0055f, layer * 0.72f);
                 };
-                wing = smin(wing, triMembrane(apex, outerTip, midTip), 0.008f);
-                wing = smin(wing, triMembrane(root, apex, midTip), 0.008f);
-                wing = smin(wing, triMembrane(root, midTip, innerTip), 0.008f);
+                float membrane = triMembrane(apex, outerTip, midTip);
+                membrane = smin(membrane, triMembrane(root, apex, midTip), 0.008f);
+                membrane = smin(membrane, triMembrane(root, midTip, innerTip), 0.008f);
+                /* Carve dramatic dark-fantasy scalloped arches along the trailing edge between tips. */
+                const Vec3 scallopOuter = outerTip.lerp(midTip, 0.50f) + Vec3(sx * 0.016f, -0.024f, 0.0f);
+                const Vec3 scallopInner = midTip.lerp(innerTip, 0.50f) + Vec3(0.0f, -0.026f, 0.0f);
+                membrane = smax(membrane, -sdEllipsoid(p - scallopOuter, Vec3(0.042f, 0.055f, 0.060f)), 0.010f);
+                membrane = smax(membrane, -sdEllipsoid(p - scallopInner, Vec3(0.044f, 0.052f, 0.060f)), 0.010f);
+                const float wing = smin(bones, membrane, 0.008f);
                 take(wing, GEAR_DEMON_WINGS);
             }
         }
@@ -3527,9 +3535,9 @@ bool BodyField::boundsApparel(Vec3* lo, Vec3* hi) const {
         boundsFoot(side, &tlo, &thi);
         blo = blo.minv(tlo); bhi = bhi.maxv(thi);
     }
-    const float padXZ = (apparel_.tailWings == 3) ? 0.36f
+    const float padXZ = (apparel_.tailWings == 3 || apparel_.tailWings == 4) ? 0.36f
                       : ((apparel_.tailWings != 0 || apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.hair == 15) ? 0.26f : 0.16f);
-    const float padY = (apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.tailWings == 3) ? 0.24f : 0.10f;
+    const float padY = (apparel_.headgear != 0 || apparel_.earStyle != 0 || apparel_.tailWings == 3 || apparel_.tailWings == 4) ? 0.24f : 0.10f;
     *lo = Vec3(blo.x - padXZ, blo.y - padY, blo.z - padXZ);
     *hi = Vec3(bhi.x + padXZ, bhi.y + padY, bhi.z + padXZ);
     return true;

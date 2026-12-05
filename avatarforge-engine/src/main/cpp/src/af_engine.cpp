@@ -748,7 +748,7 @@ int32_t af_engine_fit_anatomy(af_engine* engine) {
                             const int val = tok[2] - '0';
                             if (tok.compare(0, 2, "hs") == 0) ap.hosiery = std::min(val, 6);
                             else if (tok.compare(0, 2, "hg") == 0) ap.headgear = std::min(val, 8);
-                            else if (tok.compare(0, 2, "tl") == 0) ap.tailWings = std::min(val, 3);
+                            else if (tok.compare(0, 2, "tl") == 0) ap.tailWings = std::min(val, 4);
                             else if (tok.compare(0, 2, "er") == 0) ap.earStyle = std::min(val, 2);
                             else if (tok.compare(0, 2, "mt") == 0) {
                                 ap.mouthMode = std::min(val, 3);

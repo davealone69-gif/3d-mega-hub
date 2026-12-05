@@ -271,14 +271,14 @@ class AppearanceSelectionTest {
             headgear = 1,   // Devil Horns
             earStyle = 2,   // Long Succubus Ears stacked with Horns
             mouthMode = 3,  // Open + Fangs & Tongue
-            tailStyle = 3   // Demon Bat Wings
+            tailStyle = 4   // Scalloped Demon Bat Wings + Devil Spade Tail
         )
         assertTrue(succubus.hasCosmeticFx())
         val prompt = succubus.toSpec().prompt
         assertTrue("Expected Devil Horns tag :hg1 in $prompt", prompt.contains(":hg1"))
         assertTrue("Expected Long Succubus Ears tag :er2 in $prompt", prompt.contains(":er2"))
         assertTrue("Expected Open + Fangs & Tongue tag :mt3 in $prompt", prompt.contains(":mt3"))
-        assertTrue("Expected Demon Bat Wings tag :tl3 in $prompt", prompt.contains(":tl3"))
+        assertTrue("Expected Demon Wings + Devil Tail tag :tl4 in $prompt", prompt.contains(":tl4"))
 
         val restored = AppearanceSelection.fromJsonString(succubus.toJsonString())
         assertEquals(succubus, restored)
@@ -287,7 +287,12 @@ class AppearanceSelectionTest {
         assertEquals(1, succubusPreset.headgear)
         assertEquals(2, succubusPreset.earStyle)
         assertEquals(1, succubusPreset.mouthMode)
-        assertEquals(3, succubusPreset.tailStyle)
+        assertEquals(4, succubusPreset.tailStyle)
+
+        val elenithPreset = StudioPresets.builtIn.first { it.id == "elenith_noir" }.selection
+        assertEquals("713730", elenithPreset.customHairHex)
+        assertEquals(1, elenithPreset.mouthMode)
+        assertEquals(Outfit.CORSET, elenithPreset.outfit)
 
         val elfPreset = StudioPresets.builtIn.first { it.id == "elf_goddess" }.selection
         assertEquals(1, elfPreset.earStyle)

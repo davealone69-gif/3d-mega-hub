@@ -192,7 +192,7 @@ struct CosmeticFx {
     int brows = 0;       /* 0=natural, 1=sharp, 2=cyber slit, 3=bold                       */
     int hosiery = 0;     /* 0=auto, 1=fine net, 2=wide rebel net, 3=garter net, 4=bodystocking, 5=sheer lace, 6=striped */
     int headgear = 0;    /* 0=none, 1=horns, 2=roman, 3=knight, 4=bunny, 5=nurse, 6=crown, 7=visor, 8=elf ears */
-    int tailWings = 0;   /* 0=none, 1=devil tail, 2=bunny tail, 3=demon wings              */
+    int tailWings = 0;   /* 0=none, 1=devil tail, 2=bunny tail, 3=demon wings, 4=wings+tail */
     int hairDipMode = 0; /* 0=none, 1=tip dip-dye, 2=Harley split blue-left / dip-right    */
     bool hasHosieryTint = false;
     Vec3 hosieryTint{0.011f, 0.010f, 0.015f};
@@ -265,7 +265,7 @@ inline CosmeticFx parseCosmeticFx(const char* prompt) {
             else if (k0 == 'b' && k1 == 'w') fx.brows = mini(3, val);
             else if (k0 == 'h' && k1 == 's') fx.hosiery = mini(6, val);
             else if (k0 == 'h' && k1 == 'g') fx.headgear = mini(8, val);
-            else if (k0 == 't' && k1 == 'l') fx.tailWings = mini(3, val);
+            else if (k0 == 't' && k1 == 'l') fx.tailWings = mini(4, val);
             else if (k0 == 'h' && k1 == 'm') fx.hairDipMode = mini(2, val);
         } else {
             break;
@@ -1338,10 +1338,17 @@ void evaluateEye(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut*
         const float furrows = (0.5f + 0.5f * std::sin(t * 28.0f + angWarp * 6.0f)) * smoothstepf(0.45f, 0.85f, t);
         const float limbal = smoothstepf(0.64f, 0.98f, t);
         const float collarette = std::exp(-std::pow((t - 0.32f) / 0.15f, 2.0f));
+        const float maxCh = maxf(base.x, maxf(base.y, base.z));
+        const float minCh = minf(base.x, minf(base.y, base.z));
+        const float fantasyChroma = smoothstepf(0.22f, 0.45f, maxCh - minCh);
         const Vec3 amberHalo = Vec3(0.22f, 0.13f, 0.045f).lerp(Vec3(0.12f, 0.060f, 0.020f), eumelanin);
+        const Vec3 vividHalo = Vec3(minf(1.0f, base.x * 1.65f + 0.06f),
+                                    minf(1.0f, base.y * 1.65f + 0.04f),
+                                    minf(1.0f, base.z * 1.65f + 0.04f));
+        const Vec3 collaretteHue = amberHalo.lerp(vividHalo, fantasyChroma);
 
         albedo = base * (0.68f + 0.72f * stroma);
-        albedo = albedo.lerp(amberHalo * (0.85f + 0.35f * primarySpokes), collarette * 0.40f);
+        albedo = albedo.lerp(collaretteHue * (0.85f + 0.35f * primarySpokes), collarette * lerpf(0.40f, 0.58f, fantasyChroma));
         albedo = albedo * (1.0f - 0.40f * saturate(crypts)) * (1.0f - 0.12f * furrows);
         albedo = albedo.lerp(base * Vec3(0.16f, 0.16f, 0.18f), limbal * 0.92f);
         albedo = albedo.lerp(Vec3(0.008f, 0.008f, 0.010f), saturate((rPupil * 1.18f - radial) / (rPupil * 0.32f)));
@@ -1927,7 +1934,7 @@ void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
     const bool behindPelvis = ctx.m && (s.position.z > ctx.m->hip.centreZ + ctx.m->hip.rz * 0.55f);
 
     /* --- 1. Standalone 3D Headgear / Horns / Ears / Tails / Demon Wings --- */
-    if (part == PART_SHIRT && (ctx.fx.headgear == 1 || ctx.fx.tailWings == 1)) {
+    if (part == PART_SHIRT && (ctx.fx.headgear == 1 || ctx.fx.tailWings == 1 || ctx.fx.tailWings == 4)) {
         /* Curved Demon / Succubus Horns (above crown) & Spade-Tipped Devil Tail (behind pelvis):
            ridged dark obsidian keratin warming to smouldering blood-crimson toward the tip! */
         const float ring = 0.5f + 0.5f * std::sin((s.position.y + s.position.z) * 280.0f);
@@ -1952,19 +1959,28 @@ void evaluateGear(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut
         out->reliefGradient = Vec3((fluff - 0.5f) * 1.4f, (fluff - 0.5f) * 1.4f, 0.0f);
         return;
     }
-    if (ctx.fx.tailWings == 3 && s.position.z > ctx.m->chest.centreZ + 0.04f &&
-        s.position.y > ctx.m->y.waistY - 0.06f && std::fabs(s.position.x) > 0.03f) {
-        /* Sculpted Bat / Succubus Demon Wings: dark obsidian wing-strut bones + crimson-veined membrane! */
-        const float vein = saturate(fbm(ctx.noise, s.position * 52.0f, 3) * 1.3f);
+    if ((ctx.fx.tailWings == 3 || ctx.fx.tailWings == 4) &&
+        (part == PART_TRIM || part == PART_ACCENT) &&
+        s.position.z > ctx.m->chest.centreZ + 0.04f &&
+        s.position.y > ctx.m->y.hipY - 0.08f && std::fabs(s.position.x) > 0.03f) {
+        /* Sculpted Bat / Succubus Demon Wings: dark obsidian chitin struts + crimson-veined
+           translucent bat membrane with organic vascular veins and edge darkening! */
+        const float vein = saturate(fbm(ctx.noise, s.position * 52.0f, 3) * 1.35f);
+        const float microFold = fbm(ctx.noise, s.position * 140.0f, 2) - 0.5f;
+        const float spanFrac = saturate((std::fabs(s.position.x) - 0.06f) / 0.32f);
         if (part == PART_TRIM) {
-            out->albedo = Vec3(0.022f, 0.018f, 0.026f);
-            out->roughness = 0.28f; out->metallic = 0.12f;
+            out->albedo = Vec3(0.018f, 0.014f, 0.022f).lerp(Vec3(0.08f, 0.016f, 0.022f), spanFrac * 0.35f);
+            out->roughness = 0.26f; out->metallic = 0.14f;
+            out->reliefGradient = Vec3(microFold * 0.45f, microFold * 0.35f, 0.0f);
         } else {
-            out->albedo = Vec3(0.045f, 0.012f, 0.020f).lerp(Vec3(0.34f, 0.018f, 0.030f), vein * 0.72f);
-            out->roughness = 0.36f; out->metallic = 0.0f;
-            out->thickness = 0.012f; out->scatterRadius = 0.016f;
+            const Vec3 coreCrimson = Vec3(0.38f, 0.016f, 0.028f);
+            const Vec3 darkEdge = Vec3(0.024f, 0.010f, 0.016f);
+            out->albedo = darkEdge.lerp(coreCrimson, saturate(vein * 0.80f * (1.05f - 0.42f * spanFrac)));
+            out->roughness = lerpf(0.32f, 0.46f, spanFrac); out->metallic = 0.0f;
+            out->thickness = 0.010f; out->scatterRadius = 0.018f;
+            out->reliefGradient = Vec3(microFold * 0.70f, (vein - 0.5f) * 0.65f, 0.0f);
         }
-        out->occlusion = saturate(0.55f + 0.45f * s.curvature);
+        out->occlusion = saturate(0.52f + 0.48f * s.curvature);
         return;
     }
     if (aboveShoulders && ctx.fx.headgear >= 2) {

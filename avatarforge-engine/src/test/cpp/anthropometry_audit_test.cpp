@@ -246,6 +246,7 @@ int main() {
         sucApp.headgear = 1;    /* Devil Horns */
         sucApp.earStyle = 2;    /* Long Swept Succubus Pointed Ears (stacked with Horns!) */
         sucApp.mouthMode = 3;   /* Open + Fangs & Tongue */
+        sucApp.tailWings = 4;   /* Scalloped Demon Bat Wings + Curved Devil Spade Tail stacked! */
         sucApp.openMouth = true;
         sucApp.fangs = true;
         succubusField.setApparel(sucApp);
@@ -278,6 +279,18 @@ int main() {
         check(succubusField.elfEarPublic(earProbe) < 0.020f,
               "long succubus ear blade exists near outer pinna while headgear==1 (Devil Horns)",
               succubusField.elfEarPublic(earProbe) * 1000.0, -20.0, 20.0);
+
+        /* Verify Demon Bat Wings AND Devil Spade Tail BOTH exist simultaneously when tailWings==4. */
+        const float H = m.height;
+        const af::Vec3 wingApex(m.biacromialHalf + 0.125f, m.y.shoulderY + 0.135f,
+                                m.chest.centreZ + m.chest.rz * 0.90f + 0.095f);
+        const af::Vec3 tailBend(0.135f, m.y.hipY - 0.010f * H, m.hip.centreZ + m.hip.rz * 0.92f + 0.145f);
+        check(succubusField.gearPublic(wingApex) < 0.0f,
+              "tailWings==4 builds solid Demon Bat Wing apex",
+              succubusField.gearPublic(wingApex) * 1000.0, -30.0, 0.0);
+        check(succubusField.gearPublic(tailBend) < 0.0f,
+              "tailWings==4 builds solid curved Devil Spade Tail simultaneously with Wings",
+              succubusField.gearPublic(tailBend) * 1000.0, -30.0, 0.0);
 
         af::BodyBuildOptions opts{};
         opts.bodyCell = 0.008f;
