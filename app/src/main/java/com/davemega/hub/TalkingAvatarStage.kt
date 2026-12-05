@@ -50,6 +50,7 @@ import com.davemega.hub.avatarforge.AvatarForgeEngine
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
 import com.davemega.hub.avatarforge.CameraPreset
 import com.davemega.hub.avatarforge.LightingPreset
+import com.davemega.hub.avatarforge.animation.ExpressionPresets
 import com.davemega.hub.avatarforge.animation.SpeechEmotion
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -81,6 +82,7 @@ private val StageBgBottom = Color(0xFF141B2D)
 private val StageCyan = Color(0xFF38BDF8)
 private val StageAmber = Color(0xFFFBBF24)
 private val StageEmerald = Color(0xFF34D399)
+private val StageCrimson = Color(0xFFEF4444)
 private val StageBorder = Color(0xFF23324D)
 
 /**
@@ -109,8 +111,9 @@ fun TalkingAvatarStage(
     var stageView by remember { mutableStateOf<AvatarForgeSurfaceView?>(null) }
     var faceChannelCount by remember(resolvedFile?.absolutePath) { mutableIntStateOf(-1) }
     var rendererHeadline by remember(resolvedFile?.absolutePath) { mutableStateOf("Ready") }
-    var cameraMode by remember { mutableIntStateOf(0) } // 0 = Face Close-Up, 1 = Bust, 2 = Full
+    var cameraMode by remember { mutableIntStateOf(0) } // 0 = Face Close-Up, 1 = Fangs Macro, 2 = Bust, 3 = Full
     var lightingPreset by remember { mutableStateOf(LightingPreset.STUDIO) }
+    var vampireRageActive by remember(resolvedFile?.absolutePath) { mutableStateOf(false) }
     var spawning by remember { mutableStateOf(false) }
     var spawnMessage by remember { mutableStateOf<String?>(null) }
 
@@ -185,6 +188,7 @@ fun TalkingAvatarStage(
                     else -> "LOADING RIG"
                 }
                 val rigBadgeColor = when {
+                    vampireRageActive && faceChannelCount > 0 -> StageCrimson
                     faceChannelCount > 0 -> StageEmerald
                     faceChannelCount == 0 -> StageAmber
                     else -> StageCyan
@@ -197,7 +201,11 @@ fun TalkingAvatarStage(
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (speechController.isSpeaking) {
+                        text = if (vampireRageActive && speechController.isSpeaking) {
+                            "RAGE · ${speechController.activeViseme.name}"
+                        } else if (vampireRageActive) {
+                            "VAMPIRE RAGE · $rigBadgeText"
+                        } else if (speechController.isSpeaking) {
                             "VISEME ${speechController.activeViseme.name} · $rigBadgeText"
                         } else if (speechController.isListening) {
                             "MIC LIVE · $rigBadgeText"
@@ -258,19 +266,39 @@ fun TalkingAvatarStage(
                     }
                 }
 
-                // Framing, lighting & blink controls
+                // Framing, lighting, live Calm <-> Vampire Rage & blink controls
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (faceChannelCount > 0) {
+                        FilterChip(
+                            selected = vampireRageActive,
+                            onClick = {
+                                val next = !vampireRageActive
+                                vampireRageActive = next
+                                stageView?.setExpressionPreset(
+                                    if (next) ExpressionPresets.VAMPIRE_RAGE else ExpressionPresets.NEUTRAL
+                                )
+                            },
+                            label = {
+                                Text(
+                                    if (vampireRageActive) "Rage: ON" else "Calm -> Rage",
+                                    color = if (vampireRageActive) StageCrimson else Color(0xFFE2E8F0),
+                                    fontWeight = if (vampireRageActive) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        )
+                    }
                     OutlinedButton(onClick = {
-                        cameraMode = (cameraMode + 1) % 3
+                        cameraMode = (cameraMode + 1) % 4
                         stageView?.let { v ->
                             when (cameraMode) {
                                 0 -> if (faceChannelCount > 0) v.focusCamera(true) else v.setCameraPreset(CameraPreset.PORTRAIT)
-                                1 -> v.setCameraPreset(CameraPreset.BUST)
+                                1 -> v.setCameraPreset(CameraPreset.MOUTH_MACRO)
+                                2 -> v.setCameraPreset(CameraPreset.BUST)
                                 else -> v.setCameraPreset(CameraPreset.FULL_BODY)
                             }
                         }
@@ -278,7 +306,8 @@ fun TalkingAvatarStage(
                         Text(
                             when (cameraMode) {
                                 0 -> "Cam: Face"
-                                1 -> "Cam: Bust"
+                                1 -> "Cam: Fangs"
+                                2 -> "Cam: Bust"
                                 else -> "Cam: Full"
                             }
                         )

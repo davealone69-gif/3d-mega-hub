@@ -93,4 +93,72 @@ object SpeechVoices {
         if (resolved != null) return resolved
         return if (available.isEmpty()) "No voices reported" else "Engine default"
     }
+
+    /**
+     * Picks the best matching local TTS voice from [available] using ordered lowercase substring
+     * [hints] (e.g. British/feminine local voice IDs), falling back to `null` (engine default)
+     * when none match.
+     */
+    fun pickPreferred(available: List<String>, hints: List<String>): String? {
+        if (available.isEmpty() || hints.isEmpty()) return null
+        val normalized = available.map { it to it.lowercase() }
+        for (hint in hints) {
+            val h = hint.lowercase()
+            normalized.firstOrNull { (_, lower) -> h in lower && "local" in lower }?.let { return it.first }
+            normalized.firstOrNull { (_, lower) -> h in lower }?.let { return it.first }
+        }
+        return null
+    }
+}
+
+/**
+ * 1-tap voice delivery presets tuned for Android `TextToSpeech` (rate, pitch, and optional local
+ * voice preference). Pairs naturally with the 52-channel Talking Stage moods (e.g. Dark Smirk and
+ * Vampire Rage).
+ */
+enum class VoicePersona(
+    val id: String,
+    val label: String,
+    val rate: Float,
+    val pitch: Float,
+    val voiceHints: List<String>
+) {
+    NATURAL(
+        id = "natural",
+        label = "Natural",
+        rate = 1.00f,
+        pitch = 1.00f,
+        voiceHints = emptyList()
+    ),
+    VELVET_GOTHIC(
+        id = "velvet_gothic",
+        label = "Velvet Gothic",
+        rate = 0.86f,
+        pitch = 0.84f,
+        voiceHints = listOf("en-gb-x-gba", "en-gb-x-gbc", "en-gb-x-rjs", "en-gb", "female", "sfg")
+    ),
+    FERAL_VAMPIRE(
+        id = "feral_vampire",
+        label = "Feral Vampire",
+        rate = 0.82f,
+        pitch = 0.68f,
+        voiceHints = listOf("en-gb-x-gba", "en-gb-x-gbc", "en-gb", "female", "en-us")
+    ),
+    CYBER_BRIGHT(
+        id = "cyber_bright",
+        label = "Cyber Bright",
+        rate = 1.10f,
+        pitch = 1.12f,
+        voiceHints = listOf("en-us-x-tpf", "en-us-x-sfg", "en-us", "female")
+    );
+
+    fun toSpeechSettings(availableVoices: List<String>, currentVoiceName: String?): SpeechSettings {
+        val picked = if (voiceHints.isEmpty()) {
+            null
+        } else {
+            SpeechVoices.pickPreferred(availableVoices, voiceHints)
+                ?: SpeechVoices.resolve(availableVoices, currentVoiceName)
+        }
+        return SpeechSettings(rate = rate, pitch = pitch, voiceName = picked).normalized()
+    }
 }

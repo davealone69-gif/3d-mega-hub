@@ -1678,21 +1678,20 @@ bool GlRenderer::setFaceWeights(const float* weights, int count) {
         if (w != faceWeights_[i]) { faceWeights_[i] = w; changed = true; }
     }
     if (changed) faceDirty_ = true;
-    /* Live Vampire Rage shader scalar (0..1) driven automatically from feral snarl ARKit weights
-       (browDown[0,1] + noseSneer[49,50] + lip snarl[33,34,47,48] + jawOpen[24]). Normal human
-       expressions stay at 0.0 while Vampire Rage smoothly ramps 0.0 -> 1.0 at 60 FPS! */
+    /* Live Vampire Rage shader scalar (0..1) driven automatically from the upper-face feral snarl
+       triad (browDown[0,1] + noseSneer[49,50] + eyeSquint[18,19]). Using upper-face channels keeps
+       glowing red eyes & pale raged skin rock-solid at 1.0 even while speaking closed-lip visemes
+       (M/B/P), while all 14 normal human expressions (Angry, Disgust, Snarl, etc.) stay at 0.0! */
     auto smooth01 = [](float e0, float e1, float x) {
         const float t = std::max(0.0f, std::min(1.0f, (x - e0) / (e1 - e0)));
         return t * t * (3.0f - 2.0f * t);
     };
-    const float browDown = 0.5f * (faceWeights_[0] + faceWeights_[1]);
-    const float jawOpen  = faceWeights_[24];
-    const float lowerLip = 0.5f * (faceWeights_[33] + faceWeights_[34]);
-    const float upperLip = 0.5f * (faceWeights_[47] + faceWeights_[48]);
-    const float sneer    = 0.5f * (faceWeights_[49] + faceWeights_[50]);
-    faceRage_ = smooth01(0.45f, 0.90f, sneer)
-              * smooth01(0.45f, 0.90f, browDown)
-              * smooth01(0.30f, 0.78f, 0.45f * upperLip + 0.30f * lowerLip + 0.25f * jawOpen);
+    const float browDown  = 0.5f * (faceWeights_[0] + faceWeights_[1]);
+    const float eyeSquint = 0.5f * (faceWeights_[18] + faceWeights_[19]);
+    const float sneer     = 0.5f * (faceWeights_[49] + faceWeights_[50]);
+    faceRage_ = smooth01(0.74f, 0.94f, sneer)
+              * smooth01(0.74f, 0.94f, browDown)
+              * smooth01(0.50f, 0.66f, eyeSquint);
     return true;
 }
 

@@ -1605,12 +1605,27 @@ fun AvatarStudioScreen(
                 Spacer(Modifier.height(6.dp))
                 FacePanel(appearance, controlsEnabled) { updateAppearance(it) }
                 if (!useFilamentAnimationPreview && faceChannels.isNotEmpty()) {
-                    Text(
-                        "LIVE EXPRESSIONS (${faceChannels.size} ARKit channels)",
-                        color = palette.textMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "LIVE EXPRESSIONS (${faceChannels.size} ARKit channels)",
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val isRage = selectedExpressionPreset.name == ExpressionPresets.VAMPIRE_RAGE.name
+                        CreatorChip(
+                            label = if (isRage) "Rage: ON" else "Calm -> Rage",
+                            selected = isRage
+                        ) {
+                            val next = if (isRage) ExpressionPresets.NEUTRAL else ExpressionPresets.VAMPIRE_RAGE
+                            selectedExpressionPreset = next
+                            avatarView?.setExpressionPreset(next)
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1638,7 +1653,7 @@ fun AvatarStudioScreen(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            SpeechEmotion.entries.take(5).forEach { mood ->
+                            SpeechEmotion.entries.forEach { mood ->
                                 CreatorChip(mood.label, speechController.emotion == mood) {
                                     speechController.emotion = mood
                                 }
@@ -1660,6 +1675,16 @@ fun AvatarStudioScreen(
                                 studioVoiceLine = "Hello there! Think how smooth fifty-two GPU face channels look up close."
                                 avatarView?.focusCamera(true)
                                 speechController.speak(studioVoiceLine)
+                            }
+                            CreatorChip("Vampire Rage", false) {
+                                studioVoiceLine = "Step into the crimson dark and watch my fangs gleam as the hunt begins!"
+                                avatarView?.focusCamera(true)
+                                speechController.speak(studioVoiceLine, SpeechEmotion.FERAL)
+                            }
+                            CreatorChip("Dark Smirk", false) {
+                                studioVoiceLine = "Come a little closer, darling. The night belongs to us."
+                                avatarView?.focusCamera(true)
+                                speechController.speak(studioVoiceLine, SpeechEmotion.SULTRY)
                             }
                             CreatorChip("Surprise", false) {
                                 studioVoiceLine = "Wow, she chose the neon studio lights right now!"

@@ -891,6 +891,20 @@ private fun MegaHubApp(
                     ) {
                         AssistChip(
                             onClick = {
+                                voiceText = "Come a little closer, darling. The night belongs to us."
+                                speechController.speak(voiceText, com.davemega.hub.avatarforge.animation.SpeechEmotion.SULTRY)
+                            },
+                            label = { Text("Sample: Calm Gothic") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                voiceText = "Step into the crimson dark and watch my fangs gleam as the hunt begins!"
+                                speechController.speak(voiceText, com.davemega.hub.avatarforge.animation.SpeechEmotion.FERAL)
+                            },
+                            label = { Text("Sample: Vampire Rage") }
+                        )
+                        AssistChip(
+                            onClick = {
                                 voiceText = "Hello there! Think how smooth fifty-two GPU face channels feel when we talk face to face."
                                 speechController.speak(voiceText)
                             },
@@ -948,6 +962,22 @@ private fun MegaHubApp(
                         speech.describe(),
                         "${availableVoices.size} voice(s) reported by this device's speech engine."
                     )
+                    Text("Voice persona presets", style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VoicePersona.entries.forEach { persona ->
+                            AssistChip(
+                                onClick = {
+                                    updateSpeech(persona.toSpeechSettings(availableVoices, speech.voiceName))
+                                },
+                                label = { Text(persona.label) }
+                            )
+                        }
+                    }
                     Text("Speech rate ${format(speech.rate)}x", style = MaterialTheme.typography.bodySmall)
                     Slider(
                         value = speech.rate.coerceIn(0.5f, 2.0f),

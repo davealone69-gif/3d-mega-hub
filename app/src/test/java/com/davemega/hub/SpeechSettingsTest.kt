@@ -95,4 +95,43 @@ class SpeechSettingsTest {
         assertEquals("No voices reported", SpeechVoices.label(null, emptyList()))
         assertEquals("a", SpeechVoices.label("a", listOf("a")))
     }
+
+    @Test
+    fun pickPreferredPrefersLocalMatchingVoiceAndFallsBackToNull() {
+        val voices = listOf(
+            "en-us-x-sfg-network",
+            "en-gb-x-gba-network",
+            "en-gb-x-gba-local",
+            "fr-fr-x-fra-local"
+        )
+        assertEquals(
+            "en-gb-x-gba-local",
+            SpeechVoices.pickPreferred(voices, listOf("en-gb-x-gba", "en-us"))
+        )
+        assertEquals(
+            "en-us-x-sfg-network",
+            SpeechVoices.pickPreferred(voices, listOf("en-us-x-sfg"))
+        )
+        assertNull(SpeechVoices.pickPreferred(voices, listOf("de-de")))
+        assertNull(SpeechVoices.pickPreferred(emptyList(), listOf("en-gb")))
+    }
+
+    @Test
+    fun voicePersonasProduceNormalizedSettingsAndApplyVoiceHints() {
+        val voices = listOf("en-us-x-sfg-local", "en-gb-x-gba-local")
+
+        val gothic = VoicePersona.VELVET_GOTHIC.toSpeechSettings(voices, null)
+        assertEquals(0.86f, gothic.rate, 0.001f)
+        assertEquals(0.84f, gothic.pitch, 0.001f)
+        assertEquals("en-gb-x-gba-local", gothic.voiceName)
+
+        val feral = VoicePersona.FERAL_VAMPIRE.toSpeechSettings(voices, null)
+        assertTrue(feral.pitch < gothic.pitch)
+        assertEquals("en-gb-x-gba-local", feral.voiceName)
+
+        val natural = VoicePersona.NATURAL.toSpeechSettings(voices, "en-us-x-sfg-local")
+        assertEquals(1.0f, natural.rate, 0.001f)
+        assertEquals(1.0f, natural.pitch, 0.001f)
+        assertNull(natural.voiceName)
+    }
 }

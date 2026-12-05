@@ -104,4 +104,28 @@ class FaceAnimationTest {
         assertFalse("Override must release once eased weights reach zero", animator.hasActiveOverride())
         assertTrue(timeline.durationSeconds > 0.5f)
     }
+
+    @Test
+    fun vampireRageExpressionAndFeralSpeechKeepUpperFaceLockedWithoutFlicker() {
+        assertEquals(ExpressionPresets.VAMPIRE_RAGE, ExpressionPresets.find("vampire_rage"))
+        assertEquals(ExpressionPresets.VAMPIRE_RAGE, ExpressionPresets.find("Vampire Rage"))
+        assertTrue(ExpressionPresets.ALL.contains(ExpressionPresets.VAMPIRE_RAGE))
+
+        val feral = SpeechEmotion.FERAL.resolve("Any line")
+        assertEquals("vampire_rage", feral.preset.name)
+        assertEquals(1.0f, feral.strength, 0.001f)
+        assertEquals("smirk", SpeechEmotion.SULTRY.resolve("Come closer").preset.name)
+        assertEquals("vampire_rage", SpeechEmotion.AUTO.resolve("Watch my fangs gleam in the blood moon!").preset.name)
+
+        // Speaking closed-lip syllables ("mama") in FERAL mode must keep upper-face rage triad high
+        // and suppress polite conversational browInnerUp so GPU glowing crimson eyes never flicker.
+        val animator = FaceAnimator(FaceChannels.ARKIT, seed = 7L)
+        animator.setBlinking(false)
+        animator.speakText("mama bite the night", charsPerSecond = 10f, emotion = SpeechEmotion.FERAL)
+        repeat(12) { animator.tick(0.025f) }
+        assertTrue(animator.weightOf("browDownLeft") > 0.90f)
+        assertTrue(animator.weightOf("noseSneerLeft") > 0.90f)
+        assertTrue(animator.weightOf("eyeSquintLeft") > 0.60f)
+        assertTrue(animator.weightOf("browInnerUp") < 0.01f)
+    }
 }

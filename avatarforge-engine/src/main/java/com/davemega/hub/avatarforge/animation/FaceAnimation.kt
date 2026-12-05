@@ -254,6 +254,8 @@ enum class SpeechEmotion(val label: String) {
     SERIOUS("Serious"),
     EMPATHETIC("Empathetic"),
     PLAYFUL("Playful Wink"),
+    SULTRY("Dark Smirk"),
+    FERAL("Vampire Rage"),
     NEUTRAL("Neutral");
 
     data class Resolved(val preset: ExpressionPreset, val strength: Float)
@@ -266,6 +268,8 @@ enum class SpeechEmotion(val label: String) {
         SERIOUS -> Resolved(ExpressionPresets.ANGRY, 0.28f)
         EMPATHETIC -> Resolved(ExpressionPresets.SAD, 0.38f)
         PLAYFUL -> Resolved(ExpressionPresets.WINK, 0.45f)
+        SULTRY -> Resolved(ExpressionPresets.SMIRK, 0.85f)
+        FERAL -> Resolved(ExpressionPresets.VAMPIRE_RAGE, 1.0f)
         NEUTRAL -> Resolved(ExpressionPresets.NEUTRAL, 0f)
         AUTO -> detectFromText(text)
     }
@@ -281,12 +285,16 @@ enum class SpeechEmotion(val label: String) {
         private val EMPATHY_WORDS = setOf(
             "sorry", "unfortunately", "sad", "apologize", "afraid", "tough", "miss"
         )
+        private val FERAL_WORDS = setOf(
+            "vampire", "fangs", "blood", "bite", "rage", "feral", "curse", "hunt", "prey", "devour", "wrath"
+        )
 
         fun detectFromText(text: String): Resolved {
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return Resolved(ExpressionPresets.NEUTRAL, 0f)
             val words = trimmed.lowercase().split(Regex("[^a-z']+")).filter { it.isNotEmpty() }.toSet()
             return when {
+                words.any { it in FERAL_WORDS } -> Resolved(ExpressionPresets.VAMPIRE_RAGE, 1.0f)
                 words.any { it in SURPRISE_WORDS } -> Resolved(ExpressionPresets.SURPRISED, 0.42f)
                 words.any { it in EMPATHY_WORDS } -> Resolved(ExpressionPresets.SAD, 0.36f)
                 words.any { it in JOY_WORDS } || trimmed.endsWith("!") -> Resolved(ExpressionPresets.SMILE, 0.48f)
@@ -676,7 +684,11 @@ class FaceAnimator(channelNames: List<String>, seed: Long = 1L) {
         }
 
         // Conversational upper-face prosody: subtle brow cadence on open syllables during live speech
-        if (speech > 0f && speechEmotion != SpeechEmotion.NEUTRAL) {
+        // (suppressed during Vampire Rage so her furious brow scowl stays locked down)
+        val suppressBrowLift =
+            (hasExplicitExpr && expression.name == ExpressionPresets.VAMPIRE_RAGE.name) ||
+                speechMood.preset.name == ExpressionPresets.VAMPIRE_RAGE.name
+        if (speech > 0f && speechEmotion != SpeechEmotion.NEUTRAL && !suppressBrowLift) {
             val cadence = 0.5f + 0.5f * sin(currentSpeechClock * 3.2f)
             val innerLift = 0.08f * syllableOpenness + 0.04f * cadence
             val outerLift = 0.05f * syllableOpenness + 0.02f * cadence
