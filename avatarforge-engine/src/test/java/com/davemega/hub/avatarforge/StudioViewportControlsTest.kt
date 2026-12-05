@@ -16,10 +16,12 @@ class StudioViewportControlsTest {
         assertEquals(1, CameraPreset.PORTRAIT.nativeId)
         assertEquals(5, CameraPreset.BUST.nativeId)
         assertEquals(6, CameraPreset.EYES_MACRO.nativeId)
+        assertEquals(7, CameraPreset.MOUTH_MACRO.nativeId)
         assertEquals(0, LightingPreset.STUDIO.nativeId)
         assertEquals(4, LightingPreset.REMBRANDT.nativeId)
         assertEquals(5, LightingPreset.NOIR_RIM.nativeId)
         assertEquals(6, LightingPreset.CYBER_NEON.nativeId)
+        assertEquals(7, LightingPreset.GOTHIC_CRIMSON.nativeId)
         assertEquals(14, HairStyle.UNDERCUT.value)
         assertEquals(listOf(ViewportDragMode.ROTATE, ViewportDragMode.ZOOM, ViewportDragMode.PAN), ViewportDragMode.entries.toList())
     }

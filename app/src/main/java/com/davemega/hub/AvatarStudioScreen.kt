@@ -1906,6 +1906,9 @@ fun AvatarStudioScreen(
                         avatarSpeed = spd
                         avatarView?.setAnimationSpeed(spd)
                     },
+                    onSeekAvatar = { sec ->
+                        avatarView?.seekAnimation(sec)
+                    },
                     onLaunchMotionPicker = { motionPicker.launch(arrayOf("*/*")) },
                     remoteMotionUrl = remoteMotionUrl,
                     onRemoteMotionUrlChange = { remoteMotionUrl = it.take(4_096) },
@@ -2895,6 +2898,7 @@ private fun MotionAndVideoPanel(
     onToggleAvatarLoop: () -> Unit,
     avatarSpeed: Float,
     onSetAvatarSpeed: (Float) -> Unit,
+    onSeekAvatar: (Float) -> Unit = {},
     onLaunchMotionPicker: () -> Unit,
     remoteMotionUrl: String = "",
     onRemoteMotionUrlChange: (String) -> Unit = {},
@@ -3038,6 +3042,23 @@ private fun MotionAndVideoPanel(
                     CreatorChip(entry.label, overlayClip == entry.index) { onSelectOverlay(entry.index) }
                 }
             }
+        }
+        val activeEntry = remember(avatarLibrary, avatarClip) {
+            avatarLibrary.entries.firstOrNull { it.index == avatarClip }
+        }
+        val activeDuration = activeEntry?.durationSeconds ?: 0f
+        if (avatarClip != AvatarForgeSurfaceView.NO_ANIMATION && activeDuration > 0.05f) {
+            val wrappedTime = ((avatarPlaybackState.timeSeconds % activeDuration) + activeDuration) % activeDuration
+            Text(
+                "Seek · ${activeEntry?.label ?: "Clip"} · ${"%.2f".format(wrappedTime)} / ${"%.2f".format(activeDuration)} s",
+                fontSize = 10.5.sp
+            )
+            Slider(
+                value = wrappedTime.coerceIn(0f, activeDuration),
+                onValueChange = { sec -> onSeekAvatar(sec.coerceIn(0f, activeDuration)) },
+                valueRange = 0f..activeDuration,
+                enabled = controlsEnabled && !mp4Exporting
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

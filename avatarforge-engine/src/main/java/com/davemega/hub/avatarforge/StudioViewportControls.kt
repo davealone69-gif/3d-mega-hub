@@ -10,6 +10,7 @@ enum class CameraPreset(val nativeId: Int, val label: String) {
     BUST(5, "Bust"),
     PORTRAIT(1, "Portrait"),
     EYES_MACRO(6, "Eyes"),
+    MOUTH_MACRO(7, "Fangs"),
     THREE_QUARTER(2, "3/4"),
     PROFILE(3, "Side"),
     BACK(4, "Back"),
@@ -26,6 +27,7 @@ enum class LightingPreset(val nativeId: Int, val label: String) {
     NOIR_RIM(5, "Noir Rim"),
     OVERCAST(3, "Overcast"),
     CYBER_NEON(6, "Cyber Neon"),
+    GOTHIC_CRIMSON(7, "Gothic Crimson"),
 }
 
 /**

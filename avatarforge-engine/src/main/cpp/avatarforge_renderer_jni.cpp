@@ -875,6 +875,14 @@ Java_com_davemega_hub_avatarforge_AvatarForgeSurfaceView_nativeSetCameraPreset(
             cam.distance = std::max(session->minDistance, std::max(dy * 0.24f, dz * 1.05f));
             break;
         }
+        case 7: { // Mouth / Fangs Macro (ultra close-up on lips, sculpted bilateral little fangs & tongue)
+            cam.targetY = session->boundsMin[1] + dy * 0.858f;
+            cam.yawDeg = std::fmod(baseYaw - 4.0f + 360.0f, 360.0f);
+            cam.pitchDeg = -1.0f;
+            cam.fovDeg = 20.0f;
+            cam.distance = std::max(session->minDistance, std::max(dy * 0.21f, dz * 0.92f));
+            break;
+        }
         default: // 0 = Full Body
             break;
     }
@@ -946,6 +954,16 @@ void applyStudioLighting(NativeAvatarSession* session) {
             opt.turbidity = 2.1f;
             opt.environmentIntensity = 0.36f;
             opt.exposure = 0.84f;
+            opt.enableBloom = true;
+            break;
+        }
+        case 7: { // Gothic Crimson (moody low-angle dark-fantasy key + strong specular rim for obsidian plate & wings)
+            opt.sunAzimuthDeg = baseAz + 124.0f;
+            opt.sunElevationDeg = 14.0f;
+            opt.sunIntensity = 2.45f;
+            opt.turbidity = 4.6f;
+            opt.environmentIntensity = 0.28f;
+            opt.exposure = 0.82f;
             opt.enableBloom = true;
             break;
         }

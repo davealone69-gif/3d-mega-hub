@@ -1370,7 +1370,7 @@ fun StudioAppearanceInspector(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                listOf(CameraPreset.PORTRAIT, CameraPreset.THREE_QUARTER, CameraPreset.PROFILE, CameraPreset.BACK, CameraPreset.FULL_BODY)
+                listOf(CameraPreset.PORTRAIT, CameraPreset.MOUTH_MACRO, CameraPreset.THREE_QUARTER, CameraPreset.PROFILE, CameraPreset.BACK, CameraPreset.FULL_BODY)
                     .forEach { cam ->
                         val active = selectedCameraPreset == cam
                         Box(

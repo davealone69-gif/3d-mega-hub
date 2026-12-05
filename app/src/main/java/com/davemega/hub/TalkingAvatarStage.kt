@@ -286,7 +286,8 @@ fun TalkingAvatarStage(
                     OutlinedButton(onClick = {
                         val next = when (lightingPreset) {
                             LightingPreset.STUDIO -> LightingPreset.CYBER_NEON
-                            LightingPreset.CYBER_NEON -> LightingPreset.REMBRANDT
+                            LightingPreset.CYBER_NEON -> LightingPreset.GOTHIC_CRIMSON
+                            LightingPreset.GOTHIC_CRIMSON -> LightingPreset.REMBRANDT
                             else -> LightingPreset.STUDIO
                         }
                         lightingPreset = next
