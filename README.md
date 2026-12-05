@@ -905,3 +905,30 @@ Fresh same-SHA artifacts:
 **Required production test: MISSING.** No dedicated runtime workflow run is associated with this exact SHA. The normal CI renderer uses imported GLB smoke only. APK was not downloaded from the artifact and inspected on this run; package ID, certificate/signature and APK SHA-256 are therefore **UNVERIFIED**. Artifact ZIP digest cannot stand in for APK inspection.
 
 Readiness remains **NOT READY**: required generated-GLB-to-production-GLES-SurfaceView instrumentation is absent. No application source changed; no merge, force-push or branch creation; `main` untouched. This README evidence commit changes the branch head, so all run/artifact evidence above applies only to `47196b1f050257690b486b437c198efeafcf5c0c`; fresh exact-head runs are required after this update.
+
+
+## Exact-head APK monitor update — 2026-12-05 (inspected SHA `7e2951de9d39547cd8c4cef497377b1dde57afcd`)
+
+**Decision: NOT READY.** Fresh PR #9 metadata confirms open/unmerged, base `main`, head `integration/avatarforge-renderer-port`. PR head and branch head match `7e2951de9d39547cd8c4cef497377b1dde57afcd`.
+
+Repository-wide Actions run query filtered by exact `head_sha` returned two runs (event `push`; pull_request-specific query returned none):
+
+- [Android CI #47273286372](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47273286372): **SUCCESS**. Jobs all successful: Debug APK build [144840845709], Unit tests [144840845810], Android lint [144840845862], Release R8/minification [144840845952], AvatarForge GLES GLB render smoke [144840845969], Native C++ regression [144840846154].
+- Renderer job [144840845969](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47273286372/job/144840845969) logs show 3/3 instrumentation tests passed, ending “PASS: all three instrumented renderer tests passed; imported GLB PixelCopy JSON and PNG evidence captured.” The executed step is explicitly **Run real imported-GLB AvatarForge GLES renderer test**. It is not the required generated-GLB production SurfaceView runtime test.
+- [Release preview and Android emulator smoke #47273286438](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47273286438): **SUCCESS**. Emulator install/launch job [144840843658] and ephemeral CI-key signed preview job [144840844031] passed. Neither substitutes for the production generated-avatar renderer gate.
+
+Exact-SHA artifacts:
+- Debug APK [artifact 15812256824](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47273286372/artifacts/15812256824), run #47273286372, exact source SHA; archive size 32,686,525 bytes, artifact digest `sha256:1904a63ea0dc0ebfb0ebfff11509fcef670ced8891645164d025a73981c4f222`.
+- Renderer evidence [artifact 15812012827](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47273286372/artifacts/15812012827), same run/head; archive digest `sha256:af2973cfe3e577f067f0c01cbf1ef20533ba4046405f9c9c0ad1de29f7be0725`.
+
+Debug APK was downloaded and inspected:
+- APK entry: `app-debug.apk`, 72,919,198 bytes.
+- Binary Android manifest package ID: **`com.davemega.hub`**.
+- APK SHA-256: **`efdc0b9315e6e40f307cf7aa6add567e3817b69a3a03f8f0287e886f718eedaa`**.
+- APK v2 signing block is present. **Certificate identity and cryptographic APK signature verification: UNVERIFIED** in this monitor run (no apksigner/APK signature verifier available in the inspection runtime). Do not infer signature validity from build success or the presence of a signing block.
+
+Required production test **MISSING on this SHA**. The branch contains `.github/workflows/avatarforge-generated-runtime.yml`, whose script runs `GeneratedAvatarRuntimeTest`; it is not among the exact-SHA workflow runs. Normal Android CI still selects the imported-GLB smoke. The dedicated workflow supports manual dispatch, but no run is associated with this SHA.
+
+**NOT READY:** build jobs PASS; same-SHA APK artifact PRESENT and downloaded; APK package ID and file hash inspected; APK signing identity/signature not fully verified; production generated-GLB-to-GLES SurfaceView test missing. Do not distribute this as the first ready test APK.
+
+This update is documentation-only. No app source changed; PR #9 remains open/unmerged, `main` untouched, no branch created and no force-push. This README commit changes the head; evidence above applies only to `7e2951de9d39547cd8c4cef497377b1dde57afcd`. Require fresh exact-head workflows after the documentation commit.
