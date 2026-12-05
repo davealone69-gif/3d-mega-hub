@@ -785,10 +785,13 @@ void Rig::buildBlendshapes(const BodyField& field, const Mesh& mesh) {
     stampK("browInnerUp", browSkinC, Vec3(m.eyeRadius * 2.6f, headH * 0.045f, m.head.rz * 0.55f), Vec3(0.0f, headH * 0.022f, -headH * 0.004f));
     stampK("cheekPuff", Vec3(0, m.mouthY, mouthSkinZ), Vec3(m.faceWidth * 0.62f, headH * 0.20f, m.head.rz * 0.95f),
            Vec3(m.faceWidth * 0.10f, 0.0f, -headH * 0.012f), Vec3(0, 0, 0), AF_FACE_KERNEL_MIRROR_X);
-    /* The tongue is a separate island; the channel moves it forward and down. The region is a
-       box: in front of z = -0.4 skull radii, from 0.09 head heights below the mouth to 0.04 above. */
-    stampK("tongueOut", Vec3(0.0f, m.mouthY - headH * 0.025f, -m.head.rz * 0.4f - 5.0f), Vec3(10.0f, headH * 0.065f, 5.0f),
-           Vec3(0.0f, -headH * 0.020f, -headH * 0.055f), Vec3(0, 0, 0), AF_FACE_KERNEL_BOX);
+    /* Isolate tongueOut strictly inside the oral cavity behind the vermilion lips & dental arch:
+       smooth ellipsoid falloff extends only the sculpted tongue forward and slightly down through
+       the parted lips without pulling outer lips, upper canine fangs, or cheek skin! */
+    stampK("tongueOut",
+           Vec3(0.0f, m.mouthY - headH * 0.014f, mouthSkinZ + m.head.rz * 0.24f),
+           Vec3(lip * 0.34f, headH * 0.022f, m.head.rz * 0.22f),
+           Vec3(0.0f, -headH * 0.014f, -headH * 0.085f));
     std::stable_sort(face.kernels.begin(), face.kernels.end(),
                      [](const FaceKernel& a, const FaceKernel& b) { return a.channel < b.channel; });
     faceRig_ = face;

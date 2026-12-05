@@ -335,5 +335,7 @@ class AppearanceSelectionTest {
         )
         assertEquals("Royal Ram Horns", CreatorLabels.headgearOptions[9])
         assertEquals("Feathered Wings", CreatorLabels.tailOptions[5])
+        val glowRed = AppearanceCatalogue.eyeColours.first { it.label == "Glowing Red" }
+        assertTrue("Glowing Red iris must exceed HDR emissive chroma threshold", glowRed.r - glowRed.g > 0.62f)
     }
 }

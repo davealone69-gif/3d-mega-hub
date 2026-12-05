@@ -668,6 +668,33 @@ int main(int argc, char** argv) {
             check(upper > 0 && lower > 0 && upperMoves < 0.0005f, "jawOpen leaves the upper lip where it is");
             check(lowerDrop > 0.010f, "jawOpen drops the lower lip by more than 10 mm: the mouth opens");
         }
+        /* tongueOut: protrudes interior tongue forward cleanly without pulling outer lips or cheeks. */
+        {
+            const int tongueOut = channel("tongueOut");
+            check(tongueOut >= 0, "tongueOut channel exists");
+            std::fill(weights.begin(), weights.end(), 0.0f);
+            weights[static_cast<size_t>(tongueOut)] = 1.0f;
+            const int count = af_engine_pack_face(gen, weights.data(), channels, packed.data(), kMax, box);
+            check(count == 1, "tongueOut packs a single interior ellipsoid kernel");
+            const int flags = static_cast<int>(packed[7] + 0.5f);
+            check((flags & 4) == 0, "tongueOut does not use an oversized rigid AF_FACE_KERNEL_BOX");
+            /* At the interior tongue centre the kernel pushes forward (-Z) by > 12 mm. */
+            const float tongueCentre[3] = {packed[0], packed[1], packed[2]};
+            float td[3] = {0, 0, 0};
+            af_face_evaluate_packed(packed.data(), count, box, tongueCentre, td);
+            check(td[2] < -0.012f, "tongueOut protrudes the tongue centre forward by > 12 mm");
+            /* Outer vermilion lip & lateral cheek points stay completely untouched (0.0 mm). */
+            float outerLipMax = 0.0f;
+            for (int i = 0; i < V; ++i) {
+                const float* p = restVerts[static_cast<size_t>(i)].pos;
+                if (std::fabs(p[0]) > 0.032f && std::fabs(p[1] - packed[1]) < 0.025f) {
+                    float d[3] = {0, 0, 0};
+                    af_face_evaluate_packed(packed.data(), count, box, p, d);
+                    outerLipMax = std::max(outerLipMax, length(V3(d[0], d[1], d[2])));
+                }
+            }
+            check(outerLipMax < 1e-5f, "tongueOut leaves cheek & outer mouth-corner skin untouched");
+        }
         /* Several channels at once add up. */
         {
             std::fill(weights.begin(), weights.end(), 0.0f);

@@ -1352,8 +1352,9 @@ void evaluateEye(const MaterialContext& ctx, const SurfaceSample& s, SurfaceOut*
         albedo = albedo * (1.0f - 0.40f * saturate(crypts)) * (1.0f - 0.12f * furrows);
         albedo = albedo.lerp(base * Vec3(0.16f, 0.16f, 0.18f), limbal * 0.92f);
         albedo = albedo.lerp(Vec3(0.008f, 0.008f, 0.010f), saturate((rPupil * 1.18f - radial) / (rPupil * 0.32f)));
-        /* Subtle upper-eyelid shadow across the top of the iris for a relaxed, focused gaze! */
-        albedo = albedo * (1.0f - 0.35f * smoothstepf(r * 0.10f, r * 0.46f, radialVec.y));
+        /* Subtle upper-eyelid shadow across the top of the iris for a relaxed, focused gaze
+           (eased on high-chroma glowing fantasy irises so crimson/arcane eyes stay radiant). */
+        albedo = albedo * (1.0f - lerpf(0.35f, 0.12f, fantasyChroma) * smoothstepf(r * 0.10f, r * 0.46f, radialVec.y));
         roughness = 0.18f;
         const float fibreGrad = std::cos(aW * 54.0f) * (1.0f - limbal) * 0.18f;
         out->reliefGradient = Vec3(fibreGrad * -std::sin(angle), fibreGrad * std::cos(angle), 0.0f);

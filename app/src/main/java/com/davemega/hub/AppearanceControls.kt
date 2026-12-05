@@ -145,6 +145,7 @@ object AppearanceCatalogue {
         Colour("Violet", 0.360f, 0.080f, 0.800f),
         Colour("Cyber Cyan", 0.040f, 0.650f, 0.850f),
         Colour("Blood Crimson", 0.780f, 0.030f, 0.045f),
+        Colour("Glowing Red", 0.960f, 0.020f, 0.025f),
         Colour("Molten Gold", 0.840f, 0.520f, 0.040f),
         Colour("Emerald Venom", 0.050f, 0.720f, 0.220f),
         Colour("Silver Moon", 0.680f, 0.740f, 0.820f)
