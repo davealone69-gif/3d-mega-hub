@@ -1,0 +1,60 @@
+name: GLB asset gate
+
+on:
+  push:
+    branches: [main, "work/**", "fix/**", "integration/**", "arena/**"]
+  pull_request:
+    branches: [main, "work/**", "fix/**", "integration/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  asset-gate:
+    name: Static GLB contract audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test the auditor and gate behavior
+        run: python3 tools/test_glb_audit.py
+
+      - name: Gate every tracked GLB asset
+        shell: bash
+        env:
+          REPORT_DIR: ${{ runner.temp }}/glb-audit-reports
+        run: |
+          set -uo pipefail
+          mkdir -p "$REPORT_DIR"
+          mapfile -d '' -t glbs < <(git ls-files -z -- '*.glb' '*.GLB')
+          if ((${#glbs[@]} == 0)); then
+            echo "No tracked GLB assets; nothing to gate."
+            exit 0
+          fi
+
+          failed=0
+          for path in "${glbs[@]}"; do
+            key=$(printf '%s' "$path" | sha256sum | cut -c1-16)
+            echo "::group::GLB audit $key"
+            printf 'Auditing path: %q\n' "$path"
+            if python3 tools/glb_audit.py "$path" --gate --quiet \
+                --md "$REPORT_DIR/$key.md" --json "$REPORT_DIR/$key.json"; then
+              echo "Gate passed ($key)."
+            else
+              rc=$?
+              echo "Gate failed ($key; exit $rc)."
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+      - name: Upload static audit reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: glb-contract-audits
+          path: ${{ runner.temp }}/glb-audit-reports/*
+          if-no-files-found: ignore

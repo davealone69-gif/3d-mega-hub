@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import com.davemega.hub.avatarforge.AfHumanKitValidator
+import com.davemega.hub.avatarforge.AvatarAssetFormat
 import com.davemega.hub.avatarforge.AvatarForgeEngine
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
 import com.davemega.hub.avatarforge.AvatarRegionNames
@@ -165,11 +167,14 @@ fun AvatarStudioScreen(
     var rendererStatus by remember { mutableStateOf("Studio viewport ready.") }
     var telemetryLines by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    val importedFile = avatarUri?.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf { it.isFile }
-    val fileSummary = remember(avatarUri) { importedFile?.let { GlbPreviewRouting.summarize(it) } }
-    var useFilamentAnimationPreview by remember(avatarUri, pixelDiagnosticPath) {
+    val importedFile = remember(avatarUri) { resolveTalkingAvatarAsset(context, avatarUri) }
+    val isHumanKitFile = remember(avatarUri) { importedFile?.let(AfHumanKitValidator::isAfHumanKit) == true }
+    val fileSummary = remember(avatarUri, isHumanKitFile) {
+        if (isHumanKitFile) null else importedFile?.let { GlbPreviewRouting.summarize(it) }
+    }
+    var useFilamentAnimationPreview by remember(avatarUri, pixelDiagnosticPath, isHumanKitFile) {
         val isActiveDiagnostic = pixelDiagnosticPath != null && avatarUri?.path == pixelDiagnosticPath
-        mutableStateOf(!isActiveDiagnostic && GlbPreviewRouting.opensInAnimationPreview(fileSummary))
+        mutableStateOf(!isHumanKitFile && !isActiveDiagnostic && GlbPreviewRouting.opensInAnimationPreview(fileSummary))
     }
 
     // Studio appearance, undo/redo history, presets & HSV recent swatches
@@ -305,7 +310,7 @@ fun AvatarStudioScreen(
     val generating = generationJob?.isActive == true
     val controlsEnabled = !generating && !isImporting && !mp4Exporting && !boothExporting && !isImportingMotion
     val isDiagnosticActive = pixelDiagnosticPath != null && avatarUri?.path == pixelDiagnosticPath
-    val isStaticImportedMesh = importedFile != null &&
+    val isStaticImportedMesh = importedFile != null && !isHumanKitFile &&
         (fileSummary?.skinCount ?: 0) == 0 &&
         liveJointCount == 0 &&
         !isDiagnosticActive
@@ -919,6 +924,7 @@ fun AvatarStudioScreen(
                             AvatarForgeSurfaceView(
                                 context = viewContext,
                                 glbFile = importedFile,
+                                assetFormat = if (isHumanKitFile) AvatarAssetFormat.AF_HUMAN_KIT else AvatarAssetFormat.GLB,
                                 verifyVisiblePixels = shouldVerifyPixels,
                                 preferVulkan = false,
                                 allowLiveRig = !isDiagnosticSession,
@@ -937,7 +943,11 @@ fun AvatarStudioScreen(
                                 },
                                 onTelemetry = { snapshot ->
                                     val lines = snapshot.summaryLines() +
-                                        EvidenceIdentity.summaryLines(viewContext, importedFile)
+                                        EvidenceIdentity.summaryLines(
+                                            viewContext,
+                                            importedFile,
+                                            if (isHumanKitFile) AvatarAssetFormat.AF_HUMAN_KIT else AvatarAssetFormat.GLB
+                                        )
                                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                                         if (viewportActive.get()) telemetryLines = lines
                                     }
@@ -986,7 +996,7 @@ fun AvatarStudioScreen(
                         },
                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
                     )
-                } else {
+                } else if (importedFile != null) {
                     AndroidView(
                         factory = { viewContext ->
                             FilamentPreviewView(viewContext).apply {
@@ -1011,6 +1021,24 @@ fun AvatarStudioScreen(
                         },
                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
                     )
+                } else {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            if (avatarUri == null) "Import your model to begin" else "Selected model unavailable",
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            "Rendering and chat use the same saved model. No sample is loaded.",
+                            color = palette.textPrimary
+                        )
+                        Button(onClick = onImport, enabled = !isImporting) {
+                            Text(if (isImporting) "Importing…" else "Import model")
+                        }
+                    }
                 }
             }
 
@@ -1654,7 +1682,8 @@ fun AvatarStudioScreen(
                     motionImportStatus = motionImportStatus,
                     controlsEnabled = controlsEnabled,
                     importedFile = importedFile,
-                    canAutoRig = importedFile != null && !GlbPreviewRouting.isAvatarForgeExport(fileSummary) && engineHealth.usable,
+                    canAutoRig = importedFile != null && !isHumanKitFile &&
+                        !GlbPreviewRouting.isAvatarForgeExport(fileSummary) && engineHealth.usable,
                     isAutoRigging = isAutoRigging,
                     onAutoRig = ::triggerAutoRigImported
                 )
@@ -1701,7 +1730,7 @@ fun AvatarStudioScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("IMPORT GLB / CLOUD DROPBOX & TEXT GENERATOR", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("IMPORT GLB / AFHKIT01 HUMAN / CLOUD", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text("Current model: $avatarName", color = palette.textMuted, fontSize = 11.sp)
             if (importStatus.isNotBlank()) {
                 Text(importStatus, color = palette.accent, fontSize = 11.sp)
@@ -1710,8 +1739,8 @@ fun AvatarStudioScreen(
                 palette = palette,
                 dropboxState = dropboxState,
                 onUpdateDropboxState = ::updateDropboxState,
-                currentGlbFile = importedFile,
-                suggestedExportName = importedFile?.let(::suggestedGlbExportName) ?: "avatar_export.glb",
+                currentGlbFile = importedFile?.takeUnless { isHumanKitFile },
+                suggestedExportName = importedFile?.takeUnless { isHumanKitFile }?.let(::suggestedGlbExportName) ?: "avatar_export.glb",
                 controlsEnabled = controlsEnabled,
                 onImportChooseApp = onImportChooseApp,
                 onImportDocumentPicker = onImport,
@@ -1743,7 +1772,7 @@ fun AvatarStudioScreen(
             )
             if (avatarUri != null) {
                 OutlinedButton(onClick = onRemove, enabled = controlsEnabled, modifier = Modifier.fillMaxWidth()) {
-                    Text("Reset Model to Built-In Sample")
+                    Text("Clear selected model")
                 }
             }
             OutlinedTextField(
@@ -1761,7 +1790,7 @@ fun AvatarStudioScreen(
             ) {
                 Text(if (isImporting) "Downloading GLB…" else "Download & Render URL")
             }
-            if (importedFile != null && !GlbPreviewRouting.isAvatarForgeExport(fileSummary)) {
+            if (importedFile != null && !isHumanKitFile && !GlbPreviewRouting.isAvatarForgeExport(fileSummary)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1896,7 +1925,13 @@ fun AvatarStudioScreen(
                 Text(if (generating) "Generating…" else "Generate from Prompt")
             }
             Text("ENGINE TELEMETRY: $rendererStatus", color = palette.textMuted, fontSize = 10.sp)
-            telemetryLines.take(4).forEach { line ->
+            telemetryLines.filterIndexed { index, line ->
+                index < 4 || line.startsWith("Load:") || line.startsWith("Morph response:") ||
+                    line.startsWith("GPU bytes requested:") || line.startsWith("Memory:") ||
+                    line.startsWith("Thermal:") || line.startsWith("Build ") ||
+                    line.startsWith("Installed APK SHA-256") ||
+                    line.startsWith("AFHKIT01 kit SHA-256") || line.startsWith("Asset SHA-256")
+            }.forEach { line ->
                 Text(line, color = palette.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
             }
             diagnosticScreenshot?.takeIf { it.isFile }?.let { screenshot ->
@@ -2294,7 +2329,7 @@ fun AvatarStudioScreen(
                             Text("LOAD OUTFIT", color = palette.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                         }
 
-                        if (importedFile != null) {
+                        if (importedFile != null && !isHumanKitFile) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(9.dp))
@@ -2318,7 +2353,7 @@ fun AvatarStudioScreen(
                                 .clickable(enabled = engineHealth.usable && controlsEnabled) {
                                     if (needsRender) {
                                         triggerGenerateAvatar(appearance)
-                                    } else if (importedFile != null) {
+                                    } else if (importedFile != null && !isHumanKitFile) {
                                         dropboxExportTargetFile = importedFile
                                     }
                                 }
@@ -2516,7 +2551,7 @@ fun AvatarStudioScreen(
                                 letterSpacing = 0.6.sp
                             )
                         }
-                        if (importedFile != null) {
+                        if (importedFile != null && !isHumanKitFile) {
                             Box(
                                 modifier = Modifier
                                     .height(50.dp)

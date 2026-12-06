@@ -1,9 +1,16 @@
 # AGENTS.md: the machine, for anyone (human or agent) who will work on it
 
+**Current continuation entry point:** [HANDOVER_START_HERE.md](HANDOVER_START_HERE.md),
+[full handover](docs/CONTINUATION_HANDOVER.md), and
+[branch audit](docs/audits/EL_BRANCH_AND_CHAT_READINESS.md). These clarify current owner
+decisions and readiness; historical branch/build claims below do not certify El.
+
 Read this first. It says what the repository is, how the parts fit, how to build and test, what has been measured and where, and which mistakes have already been made.
 
 - Checked against the source at commit `2920265` (engine and creator), `96152cd` (imported models, glTF viewer, CI screenshots) and `ff9e6ba` (clips of imported files, model tools) on 2026-11-15.
-- The plan for reaching photoreal avatars is a separate file: [docs/PHOTOREAL_UPGRADE_PLAN.md](docs/PHOTOREAL_UPGRADE_PLAN.md).
+- The original architecture plan for reaching photoreal avatars is [docs/PHOTOREAL_UPGRADE_PLAN.md](docs/PHOTOREAL_UPGRADE_PLAN.md). For the current source and bundled/generated GLB evidence, use [docs/PHOTOREAL_AUDIT_2026-12-03.md](docs/PHOTOREAL_AUDIT_2026-12-03.md); the plan's 2026-11-15 status notes are historical.
+- A stdlib-only static GLB auditor, `--gate` mode, and synthetic regression fixture are in [tools/glb_audit.py](tools/glb_audit.py), [tools/glb_audit_selftest_fixture.py](tools/glb_audit_selftest_fixture.py), and [tools/test_glb_audit.py](tools/test_glb_audit.py). [`.github/workflows/asset-audit.yml`](.github/workflows/asset-audit.yml) gates tracked GLBs; scope and limits are in [docs/GLB_AUDIT_SELFTEST_REPORT.md](docs/GLB_AUDIT_SELFTEST_REPORT.md).
+- The offline CC0/Apache human-kit compiler is [tools/compile_cc0_human_kit.py](tools/compile_cc0_human_kit.py), with stdlib-only synthetic tests in [tools/test_compile_cc0_human_kit.py](tools/test_compile_cc0_human_kit.py). Its local compilation spike and current no-runtime-loader limitation are recorded in [docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md](docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md).
 - The item-by-item inventory with evidence links is [docs/AVATAR_ASSETS_ANIMATION_MASTER.html](docs/AVATAR_ASSETS_ANIMATION_MASTER.html). The current results are in [README.md](README.md).
 
 ## 1. What this is
@@ -148,10 +155,11 @@ build/host/af_host_probe --sex female --build 2 --hair 3 --outfit 1 --height 1.7
 
 Android: `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` (JDK 21, SDK 35, NDK 26.1.10909125, CMake 3.22.1). See [BUILD_AND_VERIFY.md](BUILD_AND_VERIFY.md).
 
-CI, five workflows:
+CI, six workflows:
 
 | Workflow file | What it proves | Starts by itself on a PR into the integration branch |
 |---|---|---|
+| `asset-audit.yml` | Static contract gate and regression tests for every tracked GLB; warnings remain advisory, and no device/render quality is claimed | Yes |
 | `android.yml` | Unit tests, lint, native C++ tests, model tools self-test, R8, debug APK, render smoke on an emulator (five instrumented tests: four on the app's own renderer, one on the glTF viewer) | No: dispatch it |
 | `avatarforge-diagnostic-apk.yml` | Host tests; builds the debug APK and verifies generated-avatar pixels on an emulator; downloads the artifact again and inspects the APK | No: dispatch it |
 | `avatarforge-generated-runtime.yml` | Generate, draw through the production view, pixel check, animation check | Yes |

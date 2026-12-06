@@ -24,6 +24,7 @@ add_library(afcore SHARED
     src/af_json.cpp
     src/af_image.cpp
     src/af_isosurface.cpp
+    src/af_kit_loader.cpp
     src/af_png.cpp
     src/af_png_decode.cpp
     src/af_prompt.cpp
@@ -89,6 +90,11 @@ endif()
 if(BUILD_TESTING AND NOT ANDROID)
     find_package(Threads REQUIRED)
     enable_testing()
+    add_executable(af_portrait_camera_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/portrait_camera_test.cpp)
+    target_include_directories(af_portrait_camera_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/render ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME portrait_camera_regression COMMAND af_portrait_camera_test)
     add_executable(af_native_sampling_test
         ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/native_sampling_test.cpp)
     target_include_directories(af_native_sampling_test PRIVATE
@@ -276,5 +282,24 @@ if(BUILD_TESTING AND NOT ANDROID)
     target_include_directories(af_autorig_cli PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(af_autorig_cli PRIVATE afcore)
+
+    # Optional real-bundle acceptance test. CI without the separately supplied asset skips it;
+    # local owners can set AF_HUMAN_KIT_BUNDLE_PATH to run the exact production decoder/ABI path.
+    set(AF_HUMAN_KIT_BUNDLE_PATH
+        "${AF_REPO_ROOT}/build/cc0-human-kit/af_human_kit.bin"
+        CACHE FILEPATH "AFHKIT01 bundle for the optional native runtime acceptance test")
+    if(EXISTS "${AF_HUMAN_KIT_BUNDLE_PATH}")
+        add_executable(af_kit_runtime_test
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../test/cpp/af_kit_runtime_test.cpp)
+        target_include_directories(af_kit_runtime_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/include)
+        target_link_libraries(af_kit_runtime_test PRIVATE afcore)
+        add_test(NAME afhuman_kit_runtime
+            COMMAND af_kit_runtime_test
+                "${AF_HUMAN_KIT_BUNDLE_PATH}"
+                "${CMAKE_CURRENT_BINARY_DIR}/af_human_kit_runtime.glb")
+        set_tests_properties(afhuman_kit_runtime PROPERTIES TIMEOUT 300)
+    endif()
 endif()
 

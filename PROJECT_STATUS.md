@@ -1,5 +1,21 @@
 # Project status
 
+Last updated: 2026-12-02. This entry describes the active working checkout; the 2026-11-28 integration record is retained below as history.
+
+## Latest checkout update — 2026-12-02
+
+- **Active checkout:** `arena/317ee207-3d-mega-hub` at `ebde5ea42db4cffbbd9564039df6d638f8313377`, branched from `arena/e2006c1b-3d-mega-hub`. This work is being published only on the active review branch; no changes are merged into `integration/avatarforge-renderer-port` or `main`.
+- **Latest remote update checked:** `integration/avatarforge-renderer-port` points to `d9cedc9` (2026-12-02 UTC); that commit changes only `README.md`. Its monitor snapshot records Android CI, imported-GLB GLES instrumentation, and release-preview/emulator smoke passing for source head `a73d177`. It also says the required generated-GLB-to-production-GLES SurfaceView gate was not run and marks that APK **NOT READY**. Because the README evidence commit advanced the integration head, its reported runs and APK are not exact-head evidence for `d9cedc9`. `origin/main` remains `fa9fc36` (2026-11-20). These branches were inspected read-only; no switch, merge, or cherry-pick was performed.
+- **CC0 kit prototype:** the offline Anny 0.6.2 compiler now embeds rig definitions, helper-joint groups, and provenance hashes. The local ignored bundle is 1,625,112 bytes: 19,158 base vertices, 14,517 render vertices, 26,756 triangles, 55 bones, 125 joint groups, 52 face morphs, and 48 body morphs. This is a candidate-specific prototype, not selection of a production asset or authoring path. See [the spike report](docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md).
+- **Audit tooling:** the static GLB auditor and CI gate are documented in [the photoreal audit](docs/PHOTOREAL_AUDIT_2026-12-03.md); the synthetic fixture results are in [the self-test report](docs/GLB_AUDIT_SELFTEST_REPORT.md). This is structural validation, not a visual-quality rating.
+- **Validation:** compiler tests **4/4** and GLB-auditor tests **9/9** pass; Python syntax checks and `git diff --check` pass. The earlier host CTest result was **15/15**. The auditor gate passed three tracked GLBs and the generated host GLB.
+- **Not verified:** no `AFHKIT01` app/runtime loader, Android runtime integration, rendered CC0 avatar, or SM-S921B run was completed. The sustained **30 FPS for 10 minutes** device gate remains untested. The source bundle has no normals, tangents, textures, hair, or clothing; provenance notes are not legal clearance.
+- **Next:** coordinate the runtime boundary with the active engine work before changing shared importer/renderer code; then source separately licensed covered hair/outfit assets and plan a runtime demo. Keep the procedural-versus-authored production decision open.
+
+## Historical project-status snapshot — 2026-11-28
+
+The sections below preserve the earlier integration-branch record and are not the current status of the active checkout above.
+
 Last updated: 2026-11-28 (unified convergence onto `arena/e2006c1b-3d-mega-hub` + clinical anthropometry & photorealistic skin/digit/groom upgrade: reconciles `integration/avatarforge-renderer-port` `133ec37` + `arena/1535c8f6-3d-mega-hub` `6c9c139` + `main` `fa9fc36`, passes all 13/13 host CTest suites including `anthropometry_audit_regression` and `generation_contract_regression`, upgrades adult cranial/facial/hand/finger/foot proportions with separated oval-tapered digits, coaxial Gram-Schmidt wrist-hand basis, symmetric `X=0` lattice snapping, feathered temple hair wisps, and UV-locked sebaceous micro-pore + Langer-line + Penner curvature SSS GLES shaders, and adds CC0/Apache-2.0 parametric kit compiler `tools/compile_cc0_human_kit.py` + `docs/MOONSHOT_PHOTOREAL_ARCHITECTURE.md`). The README and active PR description carry exact-head CI and APK records.
 
 ## Repository and branches

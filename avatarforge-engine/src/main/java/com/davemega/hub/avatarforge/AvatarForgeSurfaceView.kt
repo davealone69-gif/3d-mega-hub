@@ -44,9 +44,12 @@ import kotlin.math.max
  * render thread. [onStatus] receives human-readable state changes; a failure message is the final
  * status of a failed session and is never replaced by a generic "stopped" line.
  */
+enum class AvatarAssetFormat { GLB, AF_HUMAN_KIT }
+
 class AvatarForgeSurfaceView(
     context: Context,
     private val glbFile: File,
+    private val assetFormat: AvatarAssetFormat = AvatarAssetFormat.GLB,
     private val verifyVisiblePixels: Boolean = false,
     private val preferVulkan: Boolean = false,
     private val allowLiveRig: Boolean = true,
@@ -867,19 +870,30 @@ class AvatarForgeSurfaceView(
             var session: TelemetrySession? = null
             try {
                 recordSmokeResult("STARTING")
-                onStatus("Starting AvatarForge renderer and importing ${glbFile.name}…")
+                val assetLabel = if (assetFormat == AvatarAssetFormat.AF_HUMAN_KIT) "AFHKIT01" else "GLB"
+                onStatus("Starting AvatarForge renderer and loading $assetLabel ${glbFile.name}…")
                 while (running.get() && surfaceReady && (surfaceWidth <= 0 || surfaceHeight <= 0)) Thread.sleep(10)
                 if (!running.get() || !surfaceReady) return@Thread
-                check(glbFile.isFile && glbFile.length() > 0L) { "Selected GLB is not available in app storage." }
-                Log.i(TAG, "nativeCreate GLB=${glbFile.absolutePath} size=${surfaceWidth}x${surfaceHeight} preferVulkan=$preferVulkan allowLiveRig=$allowLiveRig")
-                nativeHandle = nativeCreate(
-                    surfaceHolder.surface,
-                    glbFile.absolutePath,
-                    max(1, surfaceWidth),
-                    max(1, surfaceHeight),
-                    preferVulkan,
-                    allowLiveRig
-                )
+                check(glbFile.isFile && glbFile.length() > 0L) { "Selected avatar asset is not available in app storage." }
+                Log.i(TAG, "nativeCreate format=$assetLabel path=${glbFile.absolutePath} size=${surfaceWidth}x${surfaceHeight} preferVulkan=$preferVulkan allowLiveRig=$allowLiveRig")
+                nativeHandle = if (assetFormat == AvatarAssetFormat.AF_HUMAN_KIT) {
+                    nativeCreateHumanKit(
+                        surfaceHolder.surface,
+                        glbFile.absolutePath,
+                        max(1, surfaceWidth),
+                        max(1, surfaceHeight),
+                        preferVulkan
+                    )
+                } else {
+                    nativeCreate(
+                        surfaceHolder.surface,
+                        glbFile.absolutePath,
+                        max(1, surfaceWidth),
+                        max(1, surfaceHeight),
+                        preferVulkan,
+                        allowLiveRig
+                    )
+                }
                 check(nativeHandle != 0L) { "AvatarForge native renderer returned a null session." }
                 val caps = nativeGetCapabilities(nativeHandle)
                 if (caps.size == 3) {
@@ -894,12 +908,25 @@ class AvatarForgeSurfaceView(
                 val apiVersion = descriptor.apiVersion
                 val firstPresentBudgetNanos = RendererFrameBudget.firstPresentBudgetNanos(rendererInfo)
                 val firstPresentBudgetSeconds = firstPresentBudgetNanos / 1_000_000_000L
+                val assetFormatLabel = if (assetFormat == AvatarAssetFormat.AF_HUMAN_KIT) "AFHKIT01" else "GLB"
+                val morphResponse = MorphResponseEvidence.fromNative(
+                    nativeGetMorphResponse(nativeHandle), assetFormatLabel
+                )
+                latestTelemetry = null
                 val telemetry = TelemetrySession(
                     backend = backendLabel,
                     apiVersion = apiVersion,
-                    deviceName = rendererInfo.substringAfter('|').substringAfter('|', "")
+                    deviceName = rendererInfo.substringAfter('|').substringAfter('|', ""),
+                    assetFormatLabel = assetFormatLabel,
+                    morphResponse = morphResponse
                 )
                 session = telemetry
+                /* Publish an initial, fully labeled snapshot before the smoke status is persisted:
+                   even a short diagnostic session retains import, morph, memory and thermal evidence. */
+                val initialSnapshot = telemetry.snapshot(System.nanoTime(), nativeGetMetrics(nativeHandle))
+                latestTelemetry = initialSnapshot
+                runCatching { onTelemetry?.invoke(initialSnapshot) }
+                    .onFailure { Log.e(TAG, "Initial telemetry listener failed", it) }
                 recordSmokeResult("RENDERER_ACTIVE", apiVersion = apiVersion, backend = descriptor.backend.id)
                 Log.i(TAG, "RENDERER_ACTIVE backend=${descriptor.backend.id} device=${descriptor.deviceSummary} api=${descriptor.apiVersion}")
                 onStatus("AvatarForge $backendLabel renderer active · ${descriptor.deviceSummary} · ${glbFile.name}")
@@ -1302,7 +1329,8 @@ class AvatarForgeSurfaceView(
                         stallReported = false
                         onStatus("Renderer recovered: valid frames are being presented again · $drawCalls draw calls · $triangles triangles")
                     }
-                    if (telemetry.shouldPublish(renderReturned)) {
+                    val captureProofTelemetry = verifyVisiblePixels && presentedFrames >= 3 && !pixelCopyComplete.get()
+                    if (telemetry.shouldPublish(renderReturned) || captureProofTelemetry) {
                         val metrics = nativeGetMetrics(nativeHandle)
                         val snapshot = telemetry.snapshot(renderReturned, metrics)
                         latestTelemetry = snapshot
@@ -1396,7 +1424,9 @@ class AvatarForgeSurfaceView(
     private inner class TelemetrySession(
         private val backend: String,
         private val apiVersion: String,
-        private val deviceName: String
+        private val deviceName: String,
+        private val assetFormatLabel: String,
+        private val morphResponse: MorphResponseEvidence
     ) {
         private val startedNs = System.nanoTime()
         private val presentIntervals = FrameSampleWindow(FRAME_WINDOW)
@@ -1413,6 +1443,20 @@ class AvatarForgeSurfaceView(
         var validFrames = 0L
             private set
         var stallEvents = 0
+        private val resourceGovernor = DeviceResourceGovernor(context.applicationContext)
+        private val thermalHistory = ThermalStatusHistory()
+        private var thermalAvailability = "not_sampled"
+        private var resourceSampleCount = 0
+        private var firstResourceSampleMs = -1L
+        private var lastResourceSampleMs = -1L
+        private var currentNativeHeapBytes = -1L
+        private var peakNativeHeapBytes = -1L
+        private var currentJavaHeapBytes = -1L
+        private var peakJavaHeapBytes = -1L
+        private var currentAvailableRamBytes = -1L
+        private var minimumAvailableRamBytes = -1L
+        private var totalRamBytes = -1L
+        private var lowMemoryObserved = false
 
         /** The frame whose swap failed because Android released the Surface during shutdown. */
         fun recordShutdownCutOff(eglError: Int) {
@@ -1448,21 +1492,59 @@ class AvatarForgeSurfaceView(
             return true
         }
 
+        private fun sampleResources(uptimeMs: Long) {
+            val runtime = Runtime.getRuntime()
+            currentNativeHeapBytes = Debug.getNativeHeapAllocatedSize()
+            currentJavaHeapBytes = runtime.totalMemory() - runtime.freeMemory()
+            if (resourceSampleCount == 0) firstResourceSampleMs = uptimeMs
+            resourceSampleCount++
+            lastResourceSampleMs = uptimeMs
+            peakNativeHeapBytes = max(peakNativeHeapBytes, currentNativeHeapBytes)
+            peakJavaHeapBytes = max(peakJavaHeapBytes, currentJavaHeapBytes)
+
+            val resources = runCatching { resourceGovernor.snapshot() }.getOrNull()
+            if (resources != null) {
+                currentAvailableRamBytes = resources.availableRamBytes
+                if (resources.availableRamBytes >= 0L) {
+                    minimumAvailableRamBytes = if (minimumAvailableRamBytes < 0L) resources.availableRamBytes
+                        else minOf(minimumAvailableRamBytes, resources.availableRamBytes)
+                }
+                totalRamBytes = resources.totalRamBytes
+                lowMemoryObserved = lowMemoryObserved || resources.lowMemory
+                thermalAvailability = resources.thermalStatusAvailability
+            } else {
+                thermalAvailability = "error"
+            }
+            thermalHistory.add(ThermalStatusSample(
+                uptimeMs = uptimeMs,
+                status = resources?.thermalStatus,
+                availability = thermalAvailability
+            ))
+        }
+
         fun snapshot(nowNs: Long, metrics: LongArray?): RendererTelemetry {
             check(metrics != null && metrics.size == METRIC_COUNT && metrics[0] == METRIC_LAYOUT_VERSION) {
                 "AvatarForge returned an unexpected renderer metric layout (size=${metrics?.size}, version=${metrics?.getOrNull(0)})."
             }
             fun millis(index: Int): Double = if (metrics[index] < 0L) -1.0 else metrics[index] / 1000.0
-            val runtime = Runtime.getRuntime()
+            val uptimeMs = (nowNs - startedNs) / 1_000_000L
+            sampleResources(uptimeMs)
+            val importMs = millis(1)
+            val importMethod = when {
+                importMs < 0.0 -> "not measured; an existing live rig was reused"
+                assetFormatLabel == "AFHKIT01" -> "bounded kit file read + AFHKIT01 decode/load measured with steady_clock"
+                else -> "GLB file open/read/decode into the engine measured with steady_clock"
+            }
             return RendererTelemetry(
                 backend = backend,
                 apiVersion = apiVersion,
                 deviceName = deviceName,
                 assetName = glbFile.name,
+                assetFormat = assetFormatLabel,
                 assetBytes = glbFile.length(),
                 surfaceWidth = surfaceWidth,
                 surfaceHeight = surfaceHeight,
-                uptimeMs = (nowNs - startedNs) / 1_000_000L,
+                uptimeMs = uptimeMs,
                 framesRequested = framesRequested,
                 framesPresented = framesPresented,
                 framesNotPresented = framesNotPresented,
@@ -1488,7 +1570,9 @@ class AvatarForgeSurfaceView(
                 modelTriangles = metrics[27].toInt(),
                 submeshes = metrics[28].toInt(),
                 joints = metrics[29].toInt(),
-                glbImportMs = millis(1),
+                assetImportMs = importMs,
+                importTimingMethod = importMethod,
+                morphResponse = morphResponse,
                 initialPoseMs = millis(2),
                 rendererInitMs = millis(3),
                 nativeCreateMs = millis(4),
@@ -1509,8 +1593,20 @@ class AvatarForgeSurfaceView(
                 cameraYawDeg = metrics[23] / 1000.0,
                 cameraPitchDeg = metrics[24] / 1000.0,
                 cameraDistanceM = metrics[25] / 1_000_000.0,
-                nativeHeapBytes = Debug.getNativeHeapAllocatedSize(),
-                javaHeapBytes = runtime.totalMemory() - runtime.freeMemory(),
+                nativeHeapBytes = currentNativeHeapBytes,
+                javaHeapBytes = currentJavaHeapBytes,
+                memoryBehavior = MemoryBehavior(
+                    sampleCount = resourceSampleCount,
+                    windowMs = if (resourceSampleCount < 2) 0L else
+                        (lastResourceSampleMs - firstResourceSampleMs).coerceAtLeast(0L),
+                    nativeHeapPeakBytes = peakNativeHeapBytes,
+                    javaHeapPeakBytes = peakJavaHeapBytes,
+                    availableRamBytes = currentAvailableRamBytes,
+                    minimumAvailableRamBytes = minimumAvailableRamBytes,
+                    totalRamBytes = totalRamBytes,
+                    lowMemoryObserved = lowMemoryObserved
+                ),
+                thermalBehavior = thermalHistory.snapshot(thermalAvailability),
                 nativeSessionsCreated = metrics[30],
                 nativeSessionsDestroyed = metrics[31]
             )
@@ -1523,12 +1619,10 @@ class AvatarForgeSurfaceView(
      * diagnostics folder. A write failure is logged and never hides the session result.
      */
     private fun persistTelemetry(snapshot: RendererTelemetry, failure: String?) {
-        val report = snapshot.toJson()
+        val report = attachEvidenceIdentity(snapshot.toJson()
             .put("updatedAtEpochMs", System.currentTimeMillis())
             .put("sessionResult", if (failure == null) "ENDED" else "FAILED")
-            .put("failure", failure ?: "")
-            .put("assetSha256", evidenceAssetSha256())
-            .put("build", evidenceBuild())
+            .put("failure", failure ?: ""))
         val text = runCatching { report.toString(2) }.getOrElse { failure2 ->
             Log.e(TAG, "Could not serialise renderer telemetry", failure2)
             return
@@ -1551,11 +1645,28 @@ class AvatarForgeSurfaceView(
        computed; the render thread computes them with its first report, before the import. */
     private fun onUiThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 
-    private fun evidenceBuild(): Any {
-        val identity = runCatching {
-            if (onUiThread()) EvidenceIdentity.buildIfReady() else EvidenceIdentity.build(context)
-        }.getOrNull()
-        return identity ?: org.json.JSONObject.NULL
+    private fun evidenceBuild(): org.json.JSONObject? = runCatching {
+        if (onUiThread()) EvidenceIdentity.buildIfReady() else EvidenceIdentity.build(context)
+    }.getOrNull()
+
+    private fun attachEvidenceIdentity(report: org.json.JSONObject): org.json.JSONObject {
+        val digest = evidenceAssetSha256()
+        val build = evidenceBuild()
+        val isKit = assetFormat == AvatarAssetFormat.AF_HUMAN_KIT
+        val apkDigest = build?.optString("apkSha256", "")?.takeIf { it.isNotBlank() }
+        report.put("assetFormat", if (isKit) "AFHKIT01" else "GLB")
+            .put("assetSha256", if (digest.isBlank()) org.json.JSONObject.NULL else digest)
+            .put("assetSha256Status", if (digest.isBlank()) "unavailable" else "measured")
+            .put("kitSha256", if (isKit && digest.isNotBlank()) digest else org.json.JSONObject.NULL)
+            .put("kitSha256Status", when {
+                !isKit -> "not_applicable"
+                digest.isBlank() -> "unavailable"
+                else -> "measured"
+            })
+            .put("apkSha256", apkDigest ?: org.json.JSONObject.NULL)
+            .put("apkSha256Status", if (apkDigest == null) "unavailable" else "measured")
+            .put("build", build ?: org.json.JSONObject.NULL)
+        return report
     }
 
     /* The digest is kept for the life of the view, so the final report still carries it when the
@@ -1608,13 +1719,11 @@ class AvatarForgeSurfaceView(
         editor.commit()
 
         // Keep a durable, machine-readable report in Downloads, not only SharedPreferences.
-        val report = org.json.JSONObject()
-            .put("schema", "com.davemega.hub.renderer-diagnostics.v1")
+        val report = attachEvidenceIdentity(org.json.JSONObject()
+            .put("schema", "com.davemega.hub.renderer-diagnostics.v2")
             .put("updatedAtEpochMs", System.currentTimeMillis())
             .put("asset", glbFile.name)
             .put("assetBytes", glbFile.length())
-            .put("assetSha256", evidenceAssetSha256())
-            .put("build", evidenceBuild())
             .put("status", status)
             .put("backend", "OpenGL ES")
             .put("apiVersion", apiVersion)
@@ -1634,8 +1743,8 @@ class AvatarForgeSurfaceView(
             .put("screenshotDownloadsUri", preferences.getString("downloads_screenshot_uri", null))
             .put("error", error)
             .put("downloadsDirectory", DiagnosticDownloads.locationLabel())
-            /* Latest measured snapshot (at most about one second old); null before the first frame. */
-            .put("telemetry", latestTelemetry?.toJson() ?: org.json.JSONObject.NULL)
+            /* The latest measured session snapshot also contains import, morph, memory and thermal evidence. */
+            .put("telemetry", latestTelemetry?.toJson() ?: org.json.JSONObject.NULL))
         runCatching {
             context.getExternalFilesDir(null)?.let { directory ->
                 File(directory, "renderer_diagnostics.json").writeText(report.toString(2), Charsets.UTF_8)
@@ -1881,6 +1990,13 @@ class AvatarForgeSurfaceView(
         preferVulkan: Boolean,
         allowLiveRig: Boolean
     ): Long
+    private external fun nativeCreateHumanKit(
+        surface: android.view.Surface,
+        kitPath: String,
+        width: Int,
+        height: Int,
+        preferVulkan: Boolean
+    ): Long
     private external fun nativeResize(handle: Long, width: Int, height: Int)
     private external fun nativeOrbitCamera(handle: Long, deltaYawDeg: Float, deltaPitchDeg: Float, zoomScale: Float)
     private external fun nativePanCamera(handle: Long, deltaRightFrac: Float, deltaUpFrac: Float)
@@ -1901,6 +2017,7 @@ class AvatarForgeSurfaceView(
     private external fun nativeGetInfo(handle: Long): String
     private external fun nativeGetStats(handle: Long): IntArray
     private external fun nativeGetMetrics(handle: Long): LongArray?
+    private external fun nativeGetMorphResponse(handle: Long): DoubleArray?
     private external fun nativeGetAnimations(handle: Long): Array<String>?
     private external fun nativeGetAnimationInfo(handle: Long): IntArray?
     private external fun nativeSetAnimation(handle: Long, animation: Int, speed: Float, loop: Boolean): Boolean
