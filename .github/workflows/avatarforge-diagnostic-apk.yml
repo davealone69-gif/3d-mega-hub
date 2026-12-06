@@ -32,6 +32,10 @@ jobs:
         run: |
           python3 -m py_compile tools/glb_anatomy_probe.py tools/test_glb_anatomy_probe.py
           python3 tools/test_glb_anatomy_probe.py
+      - name: Verify dependency-free GLB doctor
+        run: |
+          python3 -m py_compile tools/glb_doctor.py tools/test_glb_doctor.py
+          python3 tools/test_glb_doctor.py
       - name: Configure native host tests
         run: |
           cmake -S avatarforge-engine/src/main/cpp \
