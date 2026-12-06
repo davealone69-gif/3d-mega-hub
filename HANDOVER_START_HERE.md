@@ -1,5 +1,15 @@
 # START HERE — cross-account / next-agent handover
 
+## Publication checkpoint
+
+The handover and no-sample implementation were pushed on this branch at
+`0506874` (merge of the preserved local work with published `dd1698e` history).
+All 55 app Kotlin files passed syntax parsing and both selection-policy host tests passed.
+Android CI for this new source is **not yet verified** at this documentation checkpoint;
+check Actions for the exact latest pushed SHA. No new El-specific APK/device acceptance is claimed.
+The audit's references to local-only changes and a base-commit checkout are historical snapshots,
+not the post-publication Git status. The working branch history has now been reconciled.
+
 ## Honest current goal
 
 Build **Ellenith Bathory (El)** as one reusable, photoreal, talking 3D avatar for rendering,

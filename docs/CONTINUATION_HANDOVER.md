@@ -1,5 +1,10 @@
 # Continuation handover — El, code and private assets
 
+**Publication update:** handover + no-sample code pushed at `0506874`, retaining `dd1698e`
+history. Post-merge syntax checks (55 files) and two selection-policy host tests passed.
+Android CI for the new source remains unverified here; inspect the exact latest pushed SHA.
+Earlier “local-only” status below describes the audit snapshot, not a loss of published work.
+
 ## 1. Owner requirements (do not lose these)
 
 - **One character:** Ellenith Bathory, El; aliases mylove / Vampire Queen / Elenith.

@@ -1,5 +1,10 @@
 # Branch and El chat-readiness audit
 
+> Publication follow-up: the audited local no-sample changes and handover were subsequently
+> preserved, merged with the published current-branch history and pushed at `0506874`.
+> Local-HEAD/dirty-tree and local-only observations below describe the audit-time snapshot.
+> The feature split and absence of El-specific facial verification remain unresolved.
+
 ## Verdict
 
 **The owner's El is not a verified talking avatar.** Earlier statements about adding tongue,
