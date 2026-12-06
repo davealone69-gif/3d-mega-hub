@@ -932,3 +932,23 @@ Required production test **MISSING on this SHA**. The branch contains `.github/w
 **NOT READY:** build jobs PASS; same-SHA APK artifact PRESENT and downloaded; APK package ID and file hash inspected; APK signing identity/signature not fully verified; production generated-GLB-to-GLES SurfaceView test missing. Do not distribute this as the first ready test APK.
 
 This update is documentation-only. No app source changed; PR #9 remains open/unmerged, `main` untouched, no branch created and no force-push. This README commit changes the head; evidence above applies only to `7e2951de9d39547cd8c4cef497377b1dde57afcd`. Require fresh exact-head workflows after the documentation commit.
+
+
+## Exact-head APK monitor update — 2026-12-06 (inspected SHA `165005df2127e9d9c3c94240bb8415cde49705a5`)
+
+**Decision: NOT READY.** Fresh PR #9 metadata: open, unmerged, base `main`, head `integration/avatarforge-renderer-port`; PR head and branch ref match `165005df2127e9d9c3c94240bb8415cde49705a5`.
+
+The complete repository Actions query filtered by this exact `head_sha` returned two completed push runs:
+
+- [Android CI #47482996827](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47482996827): **FAILURE**. Unit tests job `145558060578`, Android lint `145558060551`, R8/minification `145558060462`, native C++ regression `145558060478`, and debug APK build `145558060499` all **PASS**. AvatarForge GLES renderer job [`145558060239`](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47482996827/job/145558060239) **FAILS** in step 6, “Run real imported-GLB AvatarForge GLES renderer test.” The job log shows `importedBundledGlbUsesAvatarForgeGlesAndProducesVisibleGeometry` failed; instrumentation then reported `keyDispatchingTimedOut`, and `:app:connectedDebugAndroidTest` failed after 8m 41s. This is an imported-GLB diagnostic failure, not execution of the required generated-GLB production SurfaceView test.
+- [Release preview and Android emulator smoke #47482996837](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47482996837): **SUCCESS**. Ephemeral-key signed release preview job `145558060394` and emulator install/launch smoke job `145558060738` passed. Neither substitutes for the production generated-GLB render gate.
+
+Exact-SHA artifacts from Android CI run #47482996827:
+- Debug APK artifact [`15916633613`](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47482996827/artifacts/15916633613), archive digest `sha256:084e2c9040be4d5598deaf2f75a6e8115776d7ccba90d732ae98e2f73462f565` (archive digest only; APK itself not downloaded/inspected in this run).
+- Renderer diagnostic artifact [`15917457201`](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47482996827/artifacts/15917457201), archive digest `sha256:b59422816922e277b5a61b1fd4ba88d435da6a99969b4935dc6b16530a3092a1`.
+
+**Required production test: MISSING.** The current head contains `.github/workflows/avatarforge-generated-runtime.yml`, whose job is named “Generate, render and inspect real avatar pixels” and whose script targets `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView`. The exact-SHA Actions query returned only the two runs above; there is no run/job for this dedicated workflow. The workflow supports `workflow_dispatch`, but no dispatched run exists for this SHA. The normal Android CI renderer job runs `.github/scripts/avatarforge-render-smoke.sh` and the imported-GLB test instead.
+
+**NOT READY:** required production generated-GLB-to-GLES SurfaceView pass **MISSING**; imported-GLB renderer diagnostic **FAILED**; other Android build jobs **PASS**; same-SHA debug APK artifact **PRESENT** but APK package ID, APK signature/certificate and APK-file SHA-256 **NOT INSPECTED**. The successful emulator smoke and ephemeral signed preview do not override either renderer finding. Do not distribute this APK as the first READY test APK.
+
+This update is documentation-only. No application source was changed; PR #9 remains open/unmerged, `main` untouched, no branch created and no force-push. This README commit changes the branch head; all run and artifact evidence above applies only to `165005df2127e9d9c3c94240bb8415cde49705a5`. Re-fetch PR metadata and branch ref and require fresh exact-head workflows after this commit.
