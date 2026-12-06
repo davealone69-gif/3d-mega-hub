@@ -58,7 +58,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Resolves the active `.glb` file inside app-private `files/avatars/` if available, falling back to
- * the most recently generated `avatar-*.glb` on disk so the Talking Stage works immediately.
+ * the most recently generated `avatar-*.glb` on disk, and finally to the bundled sample
+ * (`models/elenith.glb` when the build ships it, else `models/female.glb`) so the Talking Stage and
+ * other chat surfaces open something real on a fresh install.
  */
 internal fun resolveTalkingAvatarGlb(context: Context, avatarUri: Uri?): File? {
     val avatarsDir = File(context.filesDir, "avatars")
@@ -68,13 +70,14 @@ internal fun resolveTalkingAvatarGlb(context: Context, avatarUri: Uri?): File? {
             return candidate
         }
     }
-    if (!avatarsDir.isDirectory) return null
+    if (!avatarsDir.isDirectory) return BundledSampleModel.ensureSampleExtracted(context)
     return avatarsDir.listFiles { file ->
         file.isFile &&
             file.name.endsWith(".glb", ignoreCase = true) &&
             !file.name.startsWith("diagnostic-") &&
             file.length() > 0L
     }?.maxByOrNull { it.lastModified() }
+        ?: BundledSampleModel.ensureSampleExtracted(context)
 }
 
 private val StageBgTop = Color(0xFF090D18)

@@ -187,7 +187,7 @@ private fun MegaHubApp(
     /* What the model actually said, i.e. the display transcript minus failed requests. */
     var history by remember { mutableStateOf(listOf<ChatTurn>()) }
     var avatarUri by remember { mutableStateOf(prefs.getString("avatar_uri", null)?.let(Uri::parse)) }
-    var avatarName by remember { mutableStateOf(prefs.getString("avatar_name", "Built-in sample model") ?: "Built-in sample model") }
+    var avatarName by remember { mutableStateOf(prefs.getString("avatar_name", null)?.takeIf { it.isNotBlank() } ?: BundledSampleModel.pickBundledSampleLabel(context)) }
     var avatarImporting by remember { mutableStateOf(false) }
     var avatarImportStatus by remember { mutableStateOf("Imported GLB files are copied into app-private storage and validated before use.") }
     var voiceText by remember {
@@ -655,7 +655,7 @@ private fun MegaHubApp(
                 onImportUrl = { url -> importAvatarUrl(url) },
                 onRemove = {
                     avatarUri = null
-                    avatarName = "Built-in sample model"
+                    avatarName = BundledSampleModel.pickBundledSampleLabel(context)
                     prefs.edit().remove("avatar_uri").remove("avatar_name").apply()
                 },
                 onGenerated = onAvatarGeneratedShared,
@@ -728,7 +728,7 @@ private fun MegaHubApp(
                         onImportUrl = { url -> importAvatarUrl(url) },
                         onRemove = {
                             avatarUri = null
-                            avatarName = "Built-in sample model"
+                            avatarName = BundledSampleModel.pickBundledSampleLabel(context)
                             prefs.edit().remove("avatar_uri").remove("avatar_name").apply()
                         },
                         onGenerated = onAvatarGeneratedShared,

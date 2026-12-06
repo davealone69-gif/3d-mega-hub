@@ -693,7 +693,8 @@ class FilamentPreviewView(context: Context) : FrameLayout(context), SurfaceHolde
                     bytes = file.readBytes()
                 } else {
                     val stream = if (uri == null) {
-                        context.assets.open(BUNDLED_MODEL)
+                        // Elenith is preferred when the build bundles models/elenith.glb.
+                        context.assets.open(BundledSampleModel.pickBundledSampleAsset(context))
                     } else {
                         context.contentResolver.openInputStream(uri)
                             ?: error("Android could not open the selected GLB URI")
@@ -814,7 +815,8 @@ class FilamentPreviewView(context: Context) : FrameLayout(context), SurfaceHolde
             filamentAsset = pending
             modelShown = true
             pendingAsset = null
-            val label = pendingAssetUri?.lastPathSegment ?: BUNDLED_MODEL
+            val label = pendingAssetUri?.lastPathSegment
+                ?: BundledSampleModel.pickBundledSampleAsset(context)
             pendingAssetUri = null
             lastReportedLoadProgress = -1
             reportStatus("GLB loaded and GPU resources submitted: $label · ${pending.entities.size} nodes · $animationCount animation(s) · drag to turn, pinch to zoom, double-tap to reset")
@@ -1173,7 +1175,10 @@ class FilamentPreviewView(context: Context) : FrameLayout(context), SurfaceHolde
 
     companion object {
         private const val TAG = "MegaHubRenderer"
-        private const val BUNDLED_MODEL = "models/female.glb"
+        /* The legacy bundled sample. The live resolution goes through
+           [BundledSampleModel.pickBundledSampleAsset], which prefers models/elenith.glb
+           when the build ships it. Kept as the documented fallback for the test suite. */
+        private const val BUNDLED_MODEL = BundledSampleModel.LEGACY_ASSET
         private const val MAX_MODEL_BYTES = 128L * 1024L * 1024L
         private const val AMBIENT_INTENSITY = 15_000.0f
         /** The creator's stage colour 0xFF1C2230 in linear light, alpha last. */
