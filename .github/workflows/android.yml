@@ -37,6 +37,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/model-tools-venv"
           "$RUNNER_TEMP/model-tools-venv/bin/pip" install --quiet numpy
           "$RUNNER_TEMP/model-tools-venv/bin/python" tools/glb_figures/test_figures_to_clips.py
+          python3 tools/test_glb_audit.py
+          python3 tools/test_compile_cc0_human_kit.py
           python3 tools/check_jni_kotlin_parity.py
           python3 tools/test_ci_report_test_failures.py
 

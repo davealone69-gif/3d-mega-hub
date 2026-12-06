@@ -16,8 +16,9 @@ fun main(arguments: Array<String>) {
             val test = method.getAnnotation(org.junit.Test::class.java) ?: continue
             val expected = test.expected.java
             run++
+            val instance = type.getDeclaredConstructor().newInstance()
             try {
-                method.invoke(type.getDeclaredConstructor().newInstance())
+                method.invoke(instance)
                 if (expected != org.junit.NoneExpected::class.java) failures += "$name.${method.name}: expected ${expected.name}, nothing was thrown"
             } catch (wrapped: InvocationTargetException) {
                 val cause = wrapped.targetException
@@ -35,6 +36,14 @@ fun main(arguments: Array<String>) {
                     println("NEEDS ANDROID (not run here)  $name.${method.name}")
                 } else {
                     failures += "$name.${method.name}: $cause\n" + cause.stackTrace.take(6).joinToString("\n") { "        at $it" }
+                }
+            } finally {
+                for (cleanup in type.declaredMethods.filter { it.isAnnotationPresent(org.junit.After::class.java) }) {
+                    try {
+                        cleanup.invoke(instance)
+                    } catch (failure: Exception) {
+                        failures += "$name.${method.name} cleanup ${cleanup.name}: $failure"
+                    }
                 }
             }
         }

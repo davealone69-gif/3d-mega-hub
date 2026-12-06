@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.davemega.hub.avatarforge.AfHumanKitValidator
 import com.davemega.hub.avatarforge.GlbValidator
 import org.json.JSONObject
 import java.io.File
@@ -189,7 +190,7 @@ private fun MegaHubApp(
     var avatarUri by remember { mutableStateOf(prefs.getString("avatar_uri", null)?.let(Uri::parse)) }
     var avatarName by remember { mutableStateOf(prefs.getString("avatar_name", "Built-in sample model") ?: "Built-in sample model") }
     var avatarImporting by remember { mutableStateOf(false) }
-    var avatarImportStatus by remember { mutableStateOf("Imported GLB files are copied into app-private storage and validated before use.") }
+    var avatarImportStatus by remember { mutableStateOf("GLB and AFHKIT01 assets are copied into app-private storage and checked before use.") }
     var voiceText by remember {
         mutableStateOf("Hello there! Think how smooth fifty-two GPU face channels feel when we talk face to face.")
     }
@@ -235,16 +236,15 @@ private fun MegaHubApp(
         if (avatarImporting) return
         val activity = context as? ComponentActivity ?: return
         avatarImporting = true
-        avatarImportStatus = "Copying and validating selected GLB…"
+        avatarImportStatus = "Copying and checking selected GLB or AFHKIT01 asset…"
         thread(name = "MegaHubAvatarImport") {
             var temporaryFile: File? = null
             try {
                 val directory = File(context.filesDir, "avatars")
                 check(directory.isDirectory || directory.mkdirs()) { "Could not create the private avatar library directory." }
-                val outputFile = File.createTempFile("imported-avatar-", ".glb.part", directory)
+                val outputFile = File.createTempFile("imported-avatar-", ".part", directory)
                 temporaryFile = outputFile
-                val sourceDisplayName = queryDisplayName(uri)
-                    ?.let { DropboxCloudManager.sanitizeGlbFileName(it) }
+                val sourceDisplayName = queryDisplayName(uri)?.substringAfterLast('/')?.take(160)
                 val input = context.contentResolver.openInputStream(uri)
                     ?: context.contentResolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
                     ?: error("Android could not open the selected document.")
@@ -257,40 +257,57 @@ private fun MegaHubApp(
                             if (count < 0) break
                             total += count
                             require(total <= GlbValidator.MAX_GLB_BYTES) {
-                                "GLB exceeds the ${GlbValidator.MAX_GLB_BYTES / (1024L * 1024L)} MiB import limit."
+                                "Selected avatar asset exceeds the ${GlbValidator.MAX_GLB_BYTES / (1024L * 1024L)} MiB import limit."
                             }
                             target.write(buffer, 0, count)
                         }
                     }
                 }
-                GlbValidator.validate(outputFile)
-                // A model whose textures would not fit in memory is replaced by a copy with smaller ones.
-                val prepared = ImportedGlbPreparation.fitTextures(outputFile, AndroidGlbImageScaler) { progress ->
-                    if (!activity.isFinishing && !activity.isDestroyed) {
-                        activity.runOnUiThread { avatarImportStatus = progress }
+
+                val isHumanKit = AfHumanKitValidator.isAfHumanKit(outputFile)
+                val fileToMove: File
+                val preparationNote: String?
+                val outputExtension: String
+                if (isHumanKit) {
+                    AfHumanKitValidator.validate(outputFile)
+                    fileToMove = outputFile
+                    preparationNote = null
+                    outputExtension = "afhuman"
+                } else {
+                    GlbValidator.validate(outputFile)
+                    // A model whose textures would not fit in memory is replaced by a copy with smaller ones.
+                    val prepared = ImportedGlbPreparation.fitTextures(outputFile, AndroidGlbImageScaler) { progress ->
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            activity.runOnUiThread { avatarImportStatus = progress }
+                        }
                     }
+                    temporaryFile = prepared.file
+                    fileToMove = prepared.file
+                    preparationNote = prepared.note
+                    outputExtension = "glb"
                 }
-                temporaryFile = prepared.file
-                val safeStem = (sourceDisplayName ?: "imported.glb")
-                    .removeSuffix(".glb")
+
+                val fallbackName = if (isHumanKit) "human_kit.afhuman" else "imported.glb"
+                val displayName = sourceDisplayName ?: fallbackName
+                val safeStem = displayName.substringBeforeLast('.', displayName)
                     .replace(Regex("[^A-Za-z0-9._-]"), "_")
                     .take(48)
-                    .ifEmpty { "imported" }
-                val fileName = "$safeStem-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.glb"
-                val shownName = sourceDisplayName ?: fileName
+                    .ifEmpty { if (isHumanKit) "human_kit" else "imported" }
+                val fileName = "$safeStem-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.$outputExtension"
                 val destination = File(directory, fileName)
-                Files.move(prepared.file.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                Files.move(fileToMove.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 temporaryFile = null
                 val importedUri = Uri.fromFile(destination)
                 prefs.edit().putString("avatar_uri", importedUri.toString())
-                    .putString("avatar_name", shownName).apply()
+                    .putString("avatar_name", displayName).apply()
                 if (!activity.isFinishing && !activity.isDestroyed) {
                     activity.runOnUiThread {
                         avatarUri = importedUri
-                        avatarName = shownName
+                        avatarName = displayName
                         avatarImporting = false
-                        avatarImportStatus = "Imported $shownName · ${destination.length() / 1024L} KiB" +
-                            (prepared.note?.let { " · $it" } ?: "")
+                        val kind = if (isHumanKit) "AFHKIT01 human kit" else "GLB"
+                        avatarImportStatus = "Imported $kind $displayName · ${destination.length() / 1024L} KiB" +
+                            (preparationNote?.let { " · $it" } ?: "")
                     }
                 }
             } catch (failure: Exception) {
@@ -472,7 +489,7 @@ private fun MegaHubApp(
                 putExtra(Intent.EXTRA_LOCAL_ONLY, false)
             }
             avatarChooserLauncher.launch(
-                Intent.createChooser(getContent, "Choose Which Dropbox or Cloud App (.GLB)")
+                Intent.createChooser(getContent, "Choose a GLB or AFHKIT01 human asset")
             )
         }.onFailure {
             avatarPicker.launch(arrayOf("*/*"))

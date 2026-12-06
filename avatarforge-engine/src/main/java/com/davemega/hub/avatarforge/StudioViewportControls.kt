@@ -13,6 +13,9 @@ enum class CameraPreset(val nativeId: Int, val label: String) {
     THREE_QUARTER(2, "3/4"),
     PROFILE(3, "Side"),
     BACK(4, "Back"),
+    HEAD_FRONT(7, "Head front"),
+    HEAD_THREE_QUARTER(8, "Head 3/4"),
+    HEAD_PROFILE(9, "Head profile"),
 }
 
 /**

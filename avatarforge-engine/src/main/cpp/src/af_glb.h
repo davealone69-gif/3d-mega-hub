@@ -27,6 +27,7 @@
 #include "af_uv.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace af {
@@ -40,6 +41,16 @@ struct ExportedExtraClip {
     const float* offsets = nullptr;  /* optional frames * jointCount * 3 translation offsets */
 };
 
+struct ExportedMorphDelta {
+    uint32_t vertex = 0;
+    Vec3 delta{0, 0, 0};
+};
+
+struct ExportedMorphTarget {
+    std::string name;
+    std::vector<ExportedMorphDelta> deltas;
+};
+
 struct GlbOptions {
     bool embedTextures = true;      /* false writes a geometry-only file (fast, for tests)       */
     bool includeMorphTargets = true;
@@ -49,6 +60,8 @@ struct GlbOptions {
     bool groundToZero = true;
     bool prettyExtras = false;
     const std::vector<ExportedExtraClip>* extraClips = nullptr;
+    /* Optional non-analytic morphs. When present, replaces Rig's native 52-channel shapes. */
+    const std::vector<ExportedMorphTarget>* customMorphTargets = nullptr;
 };
 
 struct GlbResult {

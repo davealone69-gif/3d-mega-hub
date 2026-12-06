@@ -331,55 +331,34 @@ bool writeGlb(const Mesh& mesh, const UVLayout* layout, const Rig* rig, const Te
     std::vector<int> morphAcc;
     std::vector<std::string> morphNames;
     if (options.includeMorphTargets && haveSkin) {
-        const float kEps = 5.0e-5f;    /* 0.05 mm - below a pixel at any viewing distance */
-        for (int c = 0; c < kBlendshapeCount; ++c) {
-            const std::vector<Vec3>& deltas = rig->blendshapeDeltas(c);
-            if (deltas.size() != vcount) continue;
-            std::vector<uint32_t> idx;
-            std::vector<float> vals;
-            idx.reserve(4096);
-            vals.reserve(4096 * 3);
-            for (size_t i = 0; i < vcount; ++i) {
-                const Vec3& d = deltas[i];
-                if (std::fabs(d.x) > kEps || std::fabs(d.y) > kEps || std::fabs(d.z) > kEps) {
-                    idx.push_back(static_cast<uint32_t>(i));
-                    vals.push_back(d.x);
-                    vals.push_back(d.y);
-                    vals.push_back(d.z);
-                }
+        auto appendMorph = [&](const std::string& name, const std::vector<uint32_t>& idx,
+                               const std::vector<float>& vals) -> bool {
+            if (vals.size() != idx.size() * 3u) return false;
+            uint32_t previous = 0;
+            for (size_t k = 0; k < idx.size(); ++k) {
+                if (idx[k] >= vcount || (k > 0 && idx[k] <= previous) ||
+                    !std::isfinite(vals[k * 3u]) || !std::isfinite(vals[k * 3u + 1u]) ||
+                    !std::isfinite(vals[k * 3u + 2u])) return false;
+                previous = idx[k];
             }
             if (idx.empty()) {
-                /*
-                 * The channel moves nothing on this build. It is still written, as an accessor
-                 * with a count and NO bufferView - glTF's implicit default is all zeros, so the
-                 * entry costs zero bytes and the file stays legal.
-                 *
-                 * Dropping it instead would renumber every morph target after it: glTF morph
-                 * targets are positional, so a consumer that maps weight[i] to channel i (which is
-                 * what ARKit, Unity, Unreal and this app's own SDK all do) would silently drive
-                 * the wrong expression. The `extras.targetNames` array documents the mapping, but
-                 * "documented and wrong until you read the extras" is not a defensible export.
-                 */
+                /* Keep empty channels positional: a consumer maps glTF weights by target index. */
                 Accessor empty;
                 empty.count = vcount;
                 empty.componentType = 5126;
                 empty.type = "VEC3";
                 empty.view = -1;
-                empty.hasBounds = true;      /* all-zero deltas: min = max = (0,0,0) */
+                empty.hasBounds = true;
                 morphAcc.push_back(b.addAccessor(empty));
-                morphNames.push_back(kBlendshapeNames[c]);
+                morphNames.push_back(name);
                 ++res.emptyMorphs;
-                continue;
+                return true;
             }
-            Accessor a;
-            a.count = vcount;
-            a.componentType = 5126;
-            a.type = "VEC3";
-            /* glTF 2.0 requires min/max on every POSITION accessor, and a morph target's POSITION
-               is one. The bounds describe the accessor AFTER sparse substitution, so the implicit
-               zero of every vertex the channel does not move takes part whenever at least one
-               vertex is untouched. */
-            a.hasBounds = true;
+            Accessor accessor;
+            accessor.count = vcount;
+            accessor.componentType = 5126;
+            accessor.type = "VEC3";
+            accessor.hasBounds = true;
             const bool hasImplicitZeros = idx.size() < vcount;
             for (int axis = 0; axis < 3; ++axis) {
                 float lo = hasImplicitZeros ? 0.0f : vals[static_cast<size_t>(axis)];
@@ -388,16 +367,53 @@ bool writeGlb(const Mesh& mesh, const UVLayout* layout, const Rig* rig, const Te
                     lo = std::min(lo, vals[k]);
                     hi = std::max(hi, vals[k]);
                 }
-                a.mn[axis] = lo;
-                a.mx[axis] = hi;
+                accessor.mn[axis] = lo;
+                accessor.mx[axis] = hi;
             }
-            a.sparse = true;
-            a.sparseCount = idx.size();
-            a.sparseIndexView = b.addView(idx.data(), idx.size() * sizeof(uint32_t), 0);
-            a.sparseValueView = b.addView(vals.data(), vals.size() * sizeof(float), 0);
-            morphAcc.push_back(b.addAccessor(a));
-            morphNames.push_back(kBlendshapeNames[c]);
+            accessor.sparse = true;
+            accessor.sparseCount = idx.size();
+            accessor.sparseIndexView = b.addView(idx.data(), idx.size() * sizeof(uint32_t), 0);
+            accessor.sparseValueView = b.addView(vals.data(), vals.size() * sizeof(float), 0);
+            morphAcc.push_back(b.addAccessor(accessor));
+            morphNames.push_back(name);
             res.sparseDeltas += static_cast<int>(idx.size());
+            return true;
+        };
+
+        if (options.customMorphTargets != nullptr) {
+            for (const ExportedMorphTarget& target : *options.customMorphTargets) {
+                std::vector<uint32_t> idx;
+                std::vector<float> vals;
+                idx.reserve(target.deltas.size());
+                vals.reserve(target.deltas.size() * 3u);
+                for (const ExportedMorphDelta& delta : target.deltas) {
+                    idx.push_back(delta.vertex);
+                    vals.push_back(delta.delta.x);
+                    vals.push_back(delta.delta.y);
+                    vals.push_back(delta.delta.z);
+                }
+                if (!appendMorph(target.name, idx, vals)) return false;
+            }
+        } else {
+            const float kEps = 5.0e-5f;    /* 0.05 mm - below a pixel at any viewing distance */
+            for (int c = 0; c < kBlendshapeCount; ++c) {
+                const std::vector<Vec3>& deltas = rig->blendshapeDeltas(c);
+                if (deltas.size() != vcount) continue;
+                std::vector<uint32_t> idx;
+                std::vector<float> vals;
+                idx.reserve(4096);
+                vals.reserve(4096 * 3);
+                for (size_t i = 0; i < vcount; ++i) {
+                    const Vec3& d = deltas[i];
+                    if (std::fabs(d.x) > kEps || std::fabs(d.y) > kEps || std::fabs(d.z) > kEps) {
+                        idx.push_back(static_cast<uint32_t>(i));
+                        vals.push_back(d.x);
+                        vals.push_back(d.y);
+                        vals.push_back(d.z);
+                    }
+                }
+                if (!appendMorph(kBlendshapeNames[c], idx, vals)) return false;
+            }
         }
         res.morphTargets = static_cast<int>(morphAcc.size());
     }

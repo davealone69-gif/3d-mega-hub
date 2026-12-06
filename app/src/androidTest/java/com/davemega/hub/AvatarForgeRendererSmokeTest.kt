@@ -19,9 +19,11 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import com.davemega.hub.avatarforge.AfHumanKitValidator
 import com.davemega.hub.avatarforge.AvatarForgeRendererRuntime
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
 import com.davemega.hub.avatarforge.DiagnosticDownloads
+import com.davemega.hub.avatarforge.EvidenceIdentity
 import com.davemega.hub.avatarforge.RendererTelemetry
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -30,6 +32,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -78,6 +81,23 @@ class AvatarForgeRendererSmokeTest {
         }
         assertTrue("Bundled smoke GLB is empty", glb.length() > 0L)
         verifyImportedGlbThroughTheApp(glb)
+    }
+
+    @Test(timeout = 300_000)
+    fun cc0AfHumanKitLoadsThroughProductionSurfaceViewAndExposesFaceChannels() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val directory = File(context.filesDir, "avatars")
+        assertTrue("Could not create app-private avatar test directory", directory.isDirectory || directory.mkdirs())
+        val kit = File(directory, "afhuman-runtime-smoke.afhuman")
+        instrumentation.context.assets.open("af_human_kit.bin").use { source ->
+            FileOutputStream(kit).use { target -> source.copyTo(target) }
+        }
+        assertTrue("Android instrumentation asset was not AFHKIT01", AfHumanKitValidator.isAfHumanKit(kit))
+        val header = AfHumanKitValidator.validate(kit)
+        assertTrue("AFHKIT01 fixture must contain all 100 source morph targets", header.morphCount == 100L)
+        assertTrue("AFHKIT01 fixture exceeds the bounded bundle size", header.bundleBytes <= AfHumanKitValidator.MAX_BUNDLE_BYTES)
+        verifyImportedGlbThroughTheApp(kit, expectAfHumanKit = true)
     }
 
     @Test
@@ -303,7 +323,7 @@ class AvatarForgeRendererSmokeTest {
         file.writeBytes(glb.array())
     }
 
-    private fun verifyImportedGlbThroughTheApp(glb: File) {
+    private fun verifyImportedGlbThroughTheApp(glb: File, expectAfHumanKit: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val device = UiDevice.getInstance(instrumentation)
@@ -350,6 +370,12 @@ class AvatarForgeRendererSmokeTest {
             viewport
         )
         val avatarForgeView = requireNotNull(viewport) { "Imported AvatarForge viewport was not created." }
+        val observedFaceChannels = AtomicReference<List<String>?>(null)
+        if (expectAfHumanKit) {
+            val kitSurface = avatarForgeView as? AvatarForgeSurfaceView
+                ?: throw AssertionError("AFHKIT01 did not use the production AvatarForgeSurfaceView")
+            kitSurface.setFaceChannelsListener { channels -> observedFaceChannels.set(channels.toList()) }
+        }
         assertTrue("AvatarForge SurfaceView is not attached to the Activity window",
             avatarForgeView.isAttachedToWindow && avatarForgeView.isShown &&
                 avatarForgeView.width > 100 && avatarForgeView.height > 100)
@@ -366,11 +392,69 @@ class AvatarForgeRendererSmokeTest {
             "AvatarForge native GLES renderer did not verify a real frame for ${glb.name}. status=$status error=${prefs.getString("error", "")} api=${prefs.getString("api_version", "")}",
             status == "PIXELS_VERIFIED"
         )
+        if (expectAfHumanKit) {
+            val channelsDeadline = SystemClock.elapsedRealtime() + 10_000L
+            while (observedFaceChannels.get() == null && SystemClock.elapsedRealtime() < channelsDeadline) {
+                SystemClock.sleep(50L)
+            }
+            val channels = observedFaceChannels.get()
+            assertTrue("AFHKIT01 renderer exposed no facial channels", channels != null)
+            assertTrue("AFHKIT01 did not expose exactly 52 named ARKit facial channels: ${channels?.size}", channels?.size == 52)
+            assertTrue("AFHKIT01 tongueOut channel is missing", channels?.contains("tongueOut") == true)
+            android.util.Log.i("AvatarForge", "AFHKIT01_FACE_CHANNELS count=${channels?.size} tongueOut=${channels?.contains("tongueOut")}")
+        }
         assertTrue("Imported GLB did not exceed the visible-pixel threshold: ${prefs.getInt("pixel_count", 0)}",
             prefs.getInt("pixel_count", 0) >= 5_000)
         val diagnosticScreenshotPath = prefs.getString("screenshot_path", "") ?: ""
         assertTrue("Imported GLB diagnostic screenshot is missing: $diagnosticScreenshotPath",
             File(diagnosticScreenshotPath).isFile && File(diagnosticScreenshotPath).length() > 0L)
+
+        val reportFile = File(context.getExternalFilesDir(null) ?: context.filesDir, "renderer_diagnostics.json")
+        val reportDeadline = SystemClock.elapsedRealtime() + 5_000L
+        var diagnosticReport: org.json.JSONObject? = null
+        while (SystemClock.elapsedRealtime() < reportDeadline) {
+            diagnosticReport = runCatching {
+                if (reportFile.isFile) org.json.JSONObject(reportFile.readText()) else null
+            }.getOrNull()
+            if (diagnosticReport?.optString("status") == "PIXELS_VERIFIED") break
+            SystemClock.sleep(50L)
+        }
+        val report = diagnosticReport
+        assertNotNull("Self-diagnostic JSON report was not updated after PixelCopy", report)
+        val reportAssetFormat = if (expectAfHumanKit) "AFHKIT01" else "GLB"
+        assertTrue("Self-diagnostic report lost the asset format: $report", report!!.optString("assetFormat") == reportAssetFormat)
+        assertTrue("Self-diagnostic report omitted the APK SHA-256", report.optString("apkSha256").matches(Regex("[0-9a-f]{64}")))
+        val expectedAssetDigest = EvidenceIdentity.sha256(glb)
+        assertTrue("Self-diagnostic report omitted/mismatched the loaded asset SHA-256", report.optString("assetSha256") == expectedAssetDigest)
+        if (expectAfHumanKit) {
+            assertTrue("Kit SHA-256 is missing or mislabeled: $report",
+                report.optString("kitSha256Status") == "measured" && report.optString("kitSha256") == expectedAssetDigest)
+        } else {
+            assertTrue("A GLB session must not claim an AFHKIT01 kit hash: $report",
+                report.optString("kitSha256Status") == "not_applicable" && report.isNull("kitSha256"))
+        }
+        val reportTelemetry = report.optJSONObject("telemetry")
+        assertNotNull("Self-diagnostic report omitted measured renderer telemetry", reportTelemetry)
+        assertTrue("Self-diagnostic report did not label the import timing: $reportTelemetry",
+            reportTelemetry!!.optDouble("assetImportMs", -1.0) >= 0.0 &&
+                reportTelemetry.optString("assetImportStatus") == "measured" &&
+                reportTelemetry.optString("assetFormat") == reportAssetFormat)
+        val thermal = reportTelemetry.optJSONObject("thermalBehavior")
+        assertNotNull("Self-diagnostic report omitted thermal sampling context", thermal)
+        assertTrue("Self-diagnostic report recorded only one thermal snapshot: $thermal",
+            thermal!!.optInt("sampleCount", 0) >= 2 && thermal.optLong("windowMs", 0L) > 0L)
+        if (expectAfHumanKit) {
+            assertTrue("AFHKIT01 import was mislabeled as GLB: $reportTelemetry",
+                reportTelemetry.optDouble("afhumanKitImportMs", -1.0) >= 0.0 &&
+                    reportTelemetry.optDouble("glbImportMs", 0.0) < 0.0)
+            val morph = reportTelemetry.optJSONObject("morphResponse")
+            assertNotNull("Self-diagnostic report omitted the actual morph-response measurement", morph)
+            assertTrue("AFHKIT01 jawOpen did not produce measured vertex displacement: $morph",
+                morph!!.optString("status") == "measured_response" &&
+                    morph.optString("channel") == "jawOpen" &&
+                    morph.optInt("verticesAffected", 0) > 0 &&
+                    morph.optDouble("maxDisplacementModelUnits", 0.0) > 0.0)
+        }
         val apiVersion = prefs.getString("api_version", "") ?: ""
         assertTrue("Renderer did not report OpenGL ES 3.1 or newer: $apiVersion", apiVersion.matches(Regex("OpenGL ES 3\\.[1-9].*")))
         assertTrue("Renderer reported fewer than three successful EGL swaps", prefs.getInt("presented_frames", 0) >= 3)
@@ -584,6 +668,54 @@ class AvatarForgeRendererSmokeTest {
             differingSamples >= (gridWidth * gridHeight) / 100
         )
 
+        if (expectAfHumanKit) {
+            val kitSurface = avatarForgeView as AvatarForgeSurfaceView
+            kitSurface.setLiveMicroLife(false)
+            kitSurface.focusCamera(faceOnly = true)
+            SystemClock.sleep(1_000L)
+            kitSurface.setCustomFaceWeights(mapOf("jawOpen" to 0.0f))
+            SystemClock.sleep(500L)
+            val neutralFace = captureSurface(surfaceView)
+            try {
+                kitSurface.setCustomFaceWeights(mapOf("jawOpen" to 1.0f))
+                SystemClock.sleep(750L)
+                val openJawFace = captureSurface(surfaceView)
+                try {
+                    var changedFaceSamples = 0
+                    for (gy in 0 until gridHeight) {
+                        val y = ((gy + 0.5f) * openJawFace.height / gridHeight).toInt().coerceIn(0, openJawFace.height - 1)
+                        for (gx in 0 until gridWidth) {
+                            val x = ((gx + 0.5f) * openJawFace.width / gridWidth).toInt().coerceIn(0, openJawFace.width - 1)
+                            val neutral = neutralFace.getPixel(x, y)
+                            val opened = openJawFace.getPixel(x, y)
+                            val delta = maxOf(
+                                kotlin.math.abs(((neutral shr 16) and 0xff) - ((opened shr 16) and 0xff)),
+                                kotlin.math.abs(((neutral shr 8) and 0xff) - ((opened shr 8) and 0xff)),
+                                kotlin.math.abs((neutral and 0xff) - (opened and 0xff))
+                            )
+                            if (delta > 8) changedFaceSamples++
+                        }
+                    }
+                    val faceEvidence = org.json.JSONObject()
+                        .put("asset", glb.name)
+                        .put("morph", "jawOpen")
+                        .put("weight", 1.0)
+                        .put("changedGridSamples", changedFaceSamples)
+                        .put("gridSamples", gridWidth * gridHeight)
+                    android.util.Log.i("AvatarForge", "AFHKIT01_MORPH_PIXEL_EVIDENCE $faceEvidence")
+                    assertTrue(
+                        "AFHKIT01 jawOpen did not change PixelCopy output: $faceEvidence",
+                        changedFaceSamples >= 4
+                    )
+                } finally {
+                    openJawFace.recycle()
+                }
+            } finally {
+                neutralFace.recycle()
+                kitSurface.setCustomFaceWeights(null)
+            }
+        }
+
         /* ---- Native lifetime: closing the screen must release the renderer, engine and window. ---- */
         instrumentation.runOnMainSync { activity.finish() }
         val releaseDeadline = SystemClock.elapsedRealtime() + 60_000L
@@ -609,6 +741,33 @@ class AvatarForgeRendererSmokeTest {
             finalTelemetry != null && finalTelemetry.assetName == glb.name &&
                 finalTelemetry.errorCount == 0 && finalTelemetry.stallEvents == 0
         )
+        val final = requireNotNull(finalTelemetry)
+        assertTrue("Final telemetry omitted a measured format-specific import time: ${final.toJson()}",
+            final.assetFormat == (if (expectAfHumanKit) "AFHKIT01" else "GLB") && final.assetImportMs >= 0.0)
+        assertTrue("Memory evidence has no sampling window: ${final.toJson()}",
+            final.memoryBehavior.sampleCount >= 2 && final.memoryBehavior.windowMs > 0L)
+        assertTrue("Thermal evidence has no contextual sample history: ${final.toJson()}",
+            final.thermalBehavior.samples.size >= 2 && final.thermalBehavior.windowMs > 0L)
+        if (expectAfHumanKit) {
+            assertTrue("Final AFHKIT01 morph telemetry is not measured: ${final.toJson()}",
+                final.morphResponse.status == "measured_response" &&
+                    final.morphResponse.verticesAffected > 0 &&
+                    final.morphResponse.maxDisplacementModelUnits > 0.0)
+        }
+        val telemetryFile = File(context.getExternalFilesDir(null) ?: context.filesDir, "renderer_telemetry.json")
+        val persistedTelemetryDeadline = SystemClock.elapsedRealtime() + 5_000L
+        var persistedTelemetry: org.json.JSONObject? = null
+        while (SystemClock.elapsedRealtime() < persistedTelemetryDeadline) {
+            persistedTelemetry = runCatching {
+                if (telemetryFile.isFile) org.json.JSONObject(telemetryFile.readText()) else null
+            }.getOrNull()
+            if (persistedTelemetry?.optString("assetSha256") == expectedAssetDigest) break
+            SystemClock.sleep(50L)
+        }
+        assertNotNull("Final renderer telemetry JSON file is missing", persistedTelemetry)
+        assertTrue("Final telemetry did not preserve the APK hash", persistedTelemetry!!.optString("apkSha256").matches(Regex("[0-9a-f]{64}")))
+        assertTrue("Final telemetry did not preserve the asset hash", persistedTelemetry.optString("assetSha256") == expectedAssetDigest)
+        assertTrue("Final telemetry did not identify the loaded asset format", persistedTelemetry.optString("assetFormat") == reportAssetFormat)
     }
 
     private fun waitForTelemetry(
