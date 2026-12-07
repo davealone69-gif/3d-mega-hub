@@ -77,7 +77,7 @@ jobs:
       - run: ./gradlew --no-daemon assembleDebug --stacktrace
       - uses: actions/upload-artifact@v7
         with:
-          name: 3D-Mega-Hub-debug-apk
+          name: 3D-Mega-Hub-debug-apk-build-only
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
@@ -148,6 +148,14 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           script: bash .github/scripts/avatarforge-render-smoke.sh
+      - name: Upload exact emulator-tested debug APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: 3D-Mega-Hub-debug-apk-runtime-tested
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
       - name: Store small screenshot copies as check runs (evidence only, readable through the API)
         if: always()
         env:

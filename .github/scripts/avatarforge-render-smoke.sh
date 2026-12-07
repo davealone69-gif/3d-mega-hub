@@ -40,7 +40,12 @@ echo "::group::Measured renderer evidence (logcat, tag AvatarForge)"
 grep -E "TELEMETRY |EVIDENCE|SLOW_START|STALL |SHUTDOWN_CUTOFF|PixelCopy attempt|FRAME_PRESENTED|Renderer failed|Avatar LOD|ANIMATION|GPU skinning" \
   avatarforge-render-smoke-evidence/avatarforge-logcat.txt | sed -E 's/^[0-9-]+ +[0-9:.]+ +[0-9]+ +[0-9]+ +//' | tail -n 60 || true
 echo "::endgroup::"
-bash .github/scripts/identity-check.sh avatarforge-render-smoke-evidence/renderer_telemetry.json || true
+if ! bash .github/scripts/identity-check.sh \
+  avatarforge-render-smoke-evidence/renderer_telemetry.json \
+  app/build/outputs/apk/debug/app-debug.apk; then
+  echo "FAIL: installed APK identity does not match the APK that will be published."
+  exit 1
+fi
 echo "::group::Crashes, ANRs and fatal signals seen by the emulator"
 grep -E "FATAL EXCEPTION|Fatal signal|ANR in com\.davemega\.hub|Process: com\.davemega\.hub|is not responding|Input dispatching timed out|keyDispatchingTimedOut" avatarforge-render-smoke-evidence/logcat.txt | tail -n 20 \
   || echo "none found in logcat"
