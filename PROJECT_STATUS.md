@@ -190,3 +190,19 @@ Candidate branch head after the README audit handover: `6344076656cbf7ab71a6fbff
 Dropbox `3d-mega-hub-current-work-2026-12-06.zip` is 6,585,272 bytes and updated 2026-12-07; connector text extraction rejects files above 5 MB. Snapshot contents and any instructions inside remain **UNVERIFIED** until inspected locally.
 
 **Next:** inspect Dropbox snapshot and reconcile local refs/worktrees; locally resolve the 68c branch into candidate; audit remaining divergent branch deltas; run exact-head Android/unit/lint/native/R8/APK+AAB/emulator/render/asset gates; owner tests installed APK on SM-S921B. Keep main stable until then.
+
+
+## Active PR queue and remaining branch audit — 2026-12-07
+
+Only PR #19 (candidate → integration) and PR #9 (integration → main) remain active as the implementation/release path. PRs #12, #14, #15, #16, #17, #20, #23 and #24 were closed as superseded/conflicting review paths. PR #21 and #22 were merged normally. **No branch refs were deleted; no force-push or squash was used.**
+
+Remaining unique branch work, not yet integrated:
+- `arena/68c84a9d-3d-mega-hub`: 22 commits / 52 files of December 5–6 Elenith/Vampire Studio, GLB Doctor, model intake, poses, accessories and talking stage. Highest priority; merge conflict needs local three-way resolution.
+- `audit/asset-gate-v2`: 46 commits / 29 files including UV tangent fix + tests, influence-aware decimator, KTX2 tools and audit corrections. Current candidate has GLB audit tools but lacks `af_tangent.h` and `tools/apply_tangent_fix.py`.
+- `arena/089497bd-3d-mega-hub`: 63 commits / 65 files of unique animation/retargeting/GLB clip and JNI work.
+- `arena/25bd4008-3d-mega-hub`: 70 commits / 35 files; unverified Gradle/AGP/Kotlin upgrade, Kotlin compile gate, app controls and renderer tools.
+- `arena/69f20785-3d-mega-hub`: 4 commits / 26 files of character presets, imported-clip UI and tests.
+- `arena/33f12efd-3d-mega-hub`: 5 commits / 9 files of renderer/JNI/engine fixes and probes.
+- `fix/mega-hub-candidate-hardening`: 29 commits / 11 files of older hardening and docs.
+
+The above are source/commit inventory classifications, not proof every feature is production-ready. Current live GitHub branch inventory remains 15. The local 317-branch/worktree/ref count has not been reconciled. Main remains unchanged; candidate Android build/runtime and Samsung phone verification remain UNVERIFIED.
