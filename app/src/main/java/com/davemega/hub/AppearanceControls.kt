@@ -1097,6 +1097,89 @@ object StudioPresets {
                 makeup = 4,
                 accentHex = "C084FC"
             )
+        ),
+        StudioIdentityPreset(
+            id = "mylove_true",
+            title = "MyLove_TRUE",
+            subtitle = "Auburn Curls · Crimson Velvet · TRUE",
+            badgeHex = "4A0F1F",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.CURLY,
+                outfit = Outfit.SILK_GODDESS,
+                footwear = Footwear.NONE,
+                heightM = 1.70f,
+                skinMelanin = 0.07f,
+                ageYears = 27f,
+                headShapeIndex = 0,
+                face = listOf(0.02f, 0.08f, 0.22f, 0.06f, 0.04f, 0.28f, -0.06f),
+                customHairHex = "B5331A",
+                customEyeHex = "8BA870",
+                customClothHex = "4A0F1F",
+                makeup = 4,
+                piercings = 1,
+                skinDetail = 3,
+                accentHex = "4A0F1F",
+                adultModeConfirmed = true
+            )
+        ),
+        StudioIdentityPreset(
+            id = "mylove_crimson",
+            title = "MyLove_Crimson",
+            subtitle = "Velvet Fireplace · Lace · 18+",
+            badgeHex = "6B0F1F",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.BIG,
+                hairStyle = HairStyle.CURLY,
+                outfit = Outfit.LACE_LINGERIE,
+                footwear = Footwear.NONE,
+                heightM = 1.70f,
+                skinMelanin = 0.07f,
+                ageYears = 27f,
+                headShapeIndex = 0,
+                face = listOf(0.02f, 0.08f, 0.22f, 0.06f, 0.04f, 0.28f, -0.06f),
+                customHairHex = "B5331A",
+                customEyeHex = "8BA870",
+                makeup = 4,
+                piercings = 1,
+                skinDetail = 3,
+                accentHex = "6B0F1F",
+                adultModeConfirmed = true
+            )
+        ),
+        StudioIdentityPreset(
+            id = "mylove_velvet",
+            title = "MyLove_Velvet",
+            subtitle = "Crimson Robe · Fireplace · Complete",
+            badgeHex = "4A0F1F",
+            selection = AppearanceSelection(
+                sex = Sex.FEMALE,
+                bodyType = BodyType.CURVY,
+                bust = BustSize.BIG,
+                glute = GluteSize.ATHLETIC,
+                hairStyle = HairStyle.CURLY,
+                outfit = Outfit.SILK_GODDESS,
+                footwear = Footwear.NONE,
+                heightM = 1.70f,
+                skinMelanin = 0.07f,
+                ageYears = 27f,
+                headShapeIndex = 0,
+                face = listOf(0.02f, 0.08f, 0.22f, 0.06f, 0.04f, 0.28f, -0.06f),
+                customHairHex = "B5331A",
+                customEyeHex = "8BA870",
+                customClothHex = "4A0F1F",
+                makeup = 3,
+                piercings = 1,
+                skinDetail = 3,
+                accentHex = "4A0F1F",
+                adultModeConfirmed = true
+            )
         )
     )
 
