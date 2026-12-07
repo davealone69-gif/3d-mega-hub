@@ -171,3 +171,22 @@ What was checked about that update:
 **2026-11-14, integration branch at `a424113`.** Nine checks passed and two failed, both in `generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView` (root cause 1). An earlier head, `705165e`, had failed the same way ("presented only 2 frames in 15 seconds") and had also hit `keyDispatchingTimedOut` (root cause 8).
 
 **2026-11-11, consolidation.** The repository had 15 branches. `integration/avatarforge-renderer-port` was selected as the single integration line; dispositions are in the tables above. Commit `46b13ee` passed lint, unit tests, debug APK, R8, native regression and the signed preview; its emulator smoke failed and was corrected in `42da0e3` and `5b8f6c1`.
+
+
+## Branch consolidation status — 2026-12-07
+
+**Status: PARTIAL.** Live GitHub inventory is 15 branches; the reported 317 is not confirmed against current remote refs. Main remains untouched at `fa9fc36`.
+
+Convergence candidate `arena/e2006c1b-3d-mega-hub` now includes two substantive normal-history merges:
+- PR #22 / MyLove head-likeness assets and processor: merge commit `95d68bc144e8926bc08c1abd66df53c98f21906d`.
+- PR #21 / human-kit, asset gate, licence and renderer evidence: merge commit `b29d88e11238394fe12b6fe977dc2d8e0bcf331d`.
+
+Candidate branch head after the README audit handover: `6344076656cbf7ab71a6fbff493b479c1c6b793f` (documentation-only update; source tree unchanged from `b29d88e...`).
+
+**Still outstanding:** `arena/68c84a9d-3d-mega-hub` has 22 unique December 5–6 feature commits (model intake, GLB Doctor, Elenith sample, Vampire/talking stage and studio work). PR #23 was closed because GitHub reported merge conflicts; branch is preserved and must be resolved locally. Other divergent branches still require individual source/commit audit. PR #19 into integration is dirty; PR #9 integration-to-main remains open.
+
+**Exact-head evidence:** GLB asset gate passed on `b29d88e...` (run `47799644790`). Android build/runtime and phone verification for the merged candidate remain **UNVERIFIED**. Earlier owner phone evidence applies to `887c1d0...` only. No merge to main, branch deletion or force-push occurred.
+
+Dropbox `3d-mega-hub-current-work-2026-12-06.zip` is 6,585,272 bytes and updated 2026-12-07; connector text extraction rejects files above 5 MB. Snapshot contents and any instructions inside remain **UNVERIFIED** until inspected locally.
+
+**Next:** inspect Dropbox snapshot and reconcile local refs/worktrees; locally resolve the 68c branch into candidate; audit remaining divergent branch deltas; run exact-head Android/unit/lint/native/R8/APK+AAB/emulator/render/asset gates; owner tests installed APK on SM-S921B. Keep main stable until then.
