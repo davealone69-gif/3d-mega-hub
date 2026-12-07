@@ -1535,3 +1535,23 @@ This monitor update is documentation-only. No application source was changed, no
 5. Keep `main` untouched until those gates pass and the owner tests the resulting installed APK on the Samsung SM-S921B. Do not call this fixed or phone-verified before then.
 
 **Current status: PARTIAL.** Two substantive branch lines were merged into the convergence candidate; remaining branch reconciliation, exact-head Android CI and phone runtime are not complete.
+
+
+### Active PR queue cleanup — 2026-12-07
+- Only active implementation/release path now retained: **PR #19 (convergence candidate → integration) and PR #9 (integration → main)**.
+- Closed as superseded or conflicting, with branch refs preserved: **PR #12, #14, #15, #16, #17, #20, #23, #24**. No source branch was deleted and no commits were squashed.
+- PR #21 and #22 were successfully merged into the candidate; their normal merge commits are recorded above.
+- The remaining 15 live branches are recovery/audit refs, not 15 active work streams. One-branch cleanup is not yet complete because multiple refs contain unique code and the local 317-ref/worktree inventory is still missing.
+
+### Remaining unique feature work that must be reconciled
+| Branch | Current unique delta vs convergence candidate | Disposition |
+|---|---|---|
+| `arena/68c84a9d-3d-mega-hub` | 22 commits / 52 files: December 5–6 Elenith/Vampire Studio, GLB Doctor, model intake, accessories, poses, talking stage | **Highest priority; conflicts require local three-way merge** |
+| `audit/asset-gate-v2` | 46 commits / 29 files: UV-derived tangent fix + tests, influence-aware GLB decimation, KTX2 conversion, audit/readiness corrections and research | **Selective port required**; candidate currently lacks `af_tangent.h` and `tools/apply_tangent_fix.py` |
+| `arena/089497bd-3d-mega-hub` | 63 commits / 65 files: native animation/retargeting system, GLB clip import, animation JNI, rig/pose/clip assets and tools | **Major unique engine work; review against newer candidate architecture before porting** |
+| `arena/25bd4008-3d-mega-hub` | 70 commits / 35 files: toolchain upgrade, unique Kotlin compile gate, appearance/chat/speech controls, renderer budgets and capture tools | **Unverified upgrade; do not wholesale merge** |
+| `arena/69f20785-3d-mega-hub` | 4 commits / 26 files: character presets, imported-clip controls and smoke/unit tests | **Selective UI/test reconciliation** |
+| `arena/33f12efd-3d-mega-hub` | 5 commits / 9 files: renderer/JNI/engine fixes and import/winding probes | **Selective renderer review** |
+| `fix/mega-hub-candidate-hardening` | 29 commits / 11 files beyond candidate: older hardening/docs and tests | **Compare per-file; no wholesale merge** |
+
+PR cleanup is not code completion. The unique deltas above remain in their branch refs and are not claimed integrated. The current remote count is 15; local clones, agent worktrees and stale refs still need reconciliation to explain the reported 317.
