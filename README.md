@@ -952,3 +952,23 @@ Exact-SHA artifacts from Android CI run #47482996827:
 **NOT READY:** required production generated-GLB-to-GLES SurfaceView pass **MISSING**; imported-GLB renderer diagnostic **FAILED**; other Android build jobs **PASS**; same-SHA debug APK artifact **PRESENT** but APK package ID, APK signature/certificate and APK-file SHA-256 **NOT INSPECTED**. The successful emulator smoke and ephemeral signed preview do not override either renderer finding. Do not distribute this APK as the first READY test APK.
 
 This update is documentation-only. No application source was changed; PR #9 remains open/unmerged, `main` untouched, no branch created and no force-push. This README commit changes the branch head; all run and artifact evidence above applies only to `165005df2127e9d9c3c94240bb8415cde49705a5`. Re-fetch PR metadata and branch ref and require fresh exact-head workflows after this commit.
+
+
+## Exact-head APK monitor update — 2026-12-07 (inspected SHA `b8402cc9b8e2822b37c20207d8c25557dcbbd453`)
+
+**Decision: NOT READY.** Fresh PR #9 metadata confirms open/unmerged, base `main`, head `integration/avatarforge-renderer-port`; PR head and branch head both equal `b8402cc9b8e2822b37c20207d8c25557dcbbd453`.
+
+Exact-head Actions queries across `push`, `pull_request`, `workflow_dispatch` and `schedule` found two completed push runs and no runs for the other three events:
+
+- [Android CI #47614369285](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47614369285): **SUCCESS**. All six jobs passed: R8/minification [145971028123], native C++ regression [145971028321], unit tests [145971028359], AvatarForge GLES renderer [145971028363], Android lint [145971028374], and debug APK build [145971028421].
+- Renderer job [145971028363](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47614369285/job/145971028363) log confirms the executed step is **Run real imported-GLB AvatarForge GLES renderer test**. All 3/3 instrumentation tests passed; log ends “PASS: all three instrumented renderer tests passed; imported GLB PixelCopy JSON and PNG evidence captured.” This is imported-GLB evidence only, not the required generated-GLB production SurfaceView test.
+- [Release preview and Android emulator smoke #47614369293](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47614369293): **SUCCESS**. Ephemeral-key signed release APK/AAB preview and emulator install/launch smoke both passed. Neither is a substitute for the production generated-avatar render test.
+
+Exact-SHA artifacts:
+- Debug APK [artifact 15973051559](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47614369285/artifacts/15973051559), run #47614369285, branch `integration/avatarforge-renderer-port`, head SHA exact; archive size 32,686,522 bytes, archive digest `sha256:93750c45733de624257192257f0b89e425f9cdd10a0f9e384da949f08d91f3ff`.
+- Renderer evidence [artifact 15972743591](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47614369285/artifacts/15972743591), same run/head; archive digest `sha256:a218c4ca3775b58dd4ab9528d133fd843b326c277effc81f54520a2f15819235`.
+- Signed preview [artifact 15972104319](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47614369293/artifacts/15972104319), same source SHA; its signing identity is explicitly ephemeral CI, not a persistent owner key.
+
+**Required production test: MISSING.** No exact-SHA run exists for `avatarforge-generated-runtime.yml` under `push`, `pull_request`, `workflow_dispatch` or `schedule`. The normal CI renderer remains the imported-GLB smoke. Therefore readiness is **NOT READY**, despite all ordinary Android CI jobs and imported-GLB instrumentation passing. The current-head APK was not downloaded or inspected because the mandatory production render gate is absent; APK package ID, signature/certificate and APK-file SHA-256 are not established for this head.
+
+This README update is documentation-only. It changes the branch head and invalidates the exact-head evidence above for readiness; fetch PR #9 and the branch ref again and require fresh workflow runs and artifacts on the resulting head. No application source changed; no merge, force-push or branch creation; `main` remains untouched.
