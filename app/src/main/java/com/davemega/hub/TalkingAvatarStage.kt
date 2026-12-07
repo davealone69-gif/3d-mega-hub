@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.davemega.hub.avatarforge.AfHumanKitValidator
+import com.davemega.hub.avatarforge.AvatarAssetFormat
 import com.davemega.hub.avatarforge.AvatarForgeEngine
 import com.davemega.hub.avatarforge.AvatarForgeSurfaceView
 import com.davemega.hub.avatarforge.CameraPreset
@@ -55,26 +57,9 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/**
- * Resolves the active `.glb` file inside app-private `files/avatars/` if available, falling back to
- * the most recently generated `avatar-*.glb` on disk so the Talking Stage works immediately.
- */
-internal fun resolveTalkingAvatarGlb(context: Context, avatarUri: Uri?): File? {
-    val avatarsDir = File(context.filesDir, "avatars")
-    if (avatarUri != null && avatarUri.scheme == "file") {
-        val candidate = avatarUri.path?.let { File(it) }
-        if (candidate != null && candidate.isFile && candidate.length() > 0L) {
-            return candidate
-        }
-    }
-    if (!avatarsDir.isDirectory) return null
-    return avatarsDir.listFiles { file ->
-        file.isFile &&
-            file.name.endsWith(".glb", ignoreCase = true) &&
-            !file.name.startsWith("diagnostic-") &&
-            file.length() > 0L
-    }?.maxByOrNull { it.lastModified() }
-}
+/** Both Studio and chat must display only the explicitly selected, persisted avatar. */
+internal fun resolveTalkingAvatarAsset(context: Context, avatarUri: Uri?): File? =
+    avatarUri?.takeIf { it.scheme == "file" }?.path?.let(ActiveAvatarSelection::resolve)
 
 private val StageBgTop = Color(0xFF090D18)
 private val StageBgBottom = Color(0xFF141B2D)
@@ -105,12 +90,17 @@ fun TalkingAvatarStage(
     val scope = rememberCoroutineScope()
     val engineHealth = remember { AvatarForgeEngine.health() }
 
-    val resolvedFile = remember(avatarUri) { resolveTalkingAvatarGlb(context, avatarUri) }
+    val resolvedFile = remember(avatarUri) { resolveTalkingAvatarAsset(context, avatarUri) }
+    val assetFormat = remember(resolvedFile?.absolutePath) {
+        if (resolvedFile?.let(AfHumanKitValidator::isAfHumanKit) == true) AvatarAssetFormat.AF_HUMAN_KIT
+        else AvatarAssetFormat.GLB
+    }
     var stageView by remember { mutableStateOf<AvatarForgeSurfaceView?>(null) }
     var faceChannelCount by remember(resolvedFile?.absolutePath) { mutableIntStateOf(-1) }
     var rendererHeadline by remember(resolvedFile?.absolutePath) { mutableStateOf("Ready") }
     var cameraMode by remember { mutableIntStateOf(0) } // 0 = Face Close-Up, 1 = Bust, 2 = Full
     var lightingPreset by remember { mutableStateOf(LightingPreset.STUDIO) }
+    var headReview by remember { mutableStateOf(CameraPreset.HEAD_FRONT) }
     var spawning by remember { mutableStateOf(false) }
     var spawnMessage by remember { mutableStateOf<String?>(null) }
 
@@ -173,7 +163,7 @@ fun TalkingAvatarStage(
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = resolvedFile?.let { avatarName } ?: "No 52-channel avatar generated yet",
+                        text = resolvedFile?.let { avatarName } ?: "No model selected",
                         color = Color(0xFFE2E8F0),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -228,6 +218,7 @@ fun TalkingAvatarStage(
                                 AvatarForgeSurfaceView(
                                     context = viewContext,
                                     glbFile = resolvedFile,
+                                    assetFormat = assetFormat,
                                     verifyVisiblePixels = false,
                                     preferVulkan = false,
                                     allowLiveRig = true,
@@ -238,13 +229,13 @@ fun TalkingAvatarStage(
                                 ).also { view ->
                                     view.setFaceChannelsListener { channels ->
                                         faceChannelCount = channels.size
-                                        if (channels.isNotEmpty() && cameraMode == 0) {
-                                            view.focusCamera(true)
-                                        } else {
-                                            view.setCameraPreset(CameraPreset.PORTRAIT)
-                                        }
+                                        view.setCameraPreset(when (cameraMode) {
+                                            0 -> headReview
+                                            1 -> CameraPreset.BUST
+                                            else -> CameraPreset.FULL_BODY
+                                        })
                                     }
-                                    view.setCameraPreset(CameraPreset.PORTRAIT)
+                                    view.setCameraPreset(headReview)
                                     view.setLightingPreset(lightingPreset)
                                     stageView = view
                                     speechController.bindSurfaceView(view)
@@ -254,6 +245,28 @@ fun TalkingAvatarStage(
                                 stageView = view
                                 speechController.bindSurfaceView(view)
                             }
+                        )
+                    }
+                }
+
+                Text(
+                    "Head review · fixed portrait lens and scale · frames whole asset when head bounds are unavailable",
+                    color = Color(0xFFCBD5E1),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(CameraPreset.HEAD_FRONT, CameraPreset.HEAD_THREE_QUARTER, CameraPreset.HEAD_PROFILE).forEach { preset ->
+                        FilterChip(
+                            selected = cameraMode == 0 && headReview == preset,
+                            onClick = {
+                                headReview = preset
+                                cameraMode = 0
+                                stageView?.setCameraPreset(preset)
+                            },
+                            label = { Text(preset.label) }
                         )
                     }
                 }
@@ -269,7 +282,7 @@ fun TalkingAvatarStage(
                         cameraMode = (cameraMode + 1) % 3
                         stageView?.let { v ->
                             when (cameraMode) {
-                                0 -> if (faceChannelCount > 0) v.focusCamera(true) else v.setCameraPreset(CameraPreset.PORTRAIT)
+                                0 -> v.setCameraPreset(headReview)
                                 1 -> v.setCameraPreset(CameraPreset.BUST)
                                 else -> v.setCameraPreset(CameraPreset.FULL_BODY)
                             }
@@ -326,18 +339,11 @@ fun TalkingAvatarStage(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Generate an on-device AvatarForge character to drive all 52 ARKit GPU face channels (jaw, lips, tongue, cheeks, brows, and natural blinks) live from speech.",
+                        text = if (avatarUri != null) "The selected model is unavailable. Open Studio to import it again. No substitute model has been loaded." else "Import your model in Studio once. Rendering and chat will reopen that same selection; no sample will be loaded.",
                         color = Color(0xFFCBD5E1),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = ::spawnTalkingAvatar,
-                            enabled = !spawning && engineHealth.usable,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(if (spawning) "Spawning…" else "Spawn Talking Avatar")
-                        }
                         OutlinedButton(onClick = onOpenStudio) {
                             Text("Open Studio")
                         }

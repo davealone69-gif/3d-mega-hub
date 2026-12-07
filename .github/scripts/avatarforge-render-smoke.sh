@@ -51,10 +51,18 @@ if [[ "$TEST_STATUS" -ne 0 ]]; then
   exit "$TEST_STATUS"
 fi
 
-# Five tests: the bundled GLB, a WebP-textured fixture, a JPEG-textured fixture and the
-# generated-avatar diagnostic on the GLES renderer, and a rigged file with clips in the glTF viewer.
-if ! grep -Eq 'run finished: 5 tests, 0 failed, 0 ignored' avatarforge-render-smoke-evidence/logcat.txt; then
-  echo "FAIL: instrumentation log does not prove all five instrumented tests passed."
+# Six tests: four AvatarForge SurfaceView assets (bundled GLB, AFHKIT01 kit, WebP, JPEG),
+# the generated-avatar diagnostic, and a rigged file with clips in the glTF viewer.
+if ! grep -Eq 'run finished: 6 tests, 0 failed, 0 ignored' avatarforge-render-smoke-evidence/logcat.txt; then
+  echo "FAIL: instrumentation log does not prove all six instrumented tests passed."
+  exit 1
+fi
+if ! grep -Eq 'AFHKIT01_FACE_CHANNELS count=52 tongueOut=true' avatarforge-render-smoke-evidence/avatarforge-logcat.txt; then
+  echo "FAIL: AFHKIT01 did not report all 52 named face channels including tongueOut."
+  exit 1
+fi
+if ! grep -q 'AFHKIT01_MORPH_PIXEL_EVIDENCE' avatarforge-render-smoke-evidence/avatarforge-logcat.txt; then
+  echo "FAIL: AFHKIT01 jawOpen PixelCopy evidence is missing."
   exit 1
 fi
 if ! grep -q '"status"[[:space:]]*:[[:space:]]*"PIXELS_VERIFIED"' avatarforge-render-smoke-evidence/renderer_diagnostics.json; then
@@ -75,16 +83,16 @@ if [[ -s avatarforge-render-smoke-evidence/failed_render.png ]]; then
   echo "FAIL: renderer exported failed_render.png; inspect the captured failure."
   exit 1
 fi
-# Camera interaction and native lifetime are asserted inside the tests; require their evidence
-# lines too, so a silently skipped assertion cannot pass this gate.
+# Camera interaction and native lifetime are asserted inside the four SurfaceView tests;
+# require their evidence lines too, so a silently skipped assertion cannot pass this gate.
 CAMERA_LINES="$(grep -c "CAMERA_EVIDENCE " avatarforge-render-smoke-evidence/avatarforge-logcat.txt || true)"
-if [[ "${CAMERA_LINES:-0}" -lt 3 ]]; then
-  echo "FAIL: expected camera-orbit evidence from all three imported-GLB tests, found ${CAMERA_LINES:-0}."
+if [[ "${CAMERA_LINES:-0}" -lt 4 ]]; then
+  echo "FAIL: expected camera-orbit evidence from all four SurfaceView tests, found ${CAMERA_LINES:-0}."
   exit 1
 fi
 RELEASED_LINES="$(grep -c -E "SESSION_EVIDENCE .* live=0([^0-9]|$)" avatarforge-render-smoke-evidence/avatarforge-logcat.txt || true)"
-if [[ "${RELEASED_LINES:-0}" -lt 3 ]]; then
-  echo "FAIL: expected native-session release evidence (live=0) from all three imported-GLB tests, found ${RELEASED_LINES:-0}."
+if [[ "${RELEASED_LINES:-0}" -lt 4 ]]; then
+  echo "FAIL: expected native-session release evidence (live=0) from all four SurfaceView tests, found ${RELEASED_LINES:-0}."
   exit 1
 fi
 # The glTF viewer's clip test logs what it measured once every assertion input is known; without
@@ -98,4 +106,4 @@ if [[ ! -s avatarforge-render-smoke-evidence/renderer_telemetry.json ]]; then
   echo "FAIL: the renderer did not persist renderer_telemetry.json at the end of a render session."
   exit 1
 fi
-echo "PASS: all five instrumented tests passed; imported GLB PixelCopy, camera-orbit, native-lifetime, measured telemetry and glTF-viewer clip evidence captured."
+echo "PASS: all six instrumented tests passed; AFHKIT01 face-channel and jawOpen PixelCopy, imported-asset pixels, camera-orbit, native-lifetime, telemetry and glTF-viewer clip evidence captured."

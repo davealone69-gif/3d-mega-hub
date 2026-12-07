@@ -1,5 +1,10 @@
 # 3D Mega Hub
 
+> **Continuing from another account or session? Read [HANDOVER_START_HERE.md](HANDOVER_START_HERE.md) first.**
+> It links the owner decisions, private asset inventory, branch audit and honest chat-readiness status.
+> El is **not yet a verified rigged talking avatar**. Older APK links and status claims below apply
+> only to their named commits—not to El or the current handover build.
+
 One Android app that generates, imports and renders 3D avatars on the phone. The AvatarForge engine generates and imports; a native OpenGL ES 3.1 renderer draws; Filament previews external multi-material / multi-clip glTF assets and the bundled sample.
 
 ## Download the verified Android APK (`phone-test-887c1d0`)
@@ -11,7 +16,17 @@ One Android app that generates, imports and renders 3D avatars on the phone. The
 - **Package / SDK / ABIs**: `com.davemega.hub` `0.1.0 (1)`, `minSdk 26`, `targetSdk 35`, ABIs `arm64-v8a` & `x86_64`
 - **Status (2026-11-28 UTC)**: **REAL + VERIFIED on host (12/12 CTest, 98/98 generation contract, 47/47 JNI parity), Android CI emulator (`PIXELS_VERIFIED`, 1,843,735 foreground geometry pixels), AND owner real-device phone test ("everything tested real good")**. Uninstall any older `com.davemega.hub` build before installing if switching CI debug signing keys.
 
-*(Note: This README update is documentation-only on top of `887c1d053b53d223636add0e54dd0dd49722900f`; zero compiled, packaged, or tested files changed, so `3D-Mega-Hub-debug-887c1d0.apk` remains current under `.github/scripts/publish_phone_test_apk.py`.)*
+*(Historical note: `3D-Mega-Hub-debug-887c1d0.apk` was verified for source commit `887c1d053b53d223636add0e54dd0dd49722900f` in November 2026. It is not built from the current Arena branch and does not include the AFHKIT01 changes below.)*
+
+## Current checkout status — 2026-12-02 UTC
+
+- **Active branch:** `arena/317ee207-3d-mega-hub`, based on `arena/e2006c1b-3d-mega-hub` at `ebde5ea42db4cffbbd9564039df6d638f8313377`. The AFHKIT01 implementation is committed and pushed through `f7d97121604b8a969f5bc3c5c37c43599a08536b`.
+- **AFHKIT01 pipeline:** **PARTIAL**. A source-level C++ decoder and JNI load path are implemented in the existing AvatarForge engine; Android document import and renderer routing are wired in source. It preserves four influences and the byte-exact 88-byte `af_vertex` layout. The 1.6 MB test fixture is under `app/src/androidTest/assets/`, not packaged into the production APK.
+- **Host evidence:** compiler tests 5/5, GLB-auditor tests 9/9, and targeted `afhuman_kit_runtime` passed. The full host CTest rerun after recent face-channel changes passed 16/16 in 532.76 s. The generated runtime GLB gate has 0 failures and 2 readiness warnings (no textures or animation clips).
+- **Android/device evidence:** GitHub Actions run [47081040502](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47081040502) on code commit `f7d9712` finished **SUCCESS** after the initially failed renderer-smoke job was rerun. Unit tests, debug APK build, lint, R8, host CTest, model-tools and the six-test emulator smoke passed; the AFHKIT01 test verified 52 face-channel names and a `jawOpen` PixelCopy delta. Later branch changes only update documentation. This local shell still has no Java/JDK or configured Android SDK. No owner Samsung SM-S921B verification was performed. The historical APK above does not include or validate AFHKIT01.
+- **Content gaps:** the current kit is an untextured base body with a helper tongue, UVs, a 55-joint rig, 52 named ARKit facial targets and 48 body morphs. It has no authored hair, covered outfit, texture maps or embedded animation clips. It is not a production-quality or photoreal avatar.
+
+The current branch handover is [`BUILD_AND_VERIFY.md`](BUILD_AND_VERIFY.md), [`docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md`](docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md), and [`docs/PHOTOREAL_AUDIT_2026-12-03.md`](docs/PHOTOREAL_AUDIT_2026-12-03.md). [`docs/AVATARFORGE_INTEGRATION.md`](docs/AVATARFORGE_INTEGRATION.md) records the earlier donor-source integration and is historical context. Sections below that describe `arena/e2006c1b-3d-mega-hub` and the 2026-11-28 APK are preserved as historical records, not current branch or build status.
 
 ---
 
@@ -61,7 +76,9 @@ The section above is the integration branch's own text, merged unchanged. This b
 | If you want | Read |
 |---|---|
 | The machine described for an agent who will work on it: parts, pipeline, build, tests, measured numbers, mistakes already made | [`AGENTS.md`](AGENTS.md) |
-| The known faults with their repairs, the route to photoreal avatars, the recommended parts and the performance plan for the Galaxy S24 | [`docs/PHOTOREAL_UPGRADE_PLAN.md`](docs/PHOTOREAL_UPGRADE_PLAN.md). A recommendation: nothing in it is built yet |
+| The original architecture plan for photoreal avatars and Galaxy S24 performance | [`docs/PHOTOREAL_UPGRADE_PLAN.md`](docs/PHOTOREAL_UPGRADE_PLAN.md) (written 2026-11-15). For current source/asset evidence, see [`docs/PHOTOREAL_AUDIT_2026-12-03.md`](docs/PHOTOREAL_AUDIT_2026-12-03.md); it distinguishes existing renderer work from the source-only AFHKIT01 integration and its unverified Android/device state |
+| Static inspection/gating of a GLB before a product-asset review | [`tools/glb_audit.py`](tools/glb_audit.py) (`--gate` blocks contract failures but leaves readiness warnings advisory), the separate [asset-audit CI workflow](.github/workflows/asset-audit.yml), and synthetic-instrument evidence in [`docs/GLB_AUDIT_SELFTEST_REPORT.md`](docs/GLB_AUDIT_SELFTEST_REPORT.md). A passing result is not a photoreal or device-rendering claim |
+| AFHKIT01 authored-human prototype | [`tools/compile_cc0_human_kit.py`](tools/compile_cc0_human_kit.py), loader and Android route documented in [`BUILD_AND_VERIFY.md`](BUILD_AND_VERIFY.md), compiler/runtime evidence and remaining gaps in [`docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md`](docs/CC0_HUMAN_KIT_SPIKE_2026-12-03.md). Runtime load and facial morph are verified on the CI emulator; owner-device verification and production content remain **UNVERIFIED / PARTIAL** |
 | What was verified, where and when | this file, from here down |
 
 ## Where the work is

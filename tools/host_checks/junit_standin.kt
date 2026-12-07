@@ -15,6 +15,10 @@ class NoneExpected : Throwable()
 @Target(AnnotationTarget.FUNCTION)
 annotation class Test(val timeout: Long = 0L, val expected: KClass<out Throwable> = NoneExpected::class)
 
+@Retention(AnnotationRetention.RUNTIME)
+@Target(AnnotationTarget.FUNCTION)
+annotation class After
+
 object Assert {
     private fun text(message: String?, detail: String) = if (message.isNullOrEmpty()) detail else "$message $detail"
 

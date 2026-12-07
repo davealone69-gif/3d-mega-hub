@@ -70,7 +70,11 @@ object EvidenceIdentity {
     }
 
     /** Lines for the on-screen diagnostics panel. */
-    fun summaryLines(context: Context, asset: File): List<String> {
+    fun summaryLines(
+        context: Context,
+        asset: File,
+        assetFormat: AvatarAssetFormat = AvatarAssetFormat.GLB
+    ): List<String> {
         val build = build(context)
         val buildType = if (build.optBoolean("debuggable")) "debug" else "release"
         val apkDigest = build.optString("apkSha256")
@@ -80,12 +84,13 @@ object EvidenceIdentity {
             ""
         }
         val assetDigest = assetSha256(asset)
+        val assetLabel = if (assetFormat == AvatarAssetFormat.AF_HUMAN_KIT) "AFHKIT01 kit" else "Asset"
         return listOf(
             "Build ${build.optString("versionName")} (${build.optLong("versionCode")}) · $buildType · " +
                 "${build.optString("deviceManufacturer")} ${build.optString("deviceModel")} · " +
                 "Android ${build.optString("androidRelease")} (API ${build.optInt("androidSdk")})",
             "Installed APK SHA-256 " + (if (apkDigest.isEmpty()) "not available" else apkDigest) + splitNote,
-            "Asset SHA-256 " + (if (assetDigest.isEmpty()) "not available" else assetDigest)
+            "$assetLabel SHA-256 " + (if (assetDigest.isEmpty()) "not available" else assetDigest)
         )
     }
 

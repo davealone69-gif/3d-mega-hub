@@ -4,7 +4,7 @@ Written 2026-11-15 against app code `2920265`. The description of the machine it
 
 **Revised the same day** after the owner supplied three 3D reference models ([OWNER_MODELS_2026-11-15.md](OWNER_MODELS_2026-11-15.md)). What changed here: the measured comparison under the bottom line, repairs R16 to R18, and the renderer row in section 5.2, which is now an open question instead of a decision.
 
-Status words used here are the project's: REAL + VERIFIED, IMPLEMENTED IN SOURCE, PARTIAL, UNVERIFIED, MISSING, BLOCKED. Where a figure is an estimate or a target and not a measurement, it says so. Nothing in sections 4 to 8 is built: it is a recommendation.
+Status words used here are the project's: REAL + VERIFIED, IMPLEMENTED IN SOURCE, PARTIAL, UNVERIFIED, MISSING, BLOCKED. Where a figure is an estimate or a target and not a measurement, it says so. The sentence below about sections 4 to 8 describes the repository as of 2026-11-15; it is no longer a current implementation status. Since then, native anatomy/skin/groom work and a source-only CC0 kit compiler have been added. The exact current source and GLB audit, including what remains unintegrated and what is not phone-verified, is [docs/PHOTOREAL_AUDIT_2026-12-03.md](PHOTOREAL_AUDIT_2026-12-03.md).
 
 ## Bottom line
 
