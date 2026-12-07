@@ -7,6 +7,23 @@
 
 One Android app that generates, imports and renders 3D avatars on the phone. The AvatarForge engine generates and imports; a native OpenGL ES 3.1 renderer draws; Filament previews external multi-material / multi-clip glTF assets and the bundled sample.
 
+## Current development checkpoint — 2026-12-07
+
+**Active branch:** `arena/317ee207-3d-mega-hub`  
+**Latest handover:** [Elenith primary sample and consolidation handover](docs/ELENITH_PRIMARY_SAMPLE_HANDOVER_2026-12-07.md)
+
+- PR #25 was merged into this branch at `afe63533484014c3656de500a109b48eec528f7a`.
+- GLB Doctor and Model Intake tools plus synthetic tests were ported from the El feature branch.
+- Android CI now targets `arena/**` branches and includes those new tool tests.
+- PR #27 is the exact-head CI lane into `integration/avatarforge-renderer-port`; it is not approved for merge while conflicts remain.
+- PR #26 preserves the remaining Elenith studio/face workflow work and is still conflict-blocked.
+- Dropbox metadata confirms Elenith high-detail GLB candidates, including `Elenith-head-clone-high-detail-y140-diagnostic.glb` (41,762,556 bytes, modified 2026-12-07). The model bytes have not yet been structurally inspected or packaged into the APK. Do not treat the filename as proof of rigging, morphs, animation, or full-body content.
+- Current Android build, lint, unit, R8, native and emulator renderer checks are **UNVERIFIED / IN PROGRESS** for the newest branch head. The older `887c1d0` APK is historical and is not this build.
+- Stable `main` remains untouched at `fa9fc3658145c62bb38ecc7b4023938b0e625b8b`.
+
+**Testing decision: NOT READY yet.** Wait for exact-head CI artifacts, inspect the Elenith asset and verify it in the installed app before handing over a phone-test APK.
+
+
 ## Download the verified Android APK (`phone-test-887c1d0`)
 
 [**⬇ Download `3D-Mega-Hub-debug-887c1d0.apk` (62.6 MB, direct link — no sign-in required)**](https://github.com/davealone69-gif/3d-mega-hub/releases/download/phone-test-887c1d0/3D-Mega-Hub-debug-887c1d0.apk)
