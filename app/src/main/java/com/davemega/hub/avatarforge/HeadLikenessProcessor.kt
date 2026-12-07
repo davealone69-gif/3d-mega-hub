@@ -68,8 +68,6 @@ class HeadLikenessProcessor(private val context: Context) {
             customEyeHex = "8BA870", // light green/hazel — TRUE (was red B91C1C)
             customClothHex = "4A0F1F", // deep burgundy velvet robe — TRUE (was leather 1A1014)
             ethnicity = Ethnicity.WHITE,
-            bust = BustSize.BIG,
-            glute = GluteSize.ATHLETIC,
             face = listOf(0.02f, 0.08f, 0.22f, 0.06f, 0.04f, 0.28f, -0.06f), // softer, fuller lips, feline cheekbones — TRUE
             headShapeIndex = 0,
             ageYears = 27f, // mature adult as in reference
