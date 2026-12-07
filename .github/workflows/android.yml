@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [main, "work/**", "fix/**", "integration/**"]
+    branches: [main, "work/**", "fix/**", "integration/**", "arena/**"]
   pull_request:
     branches: [main, "work/**", "fix/**", "integration/**"]
   workflow_dispatch:
@@ -41,6 +41,8 @@ jobs:
           python3 tools/test_compile_cc0_human_kit.py
           python3 tools/check_jni_kotlin_parity.py
           python3 tools/test_ci_report_test_failures.py
+          python3 tools/test_glb_doctor.py
+          python3 tools/test_model_intake.py
 
   unit-tests:
     name: Unit tests
