@@ -25,6 +25,14 @@ Earlier “local-only” status below describes the audit snapshot, not a loss o
   identifying the exact pushed source/build. Follow the active session's branch restriction.
 - Keep private assets out of Git/APKs. This handover does not authorise public distribution.
 
+## 1A. Updated owner decision — 2026-12-07 (supersedes sample/fallback ambiguity)
+
+- The owner's new high-resolution El model is explicitly the **primary in-app sample avatar**. El is the app's central character and development focus, not an optional private fallback or a model to keep out of the sample experience.
+- Make El the canonical default/sample selection when her approved model asset is available. The sample must load the real supplied high-resolution El asset, not a generic female, procedural stand-in, static portrait, or unrelated test GLB.
+- Preserve source asset provenance and keep any private input images out of public Git/build evidence. The approved high-resolution model asset itself is intended for the app sample per this owner instruction; verify its actual file, size, license/permission, rig/morph/animation features and packaging suitability before shipping it.
+- All renderer, editor, animation, face/lipsync and chat work should target this same El asset/identity. Don't make a separate lookalike for chat. If a required capability is missing in her asset, report that gap and implement/test an adapter or rigging workflow against El rather than silently switching samples.
+- Acceptance target: cold launch selects El; sample loads and renders her actual high-resolution asset; explicit model identity persists across studio/chat; import/editor paths do not replace her with a generic sample. Android runtime/device verification remains required before claiming completion.
+
 ## 2. What went wrong
 
 Several concurrent lines were described as though they were one delivered product:
