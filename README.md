@@ -1497,3 +1497,41 @@ This monitor update is documentation-only. No application source was changed, no
 6. **Hardware Vulkan Opt-In & Production Store Signing (`af_vk.cpp`, `release-preview.yml`)**:
    - Benchmark Xclipse 940 / Adreno hardware Vulkan vs GLES 3.1 behind an opt-in toggle in Settings, and wire protected repository keystore secrets for Play-ready signed AAB/APK releases.
 
+
+
+## Deep branch consolidation checkpoint — 2026-12-07 (REAL + VERIFIED / PARTIAL)
+
+**Audit scope:** live GitHub branch refs, commit ancestry and compare results, open PR metadata, exact-head check runs, the existing branch handover instructions, and targeted source/feature branch diffs. This is not yet a complete local three-way source audit of every divergent branch.
+
+### Current live inventory
+- Repository: `davealone69-gif/3d-mega-hub`; default branch `main`; live GitHub enumerated **15 branches** (not 317 in the current remote inventory).
+- `main` remains at `fa9fc3658145c62bb38ecc7b4023938b0e625b8b`; no main merge or force-push was performed.
+- Main implementation path remains the convergence candidate `arena/e2006c1b-3d-mega-hub`, now at `b29d88e11238394fe12b6fe977dc2d8e0bcf331d`.
+- PR #19 still targets `integration/avatarforge-renderer-port`; it is **DIRTY / NOT MERGEABLE** at this time. PR #9 remains the separate integration-to-main gate.
+- `arena/68c84a9d-3d-mega-hub` has **22 unique commits** beyond the convergence base and is not yet integrated. Its December 5–6 work includes model intake, GLB Doctor, Elenith bundled-sample selection, talking-stage/Vampire Rage controls, studio poses and accessories. PR #23 was a temporary merge attempt, then closed after GitHub reported conflicts. Preserve this branch; its work is not discarded.
+
+### Completed branch consolidations
+- PR #22 merged with a normal merge commit: `95d68bc144e8926bc08c1abd66df53c98f21906d`. It brings in the existing `arena/4509a507-3d-mega-hub` MyLove true-reference assets, complete/textured GLB outputs, preview and HeadLikenessProcessor. This branch is now an ancestor of the convergence candidate.
+- PR #21 merged with a normal merge commit: `b29d88e11238394fe12b6fe977dc2d8e0bcf331d`. It brings in the existing `arena/317ee207-3d-mega-hub` human-kit/asset audit, licence note, renderer evidence, model selection, tests and handover. This branch is now an ancestor of the convergence candidate.
+- No squash or force-push used. The two merged PRs preserve original commit history.
+
+### Remaining divergence and disposition
+- `arena/68c84a9d-3d-mega-hub`: 22 commits of useful unique December 5–6 code; merge conflicts with the updated candidate require a real local three-way resolution. **BLOCKED from automated merge; source not lost.**
+- `arena/25bd4008-3d-mega-hub`, `arena/33f12efd-3d-mega-hub`, `arena/69f20785-3d-mega-hub`, `arena/089497bd-3d-mega-hub`, `audit/asset-gate-v2`, and `fix/mega-hub-candidate-hardening` still diverge and have unique deltas. Do not wholesale merge or delete without per-file and commit-level review.
+- `arena/1a5b3043-3d-mega-hub`, `arena/1535c8f6-3d-mega-hub`, `arena/5423b392-3d-mega-hub`, `arena/4509a507-3d-mega-hub`, and `arena/317ee207-3d-mega-hub` are now ancestors of the convergence candidate; their commits are preserved there.
+- The current remote inventory does not contain 317 branch refs. Reconcile the user's 317 figure against the local clone/worktrees, remote-tracking refs, stale/deleted refs and agent-created workspaces before claiming a full one-branch cleanup.
+
+### Verification and gates
+- The latest convergence candidate has a passing **GLB asset gate** run `47799644790` on commit `b29d88e...`.
+- This does **not** prove Android compilation, runtime, animation, visual quality, APK signing or Samsung SM-S921B behavior. The candidate's Android exact-head build and phone test are **UNVERIFIED** after these merges.
+- Prior owner phone evidence for `887c1d0...` applies only to that earlier APK/source checkpoint, not this combined commit.
+- The latest Dropbox source snapshot `/3d-mega-hub-source-snapshots/3d-mega-hub-current-work-2026-12-06.zip` is 6,585,272 bytes (updated 2026-12-07). Dropbox text extraction rejects files above 5 MB in this connector, so its contents and any embedded new instructions are **UNVERIFIED**. Repository `AGENTS.md` from the December 6 branch was inspected; it says no force-push, preserve stable main, maintain history, and require exact-head gates before promotion.
+
+### Next
+1. Inspect the Dropbox 6.58 MB snapshot/instructions locally and reconcile its git refs/worktrees against the 15 live remote branches and the claimed 317.
+2. Perform local three-way merge resolution for `arena/68c84a9d-3d-mega-hub` into the convergence candidate, retaining all useful changes and correcting conflicts at source (not by blind file overwrite).
+3. Reconcile every remaining divergent branch against the resulting canonical tree and produce a commit/file/feature disposition table.
+4. Run fresh exact-head Android unit, lint, native, R8, debug/release APK/AAB, emulator install/launch, renderer pixel/animation and asset/licence gates.
+5. Keep `main` untouched until those gates pass and the owner tests the resulting installed APK on the Samsung SM-S921B. Do not call this fixed or phone-verified before then.
+
+**Current status: PARTIAL.** Two substantive branch lines were merged into the convergence candidate; remaining branch reconciliation, exact-head Android CI and phone runtime are not complete.
