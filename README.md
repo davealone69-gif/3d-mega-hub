@@ -972,3 +972,22 @@ Exact-SHA artifacts:
 **Required production test: MISSING.** No exact-SHA run exists for `avatarforge-generated-runtime.yml` under `push`, `pull_request`, `workflow_dispatch` or `schedule`. The normal CI renderer remains the imported-GLB smoke. Therefore readiness is **NOT READY**, despite all ordinary Android CI jobs and imported-GLB instrumentation passing. The current-head APK was not downloaded or inspected because the mandatory production render gate is absent; APK package ID, signature/certificate and APK-file SHA-256 are not established for this head.
 
 This README update is documentation-only. It changes the branch head and invalidates the exact-head evidence above for readiness; fetch PR #9 and the branch ref again and require fresh workflow runs and artifacts on the resulting head. No application source changed; no merge, force-push or branch creation; `main` remains untouched.
+
+
+## Exact-head APK monitor update — 2026-12-08 (inspected SHA `b988d01f029d4483c64f090f5e776a3a0a23d16d`)
+
+**Decision: NOT READY.** Fresh GitHub PR #9 metadata confirms open/unmerged, base `main`, head `integration/avatarforge-renderer-port`; PR head and branch head match `b988d01f029d4483c64f090f5e776a3a0a23d16d`.
+
+The repository-wide Actions API query filtered by exact `head_sha` returned exactly two completed push runs; the `pull_request` event query returned none, and the full `actions/runs?head_sha=...&per_page=100` response contained the same two:
+
+- [Android CI #47762141656](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47762141656): **FAILURE**. Android lint job [146438856856] PASS; R8/minification [146438857203] PASS; unit tests [146438857213] PASS; native C++ regression [146438857477] PASS. Renderer job [146438857179] **FAIL** in step 6, **Run real imported-GLB AvatarForge GLES renderer test**. Its full log shows `importedBundledGlbUsesAvatarForgeGlesAndProducesVisibleGeometry[emulator-5554 - 11] FAILED`, then `Instrumentation run failed due to keyDispatchingTimedOut`, and `:app:connectedDebugAndroidTest FAILED`. Debug APK build job [146438857202] **FAIL**, Gradle `:app:assembleDebug` failed and artifact upload was skipped. Thus no debug APK artifact was produced by this Android CI run.
+- [Release preview and Android emulator smoke #47762141622](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47762141622): **SUCCESS**. Emulator install/launch job [146438857142] PASS; signed release preview job [146438857509] PASS, using a one-run ephemeral CI key. These are not production generated-avatar render proof.
+
+Artifacts from exact SHA/run:
+- Renderer diagnostics [artifact 16034513023](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47762141656/artifacts/16034513023), uploaded after renderer failure, archive digest `sha256:9ad7e29858d1708c6065a39aaec54f24ea496b32e75930fb63f055851abeee14`.
+- Signed preview [artifact 16035150821](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47762141622/artifacts/16035150821), archive digest `sha256:c7380751d7195a24376b07fbfa6ac0d4d5a96be4f967a841f9b1714530cd65cd`.
+- Emulator smoke diagnostics [artifact 16034662464](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/47762141622/artifacts/16034662464), archive digest `sha256:2afb8dcf26bcb579bc91d491378f983b30cca3462af16b76b497aefdd9be51cb`.
+
+**Required production test: MISSING.** The current head contains the active workflow `.github/workflows/avatarforge-generated-runtime.yml` (workflow ID 412532114), but it is not among these exact-SHA runs. No passing `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView` run was found. The ordinary renderer step is imported-GLB smoke and failed. No exact-head debug APK was produced by Android CI; the signed preview APK is not accepted as a substitute for the required test run and artifact chain. APK package ID, signing certificate/signature and APK-file SHA-256 are not inspected for this head.
+
+**NOT READY.** Production generated-GLB-to-GLES SurfaceView test missing; imported-GLB renderer failed; debug APK build failed; preview/emulator jobs passing do not clear those gates. This documentation-only update changes the branch head and invalidates this SHA's evidence for subsequent exact-head readiness. Require fresh exact-head workflows after the commit. No app source changed; PR #9 remains open/unmerged; `main` untouched; no branch created and no force-push.
