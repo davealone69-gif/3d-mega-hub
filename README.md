@@ -1034,3 +1034,23 @@ Same-SHA artifacts from Android CI #48484557052:
 - [Renderer evidence artifact 16372981043](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/48484557052/artifacts/16372981043), ZIP digest `sha256:f93d88a36439508867d3e5241059feda4758eeb7068093a992a561f95f464ac5`.
 
 **Decision: NOT READY.** Required production generated-GLB-to-GLES SurfaceView test pass is not established; renderer instrumentation failed on the different imported-GLB smoke. The APK artifact exists, but APK binary package ID, signature/certificate identity and APK-file SHA-256 were not inspected because the render gate is unmet. Do not distribute as the first READY APK. This README update creates a new commit/head and invalidates all prior exact-head workflow evidence for readiness; fresh workflows must run against the resulting SHA. No application source changed; no branch created, force-push, merge or `main` modification.
+
+
+## APK monitor update — 2026-12-14 exact-head evidence
+
+**Decision: NOT READY.** PR #9 is OPEN / UNMERGED, base `main`, head branch `integration/avatarforge-renderer-port`. PR head and branch head currently match `b42dcf718da5af88b1713a4a4be345724e9bfc61`.
+
+Exact-SHA Actions queries for `pull_request` and `push` found no PR-event runs and two completed push runs:
+
+- [Android CI #49072579283](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49072579283): **FAILURE**. Debug APK build job [150949319142](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49072579283/job/150949319142), R8/minification [150949319305], native C++ regression [150949319351] and Android lint [150949319436] passed. Unit tests [150949319298] failed during `testDebugUnitTest` with Gradle external-resource/dependency retrieval failure in the log; this is a build/test infrastructure failure, not a renderer pass.
+- Renderer instrumentation job [150949319311](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49072579283/job/150949319311) failed step 6, **Run real imported-GLB AvatarForge GLES renderer test**. Log records `importedBundledGlbUsesAvatarForgeGlesAndProducesVisibleGeometry` FAILED, then instrumentation `keyDispatchingTimedOut`, and `:app:connectedDebugAndroidTest FAILED`. Evidence log also records `FRAME_PRESENTED` in the earlier debug diagnostic, but the actual imported-GLB test timed out/fails; this does not establish the required production generated-GLB-to-GLES SurfaceView test.
+- [Release preview and Android emulator smoke #49072579284](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49072579284): **SUCCESS**. Emulator install/launch and one-run ephemeral-key signed preview passed; neither is the required production render test or a persistent owner signing identity.
+
+Same-head artifacts:
+- Debug APK [artifact 16658931514](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49072579283/artifacts/16658931514), run #49072579283; archive SHA-256 `4315c251086bbb3470f7bb967bd16e9f7b58c18df1c78bf6f39950b7a49f6ff8`.
+- Renderer diagnostics [artifact 16659216142](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49072579283/artifacts/16659216142); archive SHA-256 `f8520158cde4204f31d262408ad945aac02237b859db390e44c9e62d05793f96`.
+- Signed preview [artifact 16659305818](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49072579284/artifacts/16659305818); archive SHA-256 `2591c2f3061f0e6b2ab8105afc512d47b365efcb6c7e3a1480bf50d721bae892`.
+
+**Required production test: NOT PASSED / NOT PROVEN.** The exact-head renderer workflow runs the imported-GLB smoke test; no run demonstrates `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView` passing. The APK artifact is fresh and same-head, but APK package ID, APK signature/certificate identity and APK-file SHA-256 have not been downloaded/inspected in this monitor pass. **NOT READY.**
+
+Documentation-only monitor update. No app source changed; no merge, `main` modification, branch creation or force-push. This README commit changes the branch head and invalidates exact-head workflow evidence for readiness; re-fetch PR/branch SHA and require fresh workflows on the resulting head.
