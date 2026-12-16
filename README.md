@@ -1054,3 +1054,23 @@ Same-head artifacts:
 **Required production test: NOT PASSED / NOT PROVEN.** The exact-head renderer workflow runs the imported-GLB smoke test; no run demonstrates `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView` passing. The APK artifact is fresh and same-head, but APK package ID, APK signature/certificate identity and APK-file SHA-256 have not been downloaded/inspected in this monitor pass. **NOT READY.**
 
 Documentation-only monitor update. No app source changed; no merge, `main` modification, branch creation or force-push. This README commit changes the branch head and invalidates exact-head workflow evidence for readiness; re-fetch PR/branch SHA and require fresh workflows on the resulting head.
+
+
+## APK monitor update — 2026-12-16 exact-head evidence
+
+**Decision: NOT READY.** PR #9 remains OPEN / UNMERGED, base `main`. PR head and canonical branch ref both equal `86aef2d6b257f8dc8e294b2c6b58bfe3a29e414a`.
+
+Exact-SHA Actions queries found two completed push runs and no pull_request runs:
+
+- [Android CI #49220296319](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49220296319): **SUCCESS**. Debug APK build [151420136405], unit tests [151420136699], AvatarForge GLES GLB render smoke [151420136722], native C++ regression [151420136738], Android lint [151420136794], and R8/minification [151420136998] all passed.
+- Renderer job [151420136722](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49220296319/job/151420136722) full log confirms the executed step is **Run real imported-GLB AvatarForge GLES renderer test**. It completed 3/3 instrumentation tests with no failures and logged: “PASS: all three instrumented renderer tests passed; imported GLB PixelCopy JSON and PNG evidence captured.” This is imported-GLB evidence only. It does not establish the required `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView` test.
+- [Release preview and Android emulator smoke #49220296398](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49220296398): **SUCCESS**. Emulator install/launch smoke and one-run ephemeral-key signed preview passed; neither substitutes for the required production generated-GLB SurfaceView test or an owner-controlled production signing identity.
+
+Same-head artifacts:
+- Debug APK [artifact 16720731592](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49220296319/artifacts/16720731592), from run #49220296319, exact source SHA; archive digest `sha256:48b2034c273f41384555293e52705d53bfc60023863cf1b6ef3a5f50d53c4f53`.
+- Renderer evidence [artifact 16720544027](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49220296319/artifacts/16720544027), archive digest `sha256:c391ba895c855518ab761a2dbe56c0dd6b57e867cbfb87212c914c4f1d5e28e4`.
+- Signed preview [artifact 16720932408](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49220296398/artifacts/16720932408), archive digest `sha256:b607739e89ffe1f3963774f57d2081d67c018863e70b2c280107f08478812f0a`; ephemeral CI signing key only.
+
+**Required production test: MISSING.** No exact-SHA run/job was found for `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView`. The successful imported-GLB tests are explicitly rejected as substitutes. Although a fresh same-SHA debug APK artifact exists, it was not downloaded/inspected for package ID, APK signature/certificate identity or APK-file SHA-256 because the mandatory production render gate is absent. **NOT READY.**
+
+This documentation-only update changes the branch head and invalidates all exact-head workflow evidence above for future readiness checks. Re-fetch PR metadata and branch ref and require fresh workflows on the resulting SHA. No application source changed; no merge, `main` modification, branch creation or force-push.
