@@ -4,7 +4,7 @@ This section supersedes older branch counts, PR head SHAs and "current branch" s
 
 ## Git state checked
 
-- Default branch: `main`; latest main commit found: `41b5af99b97ed30b857f06a5f227b9c16e38aa15` (2026-12-12).
+- Default branch: `main`; source baseline immediately before this documentation update: `41b5af99b97ed30b857f06a5f227b9c16e38aa15` (2026-12-12). This review's README-only update was committed as `93e8a3139f270d894c1683861bde70c4c20d16a7`.
 - GitHub listed **15 branches** at this review, not the older 20-branch count recorded below.
 - [PR #9 — AvatarForge GLB engine to native GLES viewport](https://github.com/davealone69-gif/3d-mega-hub/pull/9) remains open. Its head is `integration/avatarforge-renderer-port` at `c09d11f5220d6fa21ed61a2493b3f64c96c7caaf` (updated 2026-12-18), targeting `main`.
 - [PR #27 — Elenith-focused development candidate and model intake tooling](https://github.com/davealone69-gif/3d-mega-hub/pull/27) remains open. Its head is `arena/317ee207-3d-mega-hub` at `6cc829083c31b00da307f6c6c3858bc2b1fa6553`, targeting `integration/avatarforge-renderer-port`.
