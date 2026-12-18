@@ -1074,3 +1074,25 @@ Same-head artifacts:
 **Required production test: MISSING.** No exact-SHA run/job was found for `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView`. The successful imported-GLB tests are explicitly rejected as substitutes. Although a fresh same-SHA debug APK artifact exists, it was not downloaded/inspected for package ID, APK signature/certificate identity or APK-file SHA-256 because the mandatory production render gate is absent. **NOT READY.**
 
 This documentation-only update changes the branch head and invalidates all exact-head workflow evidence above for future readiness checks. Re-fetch PR metadata and branch ref and require fresh workflows on the resulting SHA. No application source changed; no merge, `main` modification, branch creation or force-push.
+
+
+## APK monitor update — 2026-12-18 exact-head evidence
+
+**Decision: NOT READY.** PR #9 remains OPEN / UNMERGED, base `main`. PR #9 head branch is `integration/avatarforge-renderer-port`; PR head SHA and workflow checkout both confirm `a6cc5daf9d0454eb9940cec9566c2bde364b5767`.
+
+Exact-SHA Actions queries: push event returned two completed runs; pull_request event returned none.
+
+- [Android CI #49726572374](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49726572374): **FAILURE**.
+  - Unit tests job [153182418339]: PASS.
+  - Native C++ sampling regression [153182418397]: PASS.
+  - Android lint [153182418401]: PASS.
+  - Debug APK build [153182418434]: PASS and uploaded a same-SHA debug APK artifact.
+  - R8/minification [153182418030]: FAIL, Gradle dependency retrieval returned HTTP 429 from Maven Central for multiple POMs (including ASM, JDOM, commons-codec and jsr305). This is a repository rate-limit failure; R8 completion is not proven.
+  - AvatarForge GLES renderer instrumentation [153182418250]: FAIL at step 6, `Run real imported-GLB AvatarForge GLES renderer test`. Full job log reports `importedBundledGlbUsesAvatarForgeGlesAndProducesVisibleGeometry` FAILED and instrumentation terminated with `keyDispatchingTimedOut`. The test run did not complete successfully.
+- [Release preview and Android emulator smoke #49726572421](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/49726572421): **FAILURE**. Emulator install/launch job [153182418415] passed, but signed release preview job [153182418711] failed during dependency retrieval with Maven Central HTTP 429; signature/provenance verification was skipped and no release-preview files were produced.
+
+The renderer job ran only the imported-GLB smoke workflow. No evidence demonstrates the required production test `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView` passing. Imported-GLB tests and emulator install/launch are not substitutes.
+
+The Debug APK artifact is same-SHA and fresh from run #49726572374, but the APK itself has not been downloaded/inspected for package ID, signature validity, certificate identity or APK-file SHA-256. Artifact existence does not meet the readiness gate. **NOT READY.**
+
+This README-only update changes the branch head and invalidates the above exact-head run evidence for any subsequent READY decision. Re-fetch PR metadata and branch ref and require fresh workflows on the resulting SHA. No application source changed; no merge, `main` modification, branch creation or force-push.
