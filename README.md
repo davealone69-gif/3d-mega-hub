@@ -1,3 +1,31 @@
+# CURRENT HANDOVER — 2026-12-19
+
+This section supersedes older branch counts, PR head SHAs and "current branch" statements in the historical handover below.
+
+## Git state checked
+
+- Default branch: `main`; latest main commit found: `41b5af99b97ed30b857f06a5f227b9c16e38aa15` (2026-12-12).
+- GitHub listed **15 branches** at this review, not the older 20-branch count recorded below.
+- [PR #9 — AvatarForge GLB engine to native GLES viewport](https://github.com/davealone69-gif/3d-mega-hub/pull/9) remains open. Its head is `integration/avatarforge-renderer-port` at `c09d11f5220d6fa21ed61a2493b3f64c96c7caaf` (updated 2026-12-18), targeting `main`.
+- [PR #27 — Elenith-focused development candidate and model intake tooling](https://github.com/davealone69-gif/3d-mega-hub/pull/27) remains open. Its head is `arena/317ee207-3d-mega-hub` at `6cc829083c31b00da307f6c6c3858bc2b1fa6553`, targeting `integration/avatarforge-renderer-port`.
+- No combined commit-status checks were returned for the reviewed main, PR #9 or PR #27 head SHAs. Exact-head CI is therefore **UNVERIFIED** in this review.
+- The latest main commits found in the review include model documentation, removal of an invalid text-encoded GLB, removal of a leftover test file and addition of a web-optimised head model. These commits do not establish that the open renderer integration has landed on main.
+
+## Current acceptance boundary
+
+| Area | Status | Evidence boundary |
+|---|---|---|
+| Main branch source and open PR identities | **REAL + VERIFIED** | GitHub repository, branch and PR metadata inspected on 2026-12-19. |
+| PR #9 / PR #27 exact-head CI | **UNVERIFIED** | No combined status checks were returned for those exact SHAs. |
+| Current Android APK/AAB build | **UNVERIFIED** | No fresh exact-head build artifact was verified in this review. |
+| Current emulator install/render smoke | **UNVERIFIED** | No fresh exact-head emulator evidence was verified in this review. |
+| Current Samsung SM-S921B install/runtime | **UNVERIFIED** | No exact-current-head phone test was established. Historical device reports below are tied to their own source/artifact identities and must not be transferred to current PR heads. |
+| Production signing | **BLOCKED** | Requires the owner's protected release signing identity and a verified signed artifact. |
+
+Keep `main` as the stable baseline. Do not merge PR #9 or PR #27 solely because source exists or an older commit passed. First reconcile the PR dependency, run the full build/test/emulator matrix on the exact candidate SHA, then obtain the separate owner-side Samsung S24 install/runtime result. No force-push.
+
+---
+
 # 3D Mega Hub
 
 ## Download the latest Android APK
