@@ -1096,3 +1096,31 @@ The renderer job ran only the imported-GLB smoke workflow. No evidence demonstra
 The Debug APK artifact is same-SHA and fresh from run #49726572374, but the APK itself has not been downloaded/inspected for package ID, signature validity, certificate identity or APK-file SHA-256. Artifact existence does not meet the readiness gate. **NOT READY.**
 
 This README-only update changes the branch head and invalidates the above exact-head run evidence for any subsequent READY decision. Re-fetch PR metadata and branch ref and require fresh workflows on the resulting SHA. No application source changed; no merge, `main` modification, branch creation or force-push.
+
+
+## APK monitor update — 2026-12-19 exact-head evidence
+
+**Decision: NOT READY.** PR #9 is OPEN / UNMERGED, base `main`. PR head branch is `integration/avatarforge-renderer-port`; PR head SHA is `c09d11f5220d6fa21ed61a2493b3f64c96c7caaf`. The workflow-run artifact metadata independently reports the same branch and exact head SHA for both runs below.
+
+Exact-SHA Actions queries: push event returned two completed runs; pull_request and schedule events returned none.
+
+- [Android CI #50234349139](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/50234349139): **FAILURE**.
+  - Native C++ sampling regression [154931631359]: PASS.
+  - Android lint [154931631625]: PASS.
+  - R8/minification [154931631722]: PASS.
+  - Unit tests [154931631893]: PASS.
+  - Debug APK build [154931631928]: PASS and uploaded same-SHA artifact [17198219566].
+  - AvatarForge GLES render smoke [154931631569]: FAIL, step 6 `Run real imported-GLB AvatarForge GLES renderer test`. Full job log reports `importedBundledGlbUsesAvatarForgeGlesAndProducesVisibleGeometry` FAILED, instrumentation ended with `keyDispatchingTimedOut`, and `:app:connectedDebugAndroidTest FAILED`. This is the imported-GLB smoke path, not a passing production generated-GLB-to-GLES SurfaceView test. No evidence shows `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView` passing.
+- [Release preview and Android emulator smoke #50234349140](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/50234349140): **SUCCESS**. Emulator install/launch passed. Signed preview job passed using an ephemeral one-run CI key; this does not substitute for the production renderer test or an owner-controlled release signing identity.
+
+Same-head Debug APK inspection:
+- Artifact [17198219566](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/50234349139/artifacts/17198219566), created by run #50234349139; artifact metadata records head SHA `c09d11f5220d6fa21ed61a2493b3f64c96c7caaf`.
+- Artifact ZIP SHA-256: `ee54bad77f38653969a1b3b90e5292462f36d4f888d88bdde0477cb186ed44db`.
+- Extracted APK: `app-debug.apk`, 72,919,198 bytes.
+- APK package ID, parsed from binary AndroidManifest.xml: `com.davemega.hub`.
+- APK SHA-256: `ac998bce949542d4a5ad273a1546671da0886d0b092605cd0b872e73b155d291`.
+- APK Signing Block v2 signer certificate extracted; subject/issuer `CN=Android Debug, O=Android, C=US`; serial `01`; SHA-256 certificate fingerprint `DF:3B:D0:38:A7:75:07:94:1A:24:28:50:1D:E0:32:D3:42:34:E2:2D:F9:BE:64:1A:56:4A:61:30:86:14:82:3E`. A complete cryptographic APK signature verification was not established in this inspection, so signature validity remains **UNVERIFIED**.
+
+The production renderer gate failed/missing and all READY conditions are therefore not met, regardless of the successful build jobs and extracted APK metadata. **NOT READY.**
+
+This README-only update changes the branch head and invalidates the exact-head workflow evidence above for any subsequent READY decision. Re-fetch PR metadata and branch ref and require fresh workflows on the resulting SHA. No application source changed; no merge, `main` modification, branch creation or force-push.
