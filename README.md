@@ -1124,3 +1124,25 @@ Same-head Debug APK inspection:
 The production renderer gate failed/missing and all READY conditions are therefore not met, regardless of the successful build jobs and extracted APK metadata. **NOT READY.**
 
 This README-only update changes the branch head and invalidates the exact-head workflow evidence above for any subsequent READY decision. Re-fetch PR metadata and branch ref and require fresh workflows on the resulting SHA. No application source changed; no merge, `main` modification, branch creation or force-push.
+
+
+## APK monitor update — 2026-12-24 exact-head evidence
+
+**Decision: NOT READY.** Fresh PR #9 metadata and the branch ref both confirm OPEN / UNMERGED, base `main`, head branch `integration/avatarforge-renderer-port`, exact SHA `b8675276c1a15fff9edae6a6cd61b3a784918102`.
+
+Exact-SHA Actions queries: `pull_request` returned no runs; `push` returned two completed runs.
+
+- [Android CI #50451255575](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/50451255575): **FAILURE**.
+  - Debug APK build [155669686710]: PASS; same-SHA artifact [17295320881] was produced.
+  - R8/minification [155669686722]: PASS.
+  - Unit tests [155669686736]: PASS.
+  - Android lint [155669686762]: PASS.
+  - Native C++ sampling regression [155669686863]: PASS.
+  - AvatarForge GLES GLB render instrumentation [155669686504]: **FAILURE**. Step 6 is explicitly named `Run real imported-GLB AvatarForge GLES renderer test`. The job log ends with Gradle dependency resolution failing to fetch Maven Central `com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.pom`, HTTP **429 Too Many Requests**; build failed and the instrumentation command exited 1. Therefore no successful renderer runtime assertion is established. The observed job is the imported-GLB smoke path, not proof that the required production generated-GLB-to-GLES SurfaceView test passed.
+- [Release preview and Android emulator smoke #50451255530](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/50451255530): **SUCCESS**. Signed preview job [155669685913] passed with an ephemeral one-run CI key; emulator install/launch job [155669686034] passed. These checks do not substitute for production render instrumentation.
+
+Artifact provenance: Debug APK artifact [17295320881](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/50451255575/artifacts/17295320881), created by run #50451255575, with artifact metadata recording branch `integration/avatarforge-renderer-port` and head SHA `b8675276c1a15fff9edae6a6cd61b3a784918102`. Artifact ZIP digest: `sha256:a28e9e6bab49e98011b052dc9b7c2f452046b70d9011c6b7edcd9590fb39a52d`. The APK itself was not downloaded and independently inspected in this monitoring pass because the mandatory production renderer gate failed.
+
+**NOT READY.** The renderer job failed before completing the required runtime test; the observed test step is imported-GLB-only. APK package ID, signing certificate/signature and APK-file SHA-256 remain unverified for this run.
+
+This README-only evidence update changes the branch head and invalidates all preceding exact-head workflow evidence for a future READY decision. Re-fetch PR metadata and branch ref and require fresh Actions runs on the new head. No application source changed; no merge, `main` modification, branch creation or force-push.
