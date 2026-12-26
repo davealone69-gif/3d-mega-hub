@@ -1146,3 +1146,38 @@ Artifact provenance: Debug APK artifact [17295320881](https://github.com/davealo
 **NOT READY.** The renderer job failed before completing the required runtime test; the observed test step is imported-GLB-only. APK package ID, signing certificate/signature and APK-file SHA-256 remain unverified for this run.
 
 This README-only evidence update changes the branch head and invalidates all preceding exact-head workflow evidence for a future READY decision. Re-fetch PR metadata and branch ref and require fresh Actions runs on the new head. No application source changed; no merge, `main` modification, branch creation or force-push.
+
+
+## APK monitor update — 2026-12-26 exact-head evidence
+
+**Decision: NOT READY.** Fresh PR #9 metadata and the branch API ref both confirm OPEN / UNMERGED, base `main`, head branch `integration/avatarforge-renderer-port`, exact head SHA `03754e5aaefc7ceb21b5675e899d23b1b3a1254e`. PR head and branch ref match. No pull_request-event runs were returned for this SHA; two completed push-event workflow runs were returned.
+
+### Exact-head Actions
+
+- [Android CI #51517338343](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/51517338343): **SUCCESS**, all six jobs passed:
+  - Release R8/minification [159212678864]: PASS.
+  - Android lint [159212679154]: PASS.
+  - Debug APK build [159212679155]: PASS.
+  - Native C++ sampling regression [159212679171]: PASS.
+  - Unit tests [159212679178]: PASS.
+  - AvatarForge GLES GLB render smoke [159212679197]: PASS as an imported-GLB smoke only.
+- Renderer job [159212679197](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/51517338343/job/159212679197) log explicitly identifies step 6 as **Run real imported-GLB AvatarForge GLES renderer test**. It ran three instrumentation tests and ended with: `PASS: all three instrumented renderer tests passed; imported GLB PixelCopy JSON and PNG evidence captured.` This does **not** prove the required production generated-GLB-to-GLES SurfaceView runtime instrumentation test. No passing execution of `GeneratedAvatarRuntimeTest#generatedAvatarExportedGlbMustRenderThroughProductionSurfaceView` is present in the run evidence.
+- [Release preview and Android emulator smoke #51517338352](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/51517338352): **SUCCESS**. Emulator install/launch and ephemeral-key signed preview passed. This is not the required generated-GLB production renderer test or Samsung S24 runtime verification.
+
+### Same-head APK artifacts and binary inspection
+
+- Debug APK artifact [17739722666](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/51517338343/artifacts/17739722666), produced by Android CI #51517338343. Artifact metadata records branch `integration/avatarforge-renderer-port` and exact head SHA `03754e5aaefc7ceb21b5675e899d23b1b3a1254e`. Artifact ZIP digest: `sha256:1aa0df31de3728b66bddebbb28de615d309af7f7d15d777f893815db26cb73c8`.
+  - Downloaded archive and extracted `app-debug.apk` (72,919,198 bytes).
+  - Binary AndroidManifest.xml parsed from the APK: package ID `com.davemega.hub`.
+  - APK-file SHA-256: `242e55552af76c1345609556ae847d9df2f2e2229775cfc8337697f29b8f4aab`.
+  - Independent cryptographic signature verification/certificate identity for this debug APK: **UNVERIFIED** in this pass.
+- Signed preview artifact [17740786848](https://github.com/davealone69-gif/3d-mega-hub/actions/runs/51517338352/artifacts/17740786848), produced by the release-preview workflow for the same exact SHA. Artifact ZIP digest: `sha256:45a22ebf62311ac06e6118ce8b159fa469445e6fc5e69d71edee45193b87d32d`.
+  - Downloaded archive; release APK and AAB were present.
+  - Release APK package ID parsed from its binary AndroidManifest.xml: `com.davemega.hub`.
+  - Release APK SHA-256: `9523f7c777ea7831f4516675116999d09b2440ad6d4005d584207bff05d5583a`, matching the artifact's `SHA256SUMS`.
+  - The included `apksigner` report says APK Signature Scheme v2 **verified true**, one signer. Certificate: `CN=3D Mega Hub CI Preview, O=Ephemeral Build, C=AU`; certificate SHA-256 fingerprint `F1:2C:D7:25:F4:80:50:FF:8D:8B:F8:F9:81:00:71:FC:57:48:CA:9F:96:11:D9:93:A8:B0:04:6E:18:A6:3D:20`.
+  - `IMPORTANT.txt` explicitly states this is a random one-run CI key, the private key is not retained, and this is not a production signing identity.
+
+**Readiness decision: NOT READY.** The build jobs pass and fresh same-head APKs exist, and the signed preview APK's package, SHA-256 and v2 signature report were inspected. The decisive production generated-GLB-to-GLES SurfaceView test remains missing: the passing renderer job exercised imported GLB only. The release key is ephemeral and cannot support future in-place updates; Samsung SM-S921B runtime is explicitly not proven. Do not distribute this as the first READY APK.
+
+This README-only evidence update creates a new commit and changes the branch head. Therefore the exact-head evidence above applies only to `03754e5aaefc7ceb21b5675e899d23b1b3a1254e`; it is invalid for a READY decision on the resulting new head. Re-fetch PR metadata and the branch ref and require fresh workflow runs on that new SHA. No application source changed; no merge, `main` modification, branch creation or force-push.
